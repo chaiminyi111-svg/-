@@ -608,6 +608,23 @@
         <div id="supportImageError" class="form-error" hidden></div>
       </div>
 
+      <div class="share-card-panel">
+        <div class="channel-status">
+          <span class="channel-dot on" aria-hidden="true"></span>
+          <div>
+            <strong>分享卡 / 分享码</strong>
+            <span>每个渠道生成一张分享卡和分享码；客户点击聊天软件里的卡片预览，直达对应聊天工具</span>
+          </div>
+        </div>
+        <p class="channel-note">分享卡按当前保存的账号生成。复制分享链接发给客户即可；下载图片本身不会带跳转。换号后请删除旧卡并重新生成。</p>
+        <div class="channel-actions">
+          <button class="ghost" type="button" id="shareCardWhatsappBtn">生成 WhatsApp 分享卡</button>
+          <button class="ghost" type="button" id="shareCardTelegramBtn">生成 Telegram 分享卡</button>
+        </div>
+        <div id="shareCardError" class="form-error" hidden></div>
+        <div id="shareCardList" class="share-card-list"></div>
+      </div>
+
       <div class="channel-divider"></div>
 
       <div class="channel-status" id="channelStatus">

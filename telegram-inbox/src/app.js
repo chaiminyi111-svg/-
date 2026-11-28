@@ -26,6 +26,17 @@ const {
   readSupportImage,
   saveSupportImage
 } = require("./support-image");
+const {
+  MAX_BYTES: MAX_SHARE_CARD_BYTES,
+  createShareCard,
+  deleteShareCard,
+  getShareCardByCode,
+  getShareCardById,
+  listShareCards,
+  publicCard,
+  shareCardImagePath,
+  shareCardQrDataUrl
+} = require("./share-cards");
 const { createAdminService } = require("./admin");
 const {
   generateTotpSecret,
@@ -212,6 +223,68 @@ function renderSupportGoPage({ whatsappUrl, telegramUrl, image }) {
     return renderSupportImagePage({ image, whatsappUrl, telegramUrl });
   }
   return renderSupportPosterSvg({ whatsappUrl, telegramUrl });
+}
+
+function requestOrigin(req, config) {
+  const configured = String(config.publicOrigin || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  return `${req.protocol}://${req.get("host") || "localhost"}`;
+}
+
+function isSharePreviewCrawler(userAgent) {
+  const ua = String(userAgent || "");
+  if (/facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|pinterestbot|vkshare|skypeuripreview/i.test(ua)) {
+    return true;
+  }
+  // WhatsApp's preview fetcher does not include a full browser engine UA.
+  return /whatsapp/i.test(ua) && !/mozilla|applewebkit|chrome|safari/i.test(ua);
+}
+
+function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
+  const isWhatsApp = card.channel === "whatsapp";
+  const label = isWhatsApp ? "WhatsApp" : "Telegram";
+  const title = card.title || `${label} 加好友`;
+  const description = `点击卡片，打开 ${label} 加好友`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escapeHtml(title)}</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="${escapeHtml(title)}">
+<meta property="og:description" content="${escapeHtml(description)}">
+<meta property="og:url" content="${escapeHtml(shareUrl)}">
+<meta property="og:image" content="${escapeHtml(imageUrl)}">
+<meta property="og:image:secure_url" content="${escapeHtml(imageUrl)}">
+<meta property="og:image:type" content="${escapeHtml(card.image_mime || "image/png")}">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="1350">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escapeHtml(title)}">
+<meta name="twitter:description" content="${escapeHtml(description)}">
+<meta name="twitter:image" content="${escapeHtml(imageUrl)}">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  main { width:min(100%, 640px); text-align:center; }
+  a { display:block; color:inherit; text-decoration:none; }
+  img { display:block; width:100%; height:auto; border-radius:24px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+  .note { color:#c9c0cf; font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+</style>
+</head>
+<body>
+<main>
+  <a href="${escapeHtml(targetUrl)}" aria-label="${escapeHtml(title)}">
+    <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(title)}">
+  </a>
+  <p class="note">点击上方卡片，直接打开 ${escapeHtml(label)} 加好友</p>
+</main>
+</body>
+</html>`;
 }
 
 function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
@@ -686,6 +759,65 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const image = clearSupportImage(db, config);
     audit(db, req.user.id, "support.image_cleared", "settings", "support");
     res.json({ support: buildSupportLinks(readSupportLinks(db, config)), image });
+  });
+
+  app.get("/api/admin/share-cards", requireAdmin, (req, res) => {
+    res.json({ cards: listShareCards(db) });
+  });
+
+  app.post(
+    "/api/admin/share-cards",
+    requireAdmin,
+    express.raw({
+      type: ["image/png", "image/jpeg", "image/jpg", "image/webp"],
+      limit: MAX_SHARE_CARD_BYTES
+    }),
+    (req, res) => {
+      const rawChannel = String(req.get("x-channel") || "").toLowerCase();
+      const channel = rawChannel === "whatsapp" || rawChannel === "wa"
+        ? "whatsapp"
+        : rawChannel === "telegram" || rawChannel === "tg"
+          ? "telegram"
+          : "";
+      if (!channel) return jsonError(res, 400, "请选择分享卡渠道");
+      const support = buildSupportLinks(readSupportLinks(db, config));
+      const targetUrl = channel === "whatsapp" ? support.whatsappUrl : support.telegramUrl;
+      try {
+        const card = createShareCard(db, config, {
+          buffer: req.body,
+          channel,
+          targetUrl,
+          createdBy: req.user.id
+        });
+        audit(db, req.user.id, "share_card.created", "share_card", String(card.id), JSON.stringify({
+          code: card.code,
+          channel: card.channel
+        }));
+        res.status(201).json({ card });
+      } catch (error) {
+        if (error.code === "VALIDATION") return jsonError(res, 400, error.message);
+        throw error;
+      }
+    }
+  );
+
+  app.get("/api/admin/share-cards/:id/qr", requireAdmin, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    const row = id ? getShareCardById(db, id) : null;
+    if (!row) return jsonError(res, 404, "分享卡不存在");
+    const card = publicCard(row);
+    const shareUrl = `${requestOrigin(req, config)}${card.sharePath}`;
+    const qrDataUrl = await shareCardQrDataUrl(shareUrl);
+    res.json({ shareUrl, qrDataUrl });
+  }));
+
+  app.delete("/api/admin/share-cards/:id", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分享卡编号不正确");
+    const removed = deleteShareCard(db, config, id);
+    if (!removed) return jsonError(res, 404, "分享卡不存在");
+    audit(db, req.user.id, "share_card.deleted", "share_card", String(id));
+    res.json({ ok: true });
   });
 
   app.get("/api/admin/translate", requireAdmin, (req, res) => {
@@ -1901,6 +2033,36 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/index.html", (req, res) => {
     res.redirect(302, "/app");
+  });
+
+  app.get("/s/:code", (req, res) => {
+    const row = getShareCardByCode(db, req.params.code);
+    if (!row) return res.status(404).type("text/plain").send("分享卡不存在或已删除");
+    const preview = String(req.query.preview || "") === "1";
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    if (!preview && !isSharePreviewCrawler(req.get("user-agent"))) {
+      return res.redirect(302, row.target_url);
+    }
+    const card = publicCard(row);
+    const baseUrl = requestOrigin(req, config);
+    res.type("html").send(renderShareCardPage({
+      card: row,
+      targetUrl: row.target_url,
+      imageUrl: `${baseUrl}${card.imageUrl}`,
+      shareUrl: `${baseUrl}${card.sharePath}`
+    }));
+  });
+
+  app.get("/share-cards/:code/image", (req, res) => {
+    const row = getShareCardByCode(db, req.params.code);
+    if (!row) return res.status(404).type("text/plain").send("分享卡不存在或已删除");
+    const fullPath = shareCardImagePath(config, row);
+    if (!fullPath || !fs.existsSync(fullPath)) return res.status(404).type("text/plain").send("分享卡图片不存在");
+    res.setHeader("Content-Type", row.image_mime || "image/png");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(fullPath);
   });
 
   app.get("/go", (req, res) => {
