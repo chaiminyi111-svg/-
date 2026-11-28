@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const { openDatabase, bootstrapAdmin } = require("../src/db");
+const { openDatabase, bootstrapAdmin, migrateLegacyWhatsAppAccount } = require("../src/db");
 const { hashPassword } = require("../src/auth");
 const { createLogger, nowIso } = require("../src/util");
 const { createAccountsService } = require("../src/accounts");
@@ -337,6 +337,50 @@ test("legacy single-account schema is rebuilt and employee accounts move to an a
     ).run(now, now);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 2);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy WhatsApp Web session is imported into the admin account pool", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "accounts-legacy-wa-"));
+  const sessionPath = path.join(dir, "whatsapp-web");
+  fs.mkdirSync(sessionPath, { recursive: true });
+  fs.writeFileSync(path.join(sessionPath, "creds.json"), "{}");
+  const config = {
+    dataDir: dir,
+    dbPath: path.join(dir, "legacy-wa.db"),
+    whatsappWebEnabled: true,
+    whatsappWebSessionPath: sessionPath,
+    personalAccountsEnabled: true,
+    adminUsername: "admin",
+    adminPassword: "admin-pass-123",
+    adminDisplayName: "管理员"
+  };
+  const db = openDatabase(config.dbPath);
+  try {
+    const admin = bootstrapAdmin(db, config);
+    assert.equal(admin.created, true);
+    const now = nowIso();
+    db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at)
+       VALUES ('waweb:legacy', 'whatsapp_web', '旧客户', ?, ?)`
+    ).run(now, now);
+
+    const accountId = migrateLegacyWhatsAppAccount(db, config);
+    assert.ok(accountId > 0);
+    const account = db.prepare("SELECT * FROM channel_accounts WHERE id = ?").get(accountId);
+    assert.equal(account.channel, "whatsapp_web");
+    assert.equal(account.owner_id, 1);
+    assert.equal(account.label, "WhatsApp 主号");
+    assert.equal(account.session_path, sessionPath);
+    const conversation = db.prepare(
+      "SELECT account_id FROM conversations WHERE telegram_chat_id = 'waweb:legacy'"
+    ).get();
+    assert.equal(conversation.account_id, accountId);
+    assert.equal(migrateLegacyWhatsAppAccount(db, config), 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 1);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

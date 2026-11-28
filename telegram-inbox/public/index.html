@@ -711,7 +711,7 @@
 
       <div class="channel-divider"></div>
 
-      <div class="channel-status" id="whatsappWebStatus">
+      <div class="channel-status" id="whatsappWebStatus" hidden>
         <span class="channel-dot" id="whatsappWebDot" aria-hidden="true"></span>
         <div>
           <strong>WhatsApp 个人号（Web 扫码）</strong>
@@ -719,7 +719,7 @@
         </div>
       </div>
 
-      <div class="channel-help">
+      <div class="channel-help" hidden>
         <strong>扫码登录个人号</strong>
         <p>需要在服务器设置 <code>WHATSAPP_WEB_ENABLED=true</code>。点击按钮后，用手机 WhatsApp「已关联的设备」扫描二维码。</p>
         <p>二维码只显示在当前管理员页面，不会写入日志。个人号属于非官方接入，存在封号风险，建议使用测试号。</p>
@@ -733,6 +733,8 @@
         </div>
         <div id="whatsappWebError" class="form-error" hidden></div>
       </div>
+
+      <p class="channel-note">WhatsApp 个人号已迁移到「管理 → 渠道账号」，请在那里添加、扫码和管理多个账号。</p>
 
       <div class="channel-divider"></div>
 

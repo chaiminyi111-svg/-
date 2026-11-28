@@ -305,6 +305,31 @@ function migrateAccountOwnersToAdmin(db) {
   return Number(result.changes || 0);
 }
 
+function migrateLegacyWhatsAppAccount(db, config) {
+  if (!config?.whatsappWebEnabled || config?.personalAccountsEnabled === false) return 0;
+  const accounts = Number(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c);
+  if (accounts > 0) return 0;
+
+  const sessionPath = path.resolve(config.whatsappWebSessionPath || path.join(config.dataDir, "whatsapp-web"));
+  if (!fs.existsSync(path.join(sessionPath, "creds.json"))) return 0;
+
+  const admin = db.prepare(
+    "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+  ).get();
+  if (!admin) return 0;
+
+  const now = nowIso();
+  const result = db.prepare(
+    `INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at)
+     VALUES ('whatsapp_web', ?, 'WhatsApp 主号', ?, ?, ?)`
+  ).run(admin.id, sessionPath, now, now);
+  const accountId = Number(result.lastInsertRowid);
+  db.prepare(
+    "UPDATE conversations SET account_id = ? WHERE channel = 'whatsapp_web' AND account_id IS NULL"
+  ).run(accountId);
+  return accountId;
+}
+
 function ensureColumn(db, table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
   if (!columns.some(item => item.name === column)) {
@@ -370,6 +395,7 @@ module.exports = {
   openDatabase,
   bootstrapAdmin,
   migrateAccountOwnersToAdmin,
+  migrateLegacyWhatsAppAccount,
   withTransaction,
   audit,
   getSetting,

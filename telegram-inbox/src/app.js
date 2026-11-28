@@ -330,6 +330,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   const loginAttempts = new Map();
   const admin = createAdminService({ db, config, logger, telegram, whatsapp, whatsappWeb, accounts });
 
+  function legacyWhatsAppMigrated() {
+    return Boolean(db.prepare(
+      "SELECT 1 AS migrated FROM channel_accounts WHERE channel = 'whatsapp_web' AND session_path = ?"
+    ).get(config.whatsappWebSessionPath));
+  }
+
   function loginAllowed(ip) {
     const now = Date.now();
     const windowMs = 5 * 60 * 1000;
@@ -1109,6 +1115,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.post("/api/admin/whatsapp-web/login", requireAdmin, asyncRoute(async (req, res) => {
+    if (legacyWhatsAppMigrated()) return jsonError(res, 409, "WhatsApp 个人号已迁移到渠道账号池，请在「管理 → 渠道账号」中操作");
     if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       const result = await whatsappWeb.beginLogin();
@@ -1121,6 +1128,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.post("/api/admin/whatsapp-web/logout", requireAdmin, asyncRoute(async (req, res) => {
+    if (legacyWhatsAppMigrated()) return jsonError(res, 409, "WhatsApp 个人号已迁移到渠道账号池，请在「管理 → 渠道账号」中操作");
     if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       const result = await whatsappWeb.logout();
@@ -1132,6 +1140,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.post("/api/admin/whatsapp-web/reconnect", requireAdmin, asyncRoute(async (req, res) => {
+    if (legacyWhatsAppMigrated()) return jsonError(res, 409, "WhatsApp 个人号已迁移到渠道账号池，请在「管理 → 渠道账号」中操作");
     if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       await whatsappWeb.stop();

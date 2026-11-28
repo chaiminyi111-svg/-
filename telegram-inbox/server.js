@@ -1,6 +1,6 @@
 const config = require("./src/config");
 const { createLogger } = require("./src/util");
-const { openDatabase, bootstrapAdmin, migrateAccountOwnersToAdmin } = require("./src/db");
+const { openDatabase, bootstrapAdmin, migrateAccountOwnersToAdmin, migrateLegacyWhatsAppAccount } = require("./src/db");
 const { createBroadcaster } = require("./src/realtime");
 const { createTelegramService } = require("./src/telegram");
 const { createWhatsAppService } = require("./src/whatsapp");
@@ -16,6 +16,7 @@ async function main() {
   const db = openDatabase(config.dbPath);
   const bootstrap = bootstrapAdmin(db, config);
   migrateAccountOwnersToAdmin(db);
+  const legacyWhatsAppAccountId = migrateLegacyWhatsAppAccount(db, config);
 
   if (bootstrap.created) {
     logger.info(`已创建初始管理员：${bootstrap.username}`);
@@ -75,9 +76,13 @@ async function main() {
     logger.error("Telegram 轮询启动失败", error.message);
   });
 
-  whatsappWeb.start().catch(error => {
-    logger.error("WhatsApp 个人号启动失败", error.message);
-  });
+  if (legacyWhatsAppAccountId) {
+    logger.info(`WhatsApp 个人号已迁移到渠道账号池：账号 #${legacyWhatsAppAccountId}`);
+  } else {
+    whatsappWeb.start().catch(error => {
+      logger.error("WhatsApp 个人号启动失败", error.message);
+    });
+  }
 
   accounts.startAll().catch(error => {
     logger.error("个人号账号启动失败", error.message);
