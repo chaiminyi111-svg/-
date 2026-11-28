@@ -510,6 +510,8 @@ test("legacy single Telegram Bot is imported into the admin pool and rekeyed", (
     assert.equal(conversation.telegram_chat_id, `tgbot:${accountId}:8292213728`);
     assert.equal(migrateLegacyTelegramBot(db, config), accountId);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 1);
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_token'").get().value, "");
+    assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_pool_account_id'").get().value, String(accountId));
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
