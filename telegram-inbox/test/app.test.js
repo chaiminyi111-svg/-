@@ -363,6 +363,72 @@ async function login(base, username, password) {
   return cookies[0].split(";")[0];
 }
 
+test("per-account Telegram Bot service isolates chats and sends from its own token", async t => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-bot-account-test-"));
+  const mock = await startMockTelegram();
+  const config = {
+    root: path.resolve(__dirname, ".."),
+    dataDir: tempDir,
+    dbPath: path.join(tempDir, "test.db"),
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "admin",
+    adminPassword: "admin-pass",
+    adminDisplayName: "管理员",
+    telegramToken: "TEST",
+    telegramApiBase: mock.base,
+    telegramPollTimeout: 5,
+    telegramDeleteWebhook: false,
+    maxMessageLength: 4096,
+    logLevel: "error"
+  };
+  const logger = createLogger("error");
+  const db = openDatabase(config.dbPath);
+  bootstrapAdmin(db, config);
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare(
+    `INSERT INTO channel_accounts
+       (id, channel, owner_id, label, session_path, credentials_json, created_at, updated_at)
+     VALUES (77, 'telegram_bot', 1, '@test_bot', ?, ?, ?, ?)`
+  ).run(path.join(tempDir, "bot"), JSON.stringify({ token: "TEST" }), new Date(now * 1000).toISOString(), new Date(now * 1000).toISOString());
+  const telegram = createTelegramService({
+    db,
+    config,
+    logger,
+    token: "TEST",
+    accountId: 77
+  });
+  t.after(async () => {
+    await telegram.stop();
+    db.close();
+    await new Promise(resolve => mock.server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  await telegram.start();
+  assert.equal(telegram.status().me.username, "test_bot");
+
+  const result = await telegram.ingestUpdate({
+    update_id: 1,
+    message: {
+      message_id: 501,
+      date: now,
+      chat: { id: 555, type: "private", first_name: "客户" },
+      from: { id: 555, first_name: "客户", is_bot: false },
+      text: "你好"
+    }
+  });
+  assert.ok(result.conversationId);
+  const conversation = db.prepare("SELECT * FROM conversations WHERE id = ?").get(result.conversationId);
+  assert.equal(conversation.account_id, 77);
+  assert.equal(conversation.telegram_chat_id, "tgbot:77:555");
+
+  await telegram.sendReply(conversation, "收到", { id: 1, displayName: "客服" });
+  assert.equal(String(mock.sent.at(-1).chat_id), "555");
+  assert.equal(mock.sent.at(-1).text, "收到");
+});
+
 test("Telegram support inbox end-to-end API", async t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-inbox-test-"));
   const mock = await startMockTelegram();

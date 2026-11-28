@@ -4694,7 +4694,7 @@ function accountStatusLabel(account) {
   if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
   if (status.error) return status.error;
   if (!account.available) return "渠道未启用";
-  return "未登录";
+  return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
 
 function agentOptions(selectedId) {
@@ -4710,10 +4710,15 @@ function renderAdminDiagnostics() {
   const data = state.admin.diagnostics;
   const box = $("#adminDiagnostics");
   if (!data || !box) return;
+  const botAccounts = (data.accounts || []).filter(account => account.channel === "telegram_bot");
+  const botsOnline = botAccounts.filter(account => account.status?.running).length;
   const rows = [
-    ["Telegram Bot", data.telegram?.configured, data.telegram?.running,
-      data.telegram?.bot ? `@${data.telegram.bot.username || data.telegram.bot.id}` : "未配置",
-      data.telegram?.warning],
+    ["Telegram Bot", botAccounts.length ? true : data.telegram?.configured,
+      botAccounts.length ? botsOnline > 0 : data.telegram?.running,
+      botAccounts.length
+        ? `渠道账号池 · ${botAccounts.length} 个 Bot（${botsOnline} 在线）`
+        : (data.telegram?.bot ? `@${data.telegram.bot.username || data.telegram.bot.id}` : "未配置"),
+      botAccounts.length ? null : data.telegram?.warning],
     ["WhatsApp Cloud API", data.whatsapp?.configured, data.whatsapp?.configured,
       data.whatsapp?.info?.displayPhoneNumber || data.whatsapp?.phoneNumberId || "未配置",
       data.whatsapp?.warning]
@@ -4739,7 +4744,7 @@ function renderAdminDiagnostics() {
     if (!accounts.length) {
       const empty = document.createElement("p");
       empty.className = "admin-empty";
-      empty.textContent = "还没有渠道账号。用上面的表单添加一个 Telegram 飞机号或 WhatsApp 账号。";
+      empty.textContent = "还没有渠道账号。用上面的表单添加 Telegram Bot、Telegram 飞机号或 WhatsApp 账号。";
       accountBox.appendChild(empty);
     }
     for (const account of accounts) {
@@ -4747,7 +4752,10 @@ function renderAdminDiagnostics() {
       const row = document.createElement("div");
       row.className = "admin-account-item";
       const title = document.createElement("strong");
-      title.textContent = `${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} · ${account.label || account.displayName || "账号"}`;
+      const channelName = account.channel === "whatsapp_web"
+        ? "WhatsApp"
+        : account.channel === "telegram_bot" ? "Telegram Bot" : "Telegram";
+      title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
       const status = document.createElement("div");
       status.textContent = `${account.displayName || account.externalId || ""} · ${accountStatusLabel(account)} · ${stats.conversationCount || 0} 个客户${stats.unassignedCount ? `（${stats.unassignedCount} 待分配）` : ""}`;
       if (account.status?.error) {
@@ -4782,10 +4790,14 @@ function renderAdminDiagnostics() {
         button.dataset.accountId = String(account.id);
         actions.appendChild(button);
       };
-      if (!account.status?.running) {
-        addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
+      if (account.channel === "telegram_bot") {
+        addAction(account.status?.running ? "重连" : "启动", "reconnect");
+      } else {
+        if (!account.status?.running) {
+          addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
+        }
+        addAction("重连", "reconnect");
       }
-      addAction("重连", "reconnect");
       if (account.status?.running) addAction("断开", "logout", true);
       addAction("删除", "remove", true);
       row.appendChild(actions);
@@ -4824,17 +4836,40 @@ function renderAdminDiagnostics() {
   }
 }
 
+function toggleAdminAccountToken() {
+  const channel = $("#adminNewAccountChannel")?.value;
+  const wrap = $("#adminNewAccountTokenWrap");
+  const input = $("#adminNewAccountToken");
+  if (!wrap || !input) return;
+  const isBot = channel === "telegram_bot";
+  wrap.hidden = !isBot;
+  input.required = isBot;
+  if (!isBot) input.value = "";
+}
+
 async function adminAddAccount(event) {
   event.preventDefault();
   const message = $("#adminAccountMessage");
   message.hidden = true;
   const channel = $("#adminNewAccountChannel").value;
   const label = $("#adminNewAccountLabel").value.trim();
+  const token = $("#adminNewAccountToken")?.value.trim() || "";
+  if (channel === "telegram_bot" && !token) {
+    message.textContent = "请填写 Telegram Bot Token";
+    message.hidden = false;
+    return;
+  }
   try {
-    const data = await api("/api/accounts", { method: "POST", body: { channel, label } });
-    await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
+    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token } });
+    if (channel === "telegram_bot") {
+      await api(`/api/accounts/${data.account.id}/reconnect`, { method: "POST", body: {} });
+      showToast("Telegram Bot 已添加并启动", "success");
+    } else {
+      await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
+      showToast("渠道账号已添加，请扫码登录", "success");
+    }
     event.target.reset();
-    showToast("渠道账号已添加，请扫码登录", "success");
+    toggleAdminAccountToken();
     await loadAdminChannels();
   } catch (error) {
     message.textContent = error.message;
@@ -5421,6 +5456,8 @@ function bindEvents() {
   });
   $("#adminDiagRefresh").addEventListener("click", loadAdminChannels);
   $("#adminAddAccountForm").addEventListener("submit", adminAddAccount);
+  $("#adminNewAccountChannel").addEventListener("change", toggleAdminAccountToken);
+  toggleAdminAccountToken();
   $("#adminAccountConversations").addEventListener("change", event => {
     const select = event.target.closest("[data-admin-assign-conversation]");
     if (!select) return;

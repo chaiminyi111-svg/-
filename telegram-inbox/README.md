@@ -174,16 +174,17 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
 - 连接断开后会自动重连；登录失效（被手机端退出）需要重新扫码。
 - 当前未实现消息历史同步，只接收服务在线期间的新消息。
 
-## 管理员渠道账号池（多个飞机号 / WhatsApp 号）
+## 管理员渠道账号池（多个 Bot / 飞机号 / WhatsApp 号）
 
-Telegram 个人号和 WhatsApp 个人号统一由管理员维护，普通员工不能添加、扫码、退出或删除账号。
+Telegram Bot、Telegram 个人号和 WhatsApp 个人号统一由管理员维护，普通员工不能添加、扫码、退出或删除账号。
 
-- 管理员在「管理」→「渠道账号」中挂载多个账号；每个渠道不再限制只能有一个账号。
+- 管理员在「管理」→「渠道账号」中挂载多个账号；每个渠道不再限制只能有一个账号，Telegram Bot 可以挂多个不同 Token。
 - 客户发给哪个账号，会话就记录来源账号；所有消息进入同一个共用收件箱。
 - 员工在会话里回复时，系统自动从收到该消息的账号发出，不需要手动选择账号。
 - 管理员在渠道账号面板中可以直观看到每个账号的客户会话数，并直接把会话分配给某个客服。
 - 普通员工只能看到分配给自己的会话，看不到账号登录入口，也不能管理渠道账号。
 - 旧版本中员工绑定的个人号会在启动时自动迁移到管理员名下，会话和 session 目录保持不变。
+- 旧版本 `.env` 或网页里配置的单个 Telegram Bot 会在首次启动时自动迁移到渠道账号池；原 `TELEGRAM_BOT_TOKEN` 入口会停用，之后统一在「管理」→「渠道账号」维护。
 
 启用方式：
 
@@ -204,10 +205,11 @@ TELEGRAM_USER_API_HASH=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 使用步骤：
 
 1. 管理员登录后打开「管理」→「渠道账号」。
-2. WhatsApp：选择「WhatsApp 个人号」，填写账号名称后点击「添加并扫码」，用手机 WhatsApp 扫描二维码。
-3. Telegram：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后添加账号并扫码；如果账号开启了两步验证，页面会要求输入密码。
-4. 需要挂更多账号时重复以上步骤；每个账号都可单独重连、退出或删除。
-5. 客户消息进入共用收件箱后，管理员可在「渠道账号」下方按账号查看会话并直接分配给客服。
+2. Telegram Bot：选择「Telegram Bot（多机器人）」，填写账号名称和 BotFather 返回的 Token，点击「添加账号」。系统会先调用 `getMe` 验证，成功后立即启动长轮询。
+3. WhatsApp：选择「WhatsApp 个人号」，填写账号名称后点击「添加并扫码」，用手机 WhatsApp 扫描二维码。
+4. Telegram 个人号：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后添加账号并扫码；如果账号开启了两步验证，页面会要求输入密码。
+5. 需要挂更多账号时重复以上步骤；每个账号都可单独重连、退出或删除。多个 Bot 的客户会话互相隔离，回复自动从对应 Bot 发出。
+6. 客户消息进入共用收件箱后，管理员可在「渠道账号」下方按账号查看会话并直接分配给客服。
 
 注意：
 
@@ -218,12 +220,12 @@ TELEGRAM_USER_API_HASH=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ## 配置 Telegram Bot
 
 1. 在 Telegram 搜索 `@BotFather`。
-2. 发送 `/newbot`，按提示创建机器人。
+2. 发送 `/newbot`，按提示创建机器人。需要多个 Bot 时重复这一步，每个 Bot 有独立 Token。
 3. 复制 BotFather 返回的 Token。不要把 Token 发到聊天、Issue 或提交到 Git。
-4. 用管理员账号登录工作台，点击顶栏「渠道」，粘贴 Token 后点击「保存并连接」。服务会先调用 Telegram `getMe` 验证，成功后立即开始接收消息，无需重启。
-5. 用客户账号给机器人发送 `/start`，然后发一条消息；工作台就会出现会话。
+4. 用管理员账号登录工作台，打开「管理」→「渠道账号」，选择「Telegram Bot（多机器人）」，填写名称和 Token 后点击「添加账号」。服务会先调用 Telegram `getMe` 验证，成功后立即开始接收消息，无需重启。
+5. 用客户账号给对应机器人发送 `/start`，然后发一条消息；工作台就会出现该 Bot 的会话，并标记来源账号。
 
-也可以继续用 `.env` 的 `TELEGRAM_BOT_TOKEN` 配置。网页中保存的 Token 存在 SQLite 数据库里，并会覆盖环境变量；页面不会回显 Token，数据库文件权限为 `600`。需要停用时点击「清除 Token」。
+Token 存在 SQLite 的渠道账号记录里，页面不会回显。旧版本的 `.env` `TELEGRAM_BOT_TOKEN` 或「渠道」页单 Bot 配置会在首次启动时迁移为一个渠道账号，之后请统一在「管理」→「渠道账号」添加、重连或删除。
 
 命令行验证（可选）：
 

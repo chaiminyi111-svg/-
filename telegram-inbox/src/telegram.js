@@ -312,23 +312,29 @@ function extractContent(message) {
   return { type: "unknown", body: "[暂不支持的消息类型]", meta: {} };
 }
 
-function createTelegramService({ db, config, logger, broadcaster, translate, hooks = {} }) {
-  const storedToken = getSetting(db, "telegram_bot_token", null);
-  const initialToken = storedToken !== null ? storedToken : config.telegramToken;
+function createTelegramService({ db, config, logger, broadcaster, translate, hooks = {}, token, accountId = null }) {
+  const storedToken = accountId ? null : getSetting(db, "telegram_bot_token", null);
+  const initialToken = token || (storedToken !== null ? storedToken : config.telegramToken);
   const client = new TelegramClient({
     token: initialToken,
     apiBase: config.telegramApiBase,
     logger
   });
 
-  let tokenSource = storedToken !== null
-    ? "database"
-    : (config.telegramToken ? "environment" : "none");
-  let tokenKey = client.configured
-    ? "telegram_offset_" + sha256(client.token).slice(0, 16)
-    : "telegram_offset_disabled";
+  let tokenSource = accountId
+    ? "account"
+    : storedToken !== null
+      ? "database"
+      : (config.telegramToken ? "environment" : "none");
+  let tokenKey = accountId
+    ? `telegram_bot_offset_${accountId}`
+    : client.configured
+      ? "telegram_offset_" + sha256(client.token).slice(0, 16)
+      : "telegram_offset_disabled";
   let offset = Number(getSetting(db, tokenKey, "0")) || 0;
   let running = false;
+  let botInfo = null;
+  let lastError = null;
   let loopPromise = null;
   let abortController = null;
   let updateQueue = Promise.resolve();
@@ -338,13 +344,24 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     else if (broadcaster && typeof broadcaster.broadcast === "function") broadcaster.broadcast(event);
   }
 
+  function conversationKey(rawChatId) {
+    return accountId ? `tgbot:${accountId}:${rawChatId}` : String(rawChatId);
+  }
+
+  function rawChatId(conversation) {
+    const key = String(conversation?.telegram_chat_id || "");
+    if (!accountId) return key;
+    const prefix = `tgbot:${accountId}:`;
+    return key.startsWith(prefix) ? key.slice(prefix.length) : key;
+  }
+
   async function ingestUpdate(update) {
     const message = update?.message || update?.edited_message;
     if (!message || !message.chat) return null;
     if (message.from?.is_bot) return null;
     if (!["private", "group", "supergroup", "channel"].includes(message.chat.type)) return null;
 
-    const chatId = String(message.chat.id);
+    const chatId = conversationKey(String(message.chat.id));
     const from = message.from || message.chat;
     const content = extractContent(message);
     let translation = null;
@@ -374,12 +391,13 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
         const now = nowIso();
         db.prepare(
           `INSERT INTO conversations
-             (telegram_chat_id, channel, chat_type, title, username, status, assignee_id,
+             (telegram_chat_id, channel, account_id, chat_type, title, username, status, assignee_id,
               last_message_at, last_message_preview, last_message_direction,
               unread_count, created_at, updated_at)
-           VALUES (?, 'telegram', ?, ?, ?, 'open', NULL, ?, ?, 'in', 0, ?, ?)`
+           VALUES (?, 'telegram', ?, ?, ?, ?, 'open', NULL, ?, ?, 'in', 0, ?, ?)`
         ).run(
           chatId,
+          accountId,
           message.chat.type,
           title,
           username,
@@ -396,9 +414,10 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       } else {
         db.prepare(
           `UPDATE conversations
-           SET channel = 'telegram', chat_type = ?, title = ?, username = ?, updated_at = ?
+           SET channel = 'telegram', account_id = COALESCE(account_id, ?),
+               chat_type = ?, title = ?, username = ?, updated_at = ?
            WHERE id = ?`
-        ).run(message.chat.type, title, username, nowIso(), conversation.id);
+        ).run(accountId, message.chat.type, title, username, nowIso(), conversation.id);
       }
 
       const insert = db.prepare(
@@ -510,7 +529,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       ? await translate.prepareOutbound(text, options.targetLanguage, conversation)
       : { text, language: null, meta: {} };
     const outboundText = prepared.text;
-    const sent = await client.sendMessage(conversation.telegram_chat_id, outboundText);
+    const sent = await client.sendMessage(rawChatId(conversation), outboundText);
     const createdAt = new Date(
       Number(sent.date || Math.floor(Date.now() / 1000)) * 1000
     ).toISOString();
@@ -563,7 +582,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     if (!message?.telegram_message_id) {
       throw new TelegramError("这条消息缺少 Telegram 消息 ID，无法撤回", "INVALID_INPUT");
     }
-    await client.deleteMessage(conversation.telegram_chat_id, message.telegram_message_id);
+    await client.deleteMessage(rawChatId(conversation), message.telegram_message_id);
     return { remote: true };
   }
 
@@ -573,7 +592,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     }
 
     const sent = await client.sendMedia(
-      conversation.telegram_chat_id,
+      rawChatId(conversation),
       file.buffer,
       file.fileName,
       file.mimeType,
@@ -692,6 +711,15 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     }
     if (running) return true;
 
+    try {
+      botInfo = normalizeBotInfo(await client.getMe({ timeoutMs: 10000 }));
+      lastError = null;
+    } catch (error) {
+      lastError = error.message;
+      logger.warn("Telegram Bot 校验失败", error.message);
+      if (accountId) return false;
+    }
+
     if (config.telegramDeleteWebhook) {
       try {
         await client.deleteWebhook();
@@ -725,8 +753,34 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     return {
       id: String(info.id),
       username: info.username ? String(info.username) : "",
-      firstName: info.first_name ? String(info.first_name) : ""
+      firstName: info.first_name ? String(info.first_name) : "",
+      name: info.first_name ? String(info.first_name) : (info.username ? String(info.username) : "")
     };
+  }
+
+  function status() {
+    return {
+      enabled: Boolean(client.configured),
+      accountId,
+      configured: Boolean(client.configured),
+      running,
+      loginInProgress: false,
+      qr: null,
+      me: botInfo,
+      error: lastError,
+      passwordRequired: false,
+      passwordHint: ""
+    };
+  }
+
+  async function beginLogin() {
+    await start();
+    return status();
+  }
+
+  async function logout() {
+    await stop();
+    return status();
   }
 
   async function validateToken(nextToken) {
@@ -785,9 +839,12 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     get configured() { return client.configured; },
     get tokenSource() { return tokenSource; },
     get running() { return running; },
+    status,
     validateToken,
     getBotInfo,
     updateToken,
+    beginLogin,
+    logout,
     start,
     stop,
     ingestUpdate,

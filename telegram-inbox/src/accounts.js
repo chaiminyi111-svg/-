@@ -3,9 +3,10 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { createWhatsAppWebService, readCreds } = require("./whatsapp-web");
 const { createTelegramUserService, sessionExists } = require("./telegram-user");
+const { createTelegramService, TelegramClient } = require("./telegram");
 const { nowIso } = require("./util");
 
-const CHANNELS = new Set(["whatsapp_web", "telegram_user"]);
+const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot"]);
 
 class AccountError extends Error {
   constructor(message, code = "ACCOUNT_ERROR") {
@@ -16,10 +17,21 @@ class AccountError extends Error {
 }
 
 function channelLabel(channel) {
-  return channel === "whatsapp_web" ? "WhatsApp" : channel === "telegram_user" ? "Telegram" : channel;
+  return channel === "whatsapp_web" ? "WhatsApp"
+    : channel === "telegram_user" ? "Telegram"
+      : channel === "telegram_bot" ? "Telegram Bot"
+        : channel;
 }
 
-function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory }) {
+function readCredentials(row) {
+  try {
+    return JSON.parse(row?.credentials_json || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory, botFactory, botValidator }) {
   const services = new Map();
   const accountsDir = config.accountsDir || path.join(config.dataDir || config.root, "accounts");
 
@@ -36,6 +48,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (channel === "telegram_user") {
       return Boolean(config.telegramUserEnabled && Number(config.telegramUserApiId) > 0 && config.telegramUserApiHash);
     }
+    if (channel === "telegram_bot") return true;
     return false;
   }
 
@@ -81,11 +94,12 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   function fallbackStatus(row) {
     const channelOk = channelAvailable(row.channel);
+    const botConfigured = row.channel === "telegram_bot" && Boolean(readCredentials(row).token);
     return {
       enabled: channelOk,
       accountId: row.id,
       ownerId: row.owner_id,
-      configured: false,
+      configured: row.channel === "telegram_bot" ? botConfigured : false,
       running: false,
       loginInProgress: false,
       qr: null,
@@ -112,7 +126,15 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     };
     const service = row.channel === "whatsapp_web"
       ? (whatsappFactory ? whatsappFactory(common) : createWhatsAppWebService(common))
-      : (telegramFactory ? telegramFactory(common) : createTelegramUserService(common));
+      : row.channel === "telegram_bot"
+        ? (botFactory
+          ? botFactory({ ...common, token: readCredentials(row).token })
+          : createTelegramService({
+            ...common,
+            token: readCredentials(row).token,
+            accountId: row.id
+          }))
+        : (telegramFactory ? telegramFactory(common) : createTelegramUserService(common));
     services.set(row.id, service);
     return service;
   }
@@ -128,11 +150,15 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     );
     if (!externalId && !displayName) return;
     if (externalId === (row.external_id || "") && displayName === (row.display_name || "")) return;
+    const nextLabel = row.channel === "telegram_bot" &&
+      (!row.label || row.label === "Telegram Bot") && status.me.username
+      ? `@${status.me.username}`
+      : row.label;
     db.prepare(
       `UPDATE channel_accounts
-       SET external_id = ?, display_name = ?, updated_at = ?
+       SET label = ?, external_id = ?, display_name = ?, updated_at = ?
        WHERE id = ?`
-    ).run(externalId || null, displayName || null, nowIso(), row.id);
+    ).run(nextLabel, externalId || null, displayName || null, nowIso(), row.id);
   }
 
   function serialize(row, withStatus = true) {
@@ -167,7 +193,23 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(row);
   }
 
-  function createAccount(user, channel, label) {
+  async function validateBotToken(token) {
+    if (botValidator) return botValidator(token);
+    const probe = new TelegramClient({
+      token,
+      apiBase: config.telegramApiBase,
+      logger
+    });
+    const info = await probe.getMe({ timeoutMs: 10000 });
+    if (!info?.id) throw new AccountError("Telegram 未返回有效的机器人信息", "BAD_RESPONSE");
+    return {
+      id: String(info.id),
+      username: info.username || "",
+      name: info.first_name || info.username || ""
+    };
+  }
+
+  async function createAccount(user, channel, label, options = {}) {
     if (!enabled()) {
       throw new AccountError("渠道账号池未启用", "NOT_CONFIGURED");
     }
@@ -181,6 +223,26 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
     }
 
+    let credentials = null;
+    let finalLabel = String(label || "").trim();
+    if (channel === "telegram_bot") {
+      const token = String(options.token || "").trim();
+      if (!token) throw new AccountError("请输入 Telegram Bot Token", "INVALID_INPUT");
+      if (token.length > 200) throw new AccountError("Telegram Bot Token 过长", "INVALID_INPUT");
+      const duplicate = db.prepare(
+        "SELECT * FROM channel_accounts WHERE channel = 'telegram_bot'"
+      ).all().find(row => readCredentials(row).token === token);
+      if (duplicate) throw new AccountError("这个 Telegram Bot 已经添加过了", "CONFLICT");
+      let info;
+      try {
+        info = await validateBotToken(token);
+      } catch (error) {
+        throw new AccountError(error.message || "Telegram Bot Token 验证失败", "INVALID_INPUT");
+      }
+      credentials = JSON.stringify({ token });
+      if (!finalLabel) finalLabel = info.username ? `@${info.username}` : "Telegram Bot";
+    }
+
     const sessionPath = path.join(
       accountsDir,
       channel,
@@ -190,13 +252,14 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     const now = nowIso();
     const result = db.prepare(
       `INSERT INTO channel_accounts
-         (channel, owner_id, label, session_path, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
+         (channel, owner_id, label, session_path, credentials_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run(
       channel,
       user.id,
-      String(label || `${channelLabel(channel)} 账号`).slice(0, 60),
+      String(finalLabel || `${channelLabel(channel)} 账号`).slice(0, 60),
       sessionPath,
+      credentials,
       now,
       now
     );
@@ -211,6 +274,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       const service = serviceFor(row);
       try {
         await service.start();
+        const status = service.status?.();
+        if (status) rememberIdentity(row, status);
       } catch (error) {
         logger?.warn(`渠道账号 ${row.id} 启动失败`, error?.message || String(error));
       }
@@ -247,8 +312,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     else {
       try { fs.rmSync(row.session_path, { recursive: true, force: true }); } catch {}
     }
-    db.prepare("UPDATE channel_accounts SET external_id = NULL, display_name = NULL, updated_at = ? WHERE id = ?")
-      .run(nowIso(), row.id);
+    if (row.channel !== "telegram_bot") {
+      db.prepare("UPDATE channel_accounts SET external_id = NULL, display_name = NULL, updated_at = ? WHERE id = ?")
+        .run(nowIso(), row.id);
+    }
     return serialize(rowById(id));
   }
 
@@ -274,29 +341,29 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function sendReply(conversation, text, user, options = {}) {
     const row = conversation?.account_id ? rowById(conversation.account_id) : null;
-    if (!row) throw new AccountError("个人号账号不存在", "NOT_CONFIGURED");
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
     const service = serviceFor(row);
-    if (!service.running) throw new AccountError(`${channelLabel(row.channel)} 个人号未登录`, "NOT_CONFIGURED");
+    if (!service.running) throw new AccountError(`${channelLabel(row.channel)} 未连接`, "NOT_CONFIGURED");
     return service.sendReply(conversation, text, user, options);
   }
 
   async function sendMedia(conversation, file, user, options = {}) {
     const row = conversation?.account_id ? rowById(conversation.account_id) : null;
-    if (!row) throw new AccountError("个人号账号不存在", "NOT_CONFIGURED");
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
     const service = serviceFor(row);
-    if (!service.running) throw new AccountError(`${channelLabel(row.channel)} 个人号未登录`, "NOT_CONFIGURED");
+    if (!service.running) throw new AccountError(`${channelLabel(row.channel)} 未连接`, "NOT_CONFIGURED");
     if (typeof service.sendMedia !== "function") {
-      throw new AccountError("当前个人号渠道不支持发送附件", "NOT_SUPPORTED");
+      throw new AccountError("当前渠道账号不支持发送附件", "NOT_SUPPORTED");
     }
     return service.sendMedia(conversation, file, user, options);
   }
 
   async function deleteMessage(conversation, message) {
     const row = conversation?.account_id ? rowById(conversation.account_id) : null;
-    if (!row) throw new AccountError("个人号账号不存在", "NOT_CONFIGURED");
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
     const service = serviceFor(row);
     if (typeof service.deleteMessage !== "function") {
-      throw new AccountError("当前个人号渠道不支持撤回消息", "NOT_SUPPORTED");
+      throw new AccountError("当前渠道账号不支持撤回消息", "NOT_SUPPORTED");
     }
     return service.deleteMessage(conversation, message);
   }
@@ -310,6 +377,16 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     await service.stop();
     await service.start();
     return serialize(rowById(id));
+  }
+
+  async function getMedia(conversation, message) {
+    const row = conversation?.account_id ? rowById(conversation.account_id) : null;
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
+    const service = serviceFor(row);
+    if (typeof service.getMedia !== "function") {
+      throw new AccountError("当前渠道账号不支持媒体下载", "NOT_SUPPORTED");
+    }
+    return service.getMedia(message);
   }
 
   async function stopAll() {
@@ -337,6 +414,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     sendReply,
     sendMedia,
     deleteMessage,
+    getMedia,
     stopAll
   };
 }

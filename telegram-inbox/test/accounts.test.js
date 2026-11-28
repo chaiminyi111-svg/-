@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const { openDatabase, bootstrapAdmin, migrateLegacyWhatsAppAccount } = require("../src/db");
+const { openDatabase, bootstrapAdmin, migrateLegacyWhatsAppAccount, migrateLegacyTelegramBot, setSetting } = require("../src/db");
 const { hashPassword } = require("../src/auth");
 const { createLogger, nowIso } = require("../src/util");
 const { createAccountsService } = require("../src/accounts");
@@ -87,7 +87,7 @@ test("admins can add multiple accounts per channel and employees cannot manage t
   assert.equal(accounts.list(ctx.alice).length, 0);
   assert.equal(accounts.get(ctx.alice, first.id), null);
 
-  assert.throws(
+  await assert.rejects(
     () => accounts.createAccount(ctx.alice, "whatsapp_web", "Alice 的号"),
     error => error.code === "FORBIDDEN"
   );
@@ -381,6 +381,134 @@ test("legacy WhatsApp Web session is imported into the admin account pool", () =
     assert.equal(conversation.account_id, accountId);
     assert.equal(conversation.telegram_chat_id, `waweb:${accountId}:legacy`);
     assert.equal(migrateLegacyWhatsAppAccount(db, config), accountId);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 1);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function fakeTelegramBotFactory() {
+  const services = new Map();
+  const factory = ({ token, account }) => {
+    let running = false;
+    let me = null;
+    const service = {
+      get running() { return running; },
+      async start() {
+        running = true;
+        const id = String(token).split(":")[0];
+        me = { id, username: `bot_${id}`, firstName: `Bot ${id}`, name: `Bot ${id}` };
+        return true;
+      },
+      async stop() { running = false; },
+      async beginLogin() { await service.start(); return service.status(); },
+      async logout() { await service.stop(); return service.status(); },
+      status() {
+        return {
+          enabled: true,
+          accountId: account?.id || null,
+          configured: true,
+          running,
+          loginInProgress: false,
+          qr: null,
+          me,
+          error: null,
+          passwordRequired: false,
+          passwordHint: ""
+        };
+      },
+      async sendReply() { return { ok: true }; },
+      async getMedia() { return null; }
+    };
+    services.set(account?.id || token, service);
+    return service;
+  };
+  factory.services = services;
+  return factory;
+}
+
+test("admins can add multiple Telegram Bot accounts with independent tokens", async t => {
+  const ctx = setup();
+  const botFactory = fakeTelegramBotFactory();
+  const accounts = createAccountsService({
+    db: ctx.db,
+    config: ctx.config,
+    logger: ctx.logger,
+    botFactory,
+    botValidator: async token => ({
+      id: String(token).split(":")[0],
+      username: `bot_${String(token).split(":")[0]}`,
+      name: `Bot ${String(token).split(":")[0]}`
+    })
+  });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const first = await accounts.createAccount(ctx.admin, "telegram_bot", "", { token: "1001:aaa" });
+  const second = await accounts.createAccount(ctx.admin, "telegram_bot", "客服 Bot 2", { token: "1002:bbb" });
+  assert.equal(first.channel, "telegram_bot");
+  assert.equal(first.label, "@bot_1001");
+  assert.equal(accounts.get(ctx.admin, first.id).status.configured, true);
+  assert.equal(second.label, "客服 Bot 2");
+  assert.equal(accounts.list(ctx.admin).filter(row => row.channel === "telegram_bot").length, 2);
+  assert.equal("credentials_json" in accounts.get(ctx.admin, first.id), false);
+
+  await accounts.reconnect(ctx.admin, first.id);
+  const online = accounts.get(ctx.admin, first.id);
+  assert.equal(online.status.running, true);
+  assert.equal(online.status.me.username, "bot_1001");
+  assert.equal(online.displayName, "Bot 1001");
+
+  await assert.rejects(
+    () => accounts.createAccount(ctx.admin, "telegram_bot", "重复", { token: "1001:aaa" }),
+    error => error.code === "CONFLICT"
+  );
+  await assert.rejects(
+    () => accounts.createAccount(ctx.alice, "telegram_bot", "员工 Bot", { token: "1003:ccc" }),
+    error => error.code === "FORBIDDEN"
+  );
+  await assert.rejects(
+    () => accounts.createAccount(ctx.admin, "telegram_bot", "没有 Token", {}),
+    error => error.code === "INVALID_INPUT"
+  );
+});
+
+test("legacy single Telegram Bot is imported into the admin pool and rekeyed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "accounts-legacy-tg-"));
+  const config = {
+    root: path.resolve(__dirname, ".."),
+    dataDir: dir,
+    dbPath: path.join(dir, "legacy-tg.db"),
+    accountsDir: path.join(dir, "accounts"),
+    adminUsername: "admin",
+    adminPassword: "admin-pass-123",
+    adminDisplayName: "管理员",
+    telegramToken: "1001:legacy",
+    telegramApiBase: "https://api.telegram.org"
+  };
+  const db = openDatabase(config.dbPath);
+  try {
+    bootstrapAdmin(db, config);
+    setSetting(db, "telegram_bot_token", "1001:legacy");
+    const now = nowIso();
+    db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at)
+       VALUES ('8292213728', 'telegram', 'Carter', ?, ?)`
+    ).run(now, now);
+
+    const accountId = migrateLegacyTelegramBot(db, config);
+    assert.ok(accountId > 0);
+    const account = db.prepare("SELECT * FROM channel_accounts WHERE id = ?").get(accountId);
+    assert.equal(account.channel, "telegram_bot");
+    assert.equal(account.owner_id, 1);
+    assert.equal(JSON.parse(account.credentials_json).token, "1001:legacy");
+    const conversation = db.prepare("SELECT account_id, telegram_chat_id FROM conversations WHERE id = 1").get();
+    assert.equal(conversation.account_id, accountId);
+    assert.equal(conversation.telegram_chat_id, `tgbot:${accountId}:8292213728`);
+    assert.equal(migrateLegacyTelegramBot(db, config), accountId);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 1);
   } finally {
     db.close();

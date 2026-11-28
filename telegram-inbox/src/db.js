@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { hashPassword } = require("./auth");
-const { generatePassword, nowIso } = require("./util");
+const { generatePassword, nowIso, sha256 } = require("./util");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -30,10 +30,11 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS channel_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user')),
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot')),
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,
   session_path TEXT NOT NULL,
+  credentials_json TEXT,
   external_id TEXT,
   display_name TEXT,
   created_at TEXT NOT NULL,
@@ -252,7 +253,11 @@ function migrateChannelAccounts(db) {
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_accounts'"
   ).get();
   if (!table?.sql) return;
-  if (!/UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql)) return;
+  const columns = db.prepare("PRAGMA table_info(channel_accounts)").all();
+  const hasTokenColumn = columns.some(item => item.name === "credentials_json");
+  const needsRebuild = /UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql) ||
+    !table.sql.includes("'telegram_bot'") || !hasTokenColumn;
+  if (!needsRebuild) return;
 
   db.exec("PRAGMA foreign_keys = OFF;");
   try {
@@ -261,10 +266,11 @@ function migrateChannelAccounts(db) {
     db.exec(`
       CREATE TABLE channel_accounts_migrated (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user')),
+        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot')),
         owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         label TEXT NOT NULL,
         session_path TEXT NOT NULL,
+        credentials_json TEXT,
         external_id TEXT,
         display_name TEXT,
         created_at TEXT NOT NULL,
@@ -273,8 +279,8 @@ function migrateChannelAccounts(db) {
     `);
     db.exec(`
       INSERT INTO channel_accounts_migrated
-        (id, channel, owner_id, label, session_path, external_id, display_name, created_at, updated_at)
-      SELECT id, channel, owner_id, label, session_path, external_id, display_name, created_at, updated_at
+        (id, channel, owner_id, label, session_path, credentials_json, external_id, display_name, created_at, updated_at)
+      SELECT id, channel, owner_id, label, session_path, ${hasTokenColumn ? "credentials_json" : "NULL"}, external_id, display_name, created_at, updated_at
       FROM channel_accounts
     `);
     db.exec("DROP TABLE channel_accounts;");
@@ -358,6 +364,89 @@ function migrateLegacyWhatsAppAccount(db, config) {
   return accountId;
 }
 
+function normalizeLegacyTelegramBotConversations(db, accountId) {
+  const prefix = `tgbot:${accountId}:`;
+  const rows = db.prepare(
+    `SELECT id, telegram_chat_id FROM conversations
+     WHERE channel = 'telegram' AND (account_id IS NULL OR account_id = ?)`
+  ).all(accountId);
+  const clash = db.prepare(
+    "SELECT 1 AS found FROM conversations WHERE telegram_chat_id = ? AND id <> ?"
+  );
+  const update = db.prepare(
+    "UPDATE conversations SET account_id = ?, telegram_chat_id = ? WHERE id = ?"
+  );
+  for (const row of rows) {
+    const key = String(row.telegram_chat_id || "");
+    let next = key;
+    if (key && !key.startsWith(prefix)) {
+      const candidate = prefix + key;
+      next = clash.get(candidate, row.id) ? key : candidate;
+    }
+    update.run(accountId, next, row.id);
+  }
+}
+
+function migrateLegacyTelegramBot(db, config) {
+  const migratedId = Number(getSetting(db, "telegram_bot_pool_account_id", "0")) || 0;
+  if (migratedId) {
+    const existing = db.prepare(
+      "SELECT id FROM channel_accounts WHERE id = ? AND channel = 'telegram_bot'"
+    ).get(migratedId);
+    if (existing) {
+      normalizeLegacyTelegramBotConversations(db, existing.id);
+      return Number(existing.id);
+    }
+    return 0;
+  }
+
+  const token = String(
+    getSetting(db, "telegram_bot_token", null) || config?.telegramToken || ""
+  ).trim();
+  if (!token) return 0;
+
+  const bots = db.prepare("SELECT * FROM channel_accounts WHERE channel = 'telegram_bot'").all();
+  const existing = bots.find(row => {
+    try {
+      return JSON.parse(row.credentials_json || "{}").token === token;
+    } catch {
+      return false;
+    }
+  });
+
+  let accountId;
+  if (existing) {
+    accountId = Number(existing.id);
+  } else {
+    const admin = db.prepare(
+      "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+    ).get();
+    if (!admin) return 0;
+    const now = nowIso();
+    const sessionPath = path.join(
+      config.accountsDir || path.join(config.dataDir || config.root, "accounts"),
+      "telegram_bot",
+      `${admin.id}-${Date.now()}`
+    );
+    const result = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, label, session_path, credentials_json, created_at, updated_at)
+       VALUES ('telegram_bot', ?, 'Telegram Bot', ?, ?, ?, ?)`
+    ).run(admin.id, sessionPath, JSON.stringify({ token }), now, now);
+    accountId = Number(result.lastInsertRowid);
+  }
+
+  setSetting(db, "telegram_bot_pool_account_id", accountId);
+  const offsetKey = `telegram_bot_offset_${accountId}`;
+  if (getSetting(db, offsetKey, null) === null) {
+    const legacyOffset = getSetting(db, `telegram_offset_${sha256(token).slice(0, 16)}`, null);
+    if (legacyOffset !== null) setSetting(db, offsetKey, legacyOffset);
+  }
+  setSetting(db, "telegram_bot_token", "");
+  normalizeLegacyTelegramBotConversations(db, accountId);
+  return accountId;
+}
+
 function ensureColumn(db, table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
   if (!columns.some(item => item.name === column)) {
@@ -424,6 +513,7 @@ module.exports = {
   bootstrapAdmin,
   migrateAccountOwnersToAdmin,
   migrateLegacyWhatsAppAccount,
+  migrateLegacyTelegramBot,
   withTransaction,
   audit,
   getSetting,

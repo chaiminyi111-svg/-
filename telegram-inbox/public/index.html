@@ -607,7 +607,7 @@
 
       <div class="channel-divider"></div>
 
-      <div class="channel-status" id="channelStatus">
+      <div class="channel-status" id="channelStatus" hidden>
         <span class="channel-dot" id="channelDot" aria-hidden="true"></span>
         <div>
           <strong>Telegram Bot</strong>
@@ -615,7 +615,7 @@
         </div>
       </div>
 
-      <form id="telegramForm" class="channel-form">
+      <form id="telegramForm" class="channel-form" hidden>
         <label>
           Bot Token
           <input
@@ -635,10 +635,12 @@
         <div id="channelError" class="form-error" hidden></div>
       </form>
 
-      <div class="channel-help">
+      <div class="channel-help" hidden>
         <strong>怎么获取 Token？</strong>
         <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
       </div>
+
+      <p class="channel-note">Telegram Bot 统一在「管理 → 渠道账号」添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
 
       <div class="channel-divider"></div>
 
@@ -1111,18 +1113,22 @@
 
           <div class="admin-block">
             <h4>添加渠道账号</h4>
-            <p class="channel-note">添加后用手机扫码登录。每个账号使用独立会话目录，可同时挂载多个账号。</p>
+            <p class="channel-note">Telegram Bot 填 Token 后即可接收消息；Telegram 个人号和 WhatsApp 个人号添加后用手机扫码登录。可同时挂载多个账号。</p>
             <form id="adminAddAccountForm" class="admin-form">
               <div class="admin-form-grid">
                 <label>渠道
                   <select id="adminNewAccountChannel">
+                    <option value="telegram_bot">Telegram Bot（多机器人）</option>
                     <option value="telegram_user">Telegram 个人号（飞机号）</option>
                     <option value="whatsapp_web">WhatsApp 个人号</option>
                   </select>
                 </label>
-                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：飞机号 1 / 客服 WhatsApp"></label>
+                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：客服 Bot 1 / 飞机号 1 / 客服 WhatsApp"></label>
               </div>
-              <button class="primary" type="submit">添加并扫码</button>
+              <label id="adminNewAccountTokenWrap">Bot Token
+                <input id="adminNewAccountToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">
+              </label>
+              <button class="primary" type="submit">添加账号</button>
               <div id="adminAccountMessage" class="form-error" hidden></div>
             </form>
           </div>

@@ -336,6 +336,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     ).get(config.whatsappWebSessionPath));
   }
 
+  function legacyTelegramBotMigrated() {
+    return Boolean(config.legacyTelegramBotAccountId);
+  }
+
   function loginAllowed(ip) {
     const now = Date.now();
     const windowMs = 5 * 60 * 1000;
@@ -451,11 +455,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/health", (req, res) => {
+    const telegramBotAccounts = Number(
+      db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE channel = 'telegram_bot'").get().c
+    );
     res.json({
       ok: true,
       service: "telegram-support-inbox",
       version: VERSION,
-      telegramConfigured: Boolean(telegram?.configured),
+      telegramConfigured: Boolean(telegram?.configured) || telegramBotAccounts > 0,
+      telegramRunning: Boolean(telegram?.running),
+      telegramBotAccounts,
       whatsappConfigured: Boolean(whatsapp?.configured),
       whatsappWebEnabled: Boolean(whatsappWeb?.status?.().enabled),
       whatsappWebConfigured: Boolean(whatsappWeb?.configured),
@@ -982,6 +991,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.post("/api/admin/telegram", requireAdmin, asyncRoute(async (req, res) => {
+    if (legacyTelegramBotMigrated()) return jsonError(res, 409, "Telegram Bot 已迁移到渠道账号池，请在「管理 → 渠道账号」中操作");
     const token = String(req.body?.token || "").trim();
     if (!token) return jsonError(res, 400, "请输入 Telegram Bot Token");
     if (token.length > 200) return jsonError(res, 400, "Telegram Bot Token 过长");
@@ -1017,6 +1027,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.delete("/api/admin/telegram", requireAdmin, asyncRoute(async (req, res) => {
+    if (legacyTelegramBotMigrated()) return jsonError(res, 409, "Telegram Bot 已迁移到渠道账号池，请在「管理 → 渠道账号」中操作");
     try {
       await telegram.updateToken("");
     } catch (error) {
@@ -1324,9 +1335,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         },
         {
           channel: "telegram_user",
-          label: "Telegram",
+          label: "Telegram 个人号",
           available: accounts.channelAvailable("telegram_user"),
           hint: accounts.channelHint("telegram_user")
+        },
+        {
+          channel: "telegram_bot",
+          label: "Telegram Bot",
+          available: accounts.channelAvailable("telegram_bot"),
+          hint: accounts.channelHint("telegram_bot")
         }
       ],
       accounts: accounts.list(req.user)
@@ -1341,13 +1358,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ account });
   });
 
-  app.post("/api/accounts", requireAdmin, (req, res) => {
+  app.post("/api/accounts", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     try {
-      const row = accounts.createAccount(
+      const row = await accounts.createAccount(
         req.user,
         String(req.body?.channel || ""),
-        String(req.body?.label || "")
+        String(req.body?.label || ""),
+        { token: String(req.body?.token || "") }
       );
       const account = accounts.get(req.user, row.id);
       audit(db, req.user.id, "account.created", "channel_account", row.id, row.channel);
@@ -1355,7 +1373,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     } catch (error) {
       return accountErrorResponse(res, error);
     }
-  });
+  }));
 
   app.post("/api/accounts/:id/login", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
@@ -1665,7 +1683,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (req.body.length > 20 * 1024 * 1024) {
       return jsonError(res, 413, "文件不能超过 20MB");
     }
-    if (channel === "telegram" && !telegram?.configured) {
+    if (channel === "telegram" && !conversation.account_id && !telegram?.configured) {
       return jsonError(res, 503, "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送附件");
     }
 
@@ -1687,9 +1705,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       mimeType,
       caption
     };
-    const mediaService = channel === "telegram"
-      ? telegram
-      : (conversation.account_id ? accounts : whatsappWeb);
+    const mediaService = conversation.account_id
+      ? accounts
+      : channel === "telegram" ? telegram : whatsappWeb;
     if (!mediaService || typeof mediaService.sendMedia !== "function") {
       return jsonError(res, 503, `${channel === "whatsapp_web" ? "WhatsApp 个人号" : "当前渠道"}暂不支持发送附件`);
     }
@@ -2008,11 +2026,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (channel !== "telegram") {
       return jsonError(res, 501, "当前渠道暂不支持媒体下载");
     }
-    if (!telegram?.configured) return jsonError(res, 503, "未配置 Telegram Bot Token");
+    if (!conversation.account_id && !telegram?.configured) {
+      return jsonError(res, 503, "未配置 Telegram Bot Token");
+    }
 
     let media;
     try {
-      media = await telegram.getMedia(message);
+      media = conversation.account_id
+        ? await accounts.getMedia(conversation, message)
+        : await telegram.getMedia(message);
     } catch (error) {
       logger?.warn("获取 Telegram 媒体失败", error.message);
       return jsonError(res, 502, "获取媒体失败");
