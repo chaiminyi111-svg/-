@@ -94,14 +94,22 @@ function startMockTelegram() {
     }
 
     if (url.pathname === "/botTEST/getFile") {
+      const payload = JSON.parse(body || "{}");
+      const filePath = payload.file_id === "OCTET" ? "photos/file_octet.jpg" : "photos/file_1.jpg";
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ ok: true, result: { file_path: "photos/file_1.jpg" } }));
+      res.end(JSON.stringify({ ok: true, result: { file_path: filePath } }));
       return;
     }
 
     if (url.pathname === "/file/botTEST/photos/file_1.jpg") {
       res.setHeader("content-type", "image/jpeg");
       res.end(Buffer.from("fake-image-bytes"));
+      return;
+    }
+
+    if (url.pathname === "/file/botTEST/photos/file_octet.jpg") {
+      res.setHeader("content-type", "application/octet-stream");
+      res.end(Buffer.from("fake-octet-image-bytes"));
       return;
     }
 
@@ -520,6 +528,162 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(invalid.response.status, 400);
   });
 
+  await t.test("admin can generate and serve a clickable customer image", async () => {
+    const before = await apiRequest(base, "/api/admin/support-image", { cookie: adminCookie });
+    assert.equal(before.response.status, 200);
+    assert.equal(before.data.image.imageUrl, "");
+    assert.deepEqual(before.data.image.hotspots, []);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const hotspots = [
+      { channel: "whatsapp", x: 7.778, y: 32.5, width: 84.444, height: 21.25 },
+      { channel: "telegram", x: 7.778, y: 56.875, width: 84.444, height: 21.25 }
+    ];
+    const upload = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: png
+    });
+    const uploaded = await upload.json();
+    assert.equal(upload.status, 200, JSON.stringify(uploaded));
+    assert.match(uploaded.image.imageUrl, /^\/support-image\?v=/);
+    assert.equal(uploaded.image.hotspots.length, 2);
+    assert.equal(uploaded.image.stale, false);
+
+    const served = await fetch(base + "/support-image");
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+
+    const page = await apiRequest(base, "/go");
+    assert.equal(page.response.status, 200);
+    assert.match(page.data.raw, /\/support-image\?v=/);
+    assert.match(page.data.raw, /class="hotspot whatsapp"/);
+    assert.match(page.data.raw, /class="hotspot telegram"/);
+    assert.match(page.data.raw, /https:\/\/wa\.me\/8613900001111/);
+    assert.match(page.data.raw, /https:\/\/t\.me\/new_support_bot/);
+
+    const invalid = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: Buffer.from("not an image")
+    });
+    assert.equal(invalid.status, 400);
+
+    const cleared = await apiRequest(base, "/api/admin/support-image", {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleared.response.status, 200);
+    assert.equal(cleared.data.image.imageUrl, "");
+  });
+
+  await t.test("admin can generate and share one-tap channel cards", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const created = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "whatsapp"
+      },
+      body: png
+    });
+    const createdData = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdData));
+    const card = createdData.card;
+    assert.match(card.code, /^[A-Za-z0-9_-]{6,32}$/);
+    assert.equal(card.channel, "whatsapp");
+    assert.equal(card.targetUrl, "https://wa.me/8613900001111");
+    assert.equal(card.sharePath, `/s/${card.code}`);
+    assert.equal(card.imageUrl, `/share-cards/${card.code}/image`);
+
+    const list = await apiRequest(base, "/api/admin/share-cards", { cookie: adminCookie });
+    assert.equal(list.response.status, 200);
+    assert.equal(list.data.cards.length, 1);
+    assert.equal(list.data.cards[0].code, card.code);
+
+    const image = await fetch(base + card.imageUrl);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+
+    const direct = await fetch(base + card.sharePath, {
+      redirect: "manual",
+      headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }
+    });
+    assert.equal(direct.status, 302);
+    assert.equal(direct.headers.get("location"), "https://wa.me/8613900001111");
+
+    const preview = await fetch(base + card.sharePath + "?preview=1");
+    assert.equal(preview.status, 200);
+    const previewHtml = await preview.text();
+    assert.match(previewHtml, /property="og:title"/);
+    assert.match(previewHtml, /property="og:image"/);
+    assert.match(previewHtml, new RegExp(`/share-cards/${card.code}/image`));
+    assert.match(previewHtml, /https:\/\/wa\.me\/8613900001111/);
+
+    const bot = await fetch(base + card.sharePath, {
+      headers: { "user-agent": "facebookexternalhit/1.1" }
+    });
+    assert.equal(bot.status, 200);
+    assert.match(await bot.text(), /property="og:image"/);
+
+    const qr = await apiRequest(base, `/api/admin/share-cards/${card.id}/qr`, { cookie: adminCookie });
+    assert.equal(qr.response.status, 200);
+    assert.match(qr.data.qrDataUrl, /^data:image\/png;base64,/);
+    assert.equal(qr.data.shareUrl, `${base}${card.sharePath}`);
+
+    const telegram = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    const telegramData = await telegram.json();
+    assert.equal(telegram.status, 201, JSON.stringify(telegramData));
+    assert.equal(telegramData.card.targetUrl, "https://t.me/new_support_bot");
+
+    const invalid = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "whatsapp"
+      },
+      body: Buffer.from("not an image")
+    });
+    assert.equal(invalid.status, 400);
+
+    const deleted = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200);
+
+    const goneImage = await fetch(base + card.imageUrl);
+    assert.equal(goneImage.status, 404);
+    const goneShare = await fetch(base + card.sharePath, { redirect: "manual" });
+    assert.equal(goneShare.status, 404);
+  });
+
   await t.test("admin can list conversation and messages", async () => {
     const list = await apiRequest(base, "/api/conversations?scope=all&status=all", {
       cookie: adminCookie
@@ -592,6 +756,12 @@ test("Telegram support inbox end-to-end API", async t => {
 
     const denied = await apiRequest(base, "/api/admin/support-links", { cookie: agent1Cookie });
     assert.equal(denied.response.status, 403);
+
+    const deniedImage = await apiRequest(base, "/api/admin/support-image", { cookie: agent1Cookie });
+    assert.equal(deniedImage.response.status, 403);
+
+    const deniedCards = await apiRequest(base, "/api/admin/share-cards", { cookie: agent1Cookie });
+    assert.equal(deniedCards.response.status, 403);
   });
 
   await t.test("admin can create a read-only viewer account", async () => {
@@ -784,7 +954,27 @@ test("Telegram support inbox end-to-end API", async t => {
     });
     assert.equal(media.status, 200);
     assert.equal(media.headers.get("content-type"), "image/jpeg");
+    assert.match(media.headers.get("content-disposition"), /^inline;/);
     assert.equal(Buffer.from(await media.arrayBuffer()).toString(), "fake-image-bytes");
+
+    const octetPhoto = await telegram.ingestUpdate({
+      update_id: 3,
+      message: {
+        message_id: 102,
+        date: now + 2,
+        chat: { id: 555, type: "private", username: "alice" },
+        from: { id: 555, first_name: "Alice", username: "alice" },
+        photo: [{ file_id: "OCTET", width: 100, height: 100, file_size: 21 }],
+        caption: "无 MIME 图片"
+      }
+    });
+    const octetMedia = await fetch(`${base}/api/messages/${octetPhoto.message.id}/media`, {
+      headers: { cookie: adminCookie }
+    });
+    assert.equal(octetMedia.status, 200);
+    assert.equal(octetMedia.headers.get("content-type"), "image/jpeg");
+    assert.match(octetMedia.headers.get("content-disposition"), /^inline;/);
+    assert.equal(Buffer.from(await octetMedia.arrayBuffer()).toString(), "fake-octet-image-bytes");
 
     const anonymous = await fetch(`${base}/api/messages/${photo.message.id}/media`);
     assert.equal(anonymous.status, 401);
@@ -925,7 +1115,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(result.data.stats.rangeDays, 7);
     assert.equal(result.data.stats.daily.length, 7);
     assert.equal(result.data.stats.totals.conversations, 1);
-    assert.equal(result.data.stats.totals.messagesIn, 2);
+    assert.equal(result.data.stats.totals.messagesIn, 3);
     assert.equal(result.data.stats.totals.messagesOut, 3);
     assert.equal(result.data.stats.totals.newConversations, 1);
     assert.equal(result.data.stats.totals.assigned, 1);

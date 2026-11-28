@@ -890,6 +890,7 @@ textarea {
   border-radius: 9px;
   margin: 2px 0 6px;
   background: #e9f0f6;
+  cursor: zoom-in;
 }
 
 .bubble .message-media:last-child { margin-bottom: 0; }
@@ -1076,6 +1077,172 @@ textarea {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.6;
+}
+
+.support-image-editor {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.support-image-actions,
+.support-image-hotspot-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.support-image-actions .ghost,
+.support-image-hotspot-tools .ghost {
+  min-height: 34px;
+  font-size: 11px;
+}
+
+.support-image-hotspot-tools {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.support-image-hotspot-tools .ghost.active {
+  border-color: #0d7fb4;
+  color: #0d7fb4;
+  background: rgba(13, 127, 180, .08);
+}
+
+.support-image-stage {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 360px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0b10;
+  touch-action: none;
+  user-select: none;
+}
+
+.support-image-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+
+.support-image-stage.drawing,
+.support-image-stage.drawing * {
+  cursor: crosshair;
+}
+
+.support-image-hotspots {
+  position: absolute;
+  inset: 0;
+}
+
+.support-hotspot {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 2px solid;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .65);
+}
+
+.support-hotspot.whatsapp {
+  border-color: #25d366;
+  background: rgba(37, 211, 102, .22);
+}
+
+.support-hotspot.telegram {
+  border-color: #2aabee;
+  background: rgba(42, 171, 238, .22);
+}
+
+.share-card-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.share-card-list {
+  display: grid;
+  gap: 8px;
+}
+
+.share-card-empty {
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.share-card-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.share-card-item img.share-card-thumb {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 90px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #0d0b10;
+}
+
+.share-card-info {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.share-card-info strong { font-size: 12px; }
+.share-card-info small { color: var(--muted); font-size: 11px; }
+.share-card-info code {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.share-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.share-card-actions button {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 10px;
+}
+
+.share-card-qr {
+  flex: 0 0 auto;
+  width: 120px;
+  height: 120px;
+  border-radius: 8px;
+  background: #fff;
 }
 
 .channel-help strong { display: block; margin-bottom: 3px; color: #52697e; font-size: 11px; }
@@ -3113,4 +3280,150 @@ input:focus, select:focus, textarea:focus {
   color: #fff;
   background: #d93025;
   border-color: #d93025;
+}
+
+.message-row.pending .bubble {
+  opacity: .72;
+}
+
+.delivery-status.sending {
+  color: var(--muted);
+}
+
+/* ---------- Visible channel labels and panel KPIs ---------- */
+.channel-chip {
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.channel-chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.channel-chip.telegram_user {
+  background: #eef0ff;
+  color: #4f5bd5;
+}
+
+:root[data-theme] .channel-chip.telegram_user {
+  background: rgba(99, 102, 241, .16);
+  color: #a5b4fc;
+}
+
+.sidebar-stats-grid strong.danger {
+  color: #c0392b;
+}
+
+.viewer-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 2px 2px -4px;
+}
+
+#viewerRangeHint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.viewer-view .stats-card-item.primary {
+  border-color: #cfe7f5;
+  background: linear-gradient(160deg, #f2fbff, #eaf6fd);
+  box-shadow: 0 7px 20px rgba(23, 48, 73, .06);
+}
+
+.viewer-view .stats-card-item.primary strong {
+  color: var(--tg-dark);
+  font-size: 26px;
+}
+
+/* ---------- Image viewer ---------- */
+body.image-viewer-open { overflow: hidden; }
+
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 64px 20px 24px;
+  background: rgba(3, 6, 10, .94);
+  backdrop-filter: blur(8px);
+}
+
+.image-viewer-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  color: #f4f6f8;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .7), transparent);
+}
+
+.image-viewer-bar > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.image-viewer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.image-viewer-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .1);
+  color: #f4f6f8;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.image-viewer-button:hover { background: rgba(255, 255, 255, .18); }
+
+.image-viewer img {
+  display: block;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 120px);
+  object-fit: contain;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .04);
+  box-shadow: 0 18px 70px rgba(0, 0, 0, .5);
+}
+
+@media (max-width: 560px) {
+  .image-viewer { padding: 58px 12px 16px; }
+  .image-viewer-bar { padding: 10px 12px; }
+  .image-viewer img { max-width: calc(100vw - 24px); max-height: calc(100vh - 100px); }
+  .image-viewer-button { min-height: 32px; padding: 5px 9px; font-size: 11px; }
 }

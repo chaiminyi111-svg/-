@@ -109,6 +109,7 @@ const state = {
   active: null,
   messages: [],
   hasMore: false,
+  messageCache: new Map(),
   filters: { scope: "all", status: "open", q: "" },
   mode: "shared",
   cannedReplies: [],
@@ -141,6 +142,14 @@ const state = {
   telegramConfigured: false,
   whatsappConfigured: false,
   whatsappWebConfigured: false,
+  supportImage: null,
+  supportImageBlob: null,
+  supportImagePreviewUrl: "",
+  supportImageHotspots: [],
+  supportHotspotMode: null,
+  supportHotspotDrag: null,
+  supportImageDirty: false,
+  shareCards: [],
   eventSource: null,
   sseConnected: false,
   fallbackTimer: null,
@@ -256,10 +265,12 @@ async function enterInbox() {
   }
   showInbox();
   if (state.me.role === "admin") await loadUsers();
-  await loadTranslateConfig();
-  await loadAiPreferences();
-  await loadConversations();
-  await loadSidebarStats();
+  await Promise.all([
+    loadTranslateConfig(),
+    loadAiPreferences(),
+    loadConversations(),
+    loadSidebarStats()
+  ]);
   connectRealtime();
   startFallbackPolling();
 }
@@ -325,6 +336,7 @@ function showLogin() {
   state.activeId = null;
   state.active = null;
   state.messages = [];
+  state.messageCache.clear();
   state.conversations = [];
   state.counts = {};
   state.filters = { scope: "all", status: "open", q: "" };
@@ -497,7 +509,10 @@ function renderConversationList() {
   for (const conversation of state.conversations) {
     const item = document.createElement("button");
     item.type = "button";
-    item.className = "conversation-item" + (conversation.id === state.activeId ? " active" : "");
+    const selected = conversation.id === state.activeId;
+    item.className = "conversation-item" + (selected ? " active" : "");
+    item.dataset.conversationId = String(conversation.id);
+    item.setAttribute("aria-current", selected ? "true" : "false");
     item.addEventListener("click", () => selectConversation(conversation.id));
 
     const avatar = document.createElement("div");
@@ -526,10 +541,11 @@ function renderConversationList() {
     meta.className = "conversation-meta";
     const channel = document.createElement("span");
     channel.className = "channel-chip " + (conversation.channel || "telegram");
-    channel.textContent = conversation.channel === "whatsapp" || conversation.channel === "whatsapp_web"
-      ? "WA"
-      : "TG";
-    channel.title = channelLabel(conversation.channel);
+    channel.textContent = channelLabel(conversation.channel);
+    channel.title = conversation.accountId
+      ? `${channelLabel(conversation.channel)} · ${conversation.accountLabel || conversation.accountName || "渠道账号"}`
+      : `客户渠道：${channelLabel(conversation.channel)}`;
+    channel.setAttribute("aria-label", channel.title);
     meta.appendChild(channel);
     if (conversation.accountId) {
       const account = document.createElement("span");
@@ -581,6 +597,15 @@ function renderConversationList() {
   updateDocumentTitle();
 }
 
+function updateConversationSelection() {
+  const activeId = String(state.activeId ?? "");
+  document.querySelectorAll("#conversationList .conversation-item").forEach(item => {
+    const selected = item.dataset.conversationId === activeId;
+    item.classList.toggle("active", selected);
+    item.setAttribute("aria-current", selected ? "true" : "false");
+  });
+}
+
 function updateDocumentTitle() {
   const unread = state.conversations.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
   document.title = unread
@@ -602,9 +627,45 @@ function upsertConversation(conversation) {
   if (state.activeId === conversation.id) state.active = conversation;
 }
 
+function rememberThread(id, messages = state.messages, hasMore = state.hasMore) {
+  if (!id) return;
+  state.messageCache.delete(id);
+  state.messageCache.set(id, { messages: messages.slice(), hasMore });
+  while (state.messageCache.size > 20) {
+    state.messageCache.delete(state.messageCache.keys().next().value);
+  }
+}
+
+function forgetThread(id) {
+  if (id) state.messageCache.delete(id);
+}
+
+function mergeMessage(list, message) {
+  const original = message.meta?.originalText || message.body;
+  const optimisticIndex = list.findIndex(item =>
+    item.optimistic && item.direction === "out" && item.body === original
+  );
+  if (optimisticIndex >= 0) list.splice(optimisticIndex, 1);
+
+  const index = list.findIndex(item => item.id === message.id);
+  if (index >= 0) list[index] = message;
+  else list.push(message);
+  list.sort((a, b) => {
+    return new Date(a.createdAt || 0) - new Date(b.createdAt || 0) || a.id - b.id;
+  });
+}
+
+function dropOptimisticMessage(id, conversationId) {
+  const matches = item => item.optimistic && item.id === id;
+  if (state.activeId === conversationId) state.messages = state.messages.filter(item => !matches(item));
+  const cached = state.messageCache.get(conversationId);
+  if (cached) cached.messages = cached.messages.filter(item => !matches(item));
+}
+
 async function selectConversation(id) {
   if (!id) return;
   if (state.activeId === id) {
+    updateConversationSelection();
     document.body.classList.add("mobile-chat-open");
     $("#chatEmpty").hidden = true;
     $("#chatPanel").hidden = false;
@@ -614,11 +675,17 @@ async function selectConversation(id) {
     return;
   }
 
+  if (state.activeId && state.messages.length) {
+    rememberThread(state.activeId);
+  }
+
   const token = ++state.threadToken;
   state.activeId = id;
+  updateConversationSelection();
   state.active = state.conversations.find(item => item.id === id) || null;
-  state.messages = [];
-  state.hasMore = false;
+  const cached = state.messageCache.get(id);
+  state.messages = cached ? cached.messages.slice() : [];
+  state.hasMore = cached ? cached.hasMore : false;
   state.customerDirty = false;
   state.customerTags = [...(state.active?.tags || [])];
   state.aiSuggestion = null;
@@ -628,28 +695,32 @@ async function selectConversation(id) {
   $("#chatEmpty").hidden = true;
   $("#chatPanel").hidden = false;
   renderChatHeader();
-  renderMessages();
+  renderMessages({ scrollToBottom: Boolean(cached) });
 
-  if (!state.active) {
-    try {
-      const data = await api(`/api/conversations/${id}`);
+  let detailFailed = false;
+  const detailPromise = state.active
+    ? Promise.resolve()
+    : api(`/api/conversations/${id}`).then(data => {
       if (token !== state.threadToken) return;
       state.active = data.conversation;
       upsertConversation(data.conversation);
       renderChatHeader();
-    } catch (error) {
+    }).catch(error => {
       if (token !== state.threadToken) return;
+      detailFailed = true;
       state.activeId = null;
       state.active = null;
       renderChatHeader();
       showToast(error.message, "error");
-      return;
-    }
-  }
+    });
 
-  await loadMessages(id, token);
-  await loadAiSuggestion(id, token);
+  const messagesPromise = loadMessages(id, token);
+  loadAiSuggestion(id, token);
+
+  await detailPromise;
+  if (token !== state.threadToken || detailFailed) return;
   markRead(id);
+  await messagesPromise;
 }
 
 async function loadMessages(id, token) {
@@ -658,6 +729,7 @@ async function loadMessages(id, token) {
     if (state.activeId !== id || token !== state.threadToken) return;
     state.messages = data.messages;
     state.hasMore = data.hasMore;
+    rememberThread(id, data.messages, data.hasMore);
     renderMessages({ scrollToBottom: true });
   } catch (error) {
     if (token === state.threadToken && error.status !== 401) {
@@ -688,6 +760,7 @@ async function loadMoreMessages() {
 
     state.messages = [...older, ...state.messages];
     state.hasMore = data.hasMore;
+    rememberThread(id, state.messages, state.hasMore);
     renderMessages();
     list.scrollTop = previousTop + (list.scrollHeight - previousHeight);
   } catch (error) {
@@ -737,7 +810,7 @@ function renderMessages(options = {}) {
 function buildMessageRow(message) {
   const out = message.direction === "out";
   const row = document.createElement("div");
-  row.className = "message-row " + (out ? "out" : "in");
+  row.className = "message-row " + (out ? "out" : "in") + (message.optimistic ? " pending" : "");
 
   if (!out) {
     const avatar = document.createElement("div");
@@ -775,21 +848,71 @@ function buildMessageRow(message) {
     time.appendChild(delivery);
   }
 
-  const actions = document.createElement("div");
-  actions.className = "message-actions";
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "message-action";
-  remove.dataset.messageAction = "delete";
-  remove.dataset.messageId = String(message.id);
-  remove.dataset.direction = message.direction;
-  remove.textContent = out ? "撤回" : "删除";
-  remove.title = out ? "撤回这条消息" : "删除对方这条消息";
-  actions.appendChild(remove);
+  stack.append(bubble, time);
 
-  stack.append(bubble, time, actions);
+  if (!message.optimistic) {
+    const actions = document.createElement("div");
+    actions.className = "message-actions";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "message-action";
+    remove.dataset.messageAction = "delete";
+    remove.dataset.messageId = String(message.id);
+    remove.dataset.direction = message.direction;
+    remove.textContent = out ? "撤回" : "删除";
+    remove.title = out ? "撤回这条消息" : "删除对方这条消息";
+    actions.appendChild(remove);
+    stack.appendChild(actions);
+  }
+
   row.appendChild(stack);
   return row;
+}
+
+function isImageMimeType(value) {
+  return /^image\//i.test(String(value || "").split(";")[0].trim());
+}
+
+function isImageMedia(meta) {
+  return isImageMimeType(meta.mimeType) ||
+    /\.(avif|bmp|gif|jpe?g|png|webp)$/i.test(String(meta.fileName || ""));
+}
+
+function openImageViewer(source, { alt = "图片", fileName = "" } = {}) {
+  if (!source) return;
+  const viewer = $("#imageViewer");
+  const image = $("#imageViewerImage");
+  const download = $("#imageViewerDownload");
+  const title = $("#imageViewerTitle");
+  if (!viewer || !image || !download || !title) return;
+  image.src = source;
+  image.alt = alt;
+  title.textContent = fileName || alt || "图片预览";
+  download.href = source;
+  download.download = fileName || "image";
+  viewer.hidden = false;
+  document.body.classList.add("image-viewer-open");
+}
+
+function closeImageViewer() {
+  const viewer = $("#imageViewer");
+  const image = $("#imageViewerImage");
+  if (!viewer) return;
+  viewer.hidden = true;
+  if (image) image.removeAttribute("src");
+  document.body.classList.remove("image-viewer-open");
+}
+
+function appendImagePreview(bubble, source, { alt = "图片", fileName = "" } = {}) {
+  const image = document.createElement("img");
+  image.className = "message-media";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.alt = alt;
+  image.src = source;
+  image.addEventListener("click", () => openImageViewer(source, { alt, fileName }));
+  bubble.appendChild(image);
+  return image;
 }
 
 function appendMessageContent(bubble, message) {
@@ -797,18 +920,18 @@ function appendMessageContent(bubble, message) {
   const meta = message.meta || {};
   const body = String(message.body || "");
   const mediaUrl = `/api/messages/${encodeURIComponent(message.id)}/media`;
-  const canProxyMedia = (state.active?.channel || "telegram") === "telegram" && state.telegramConfigured;
+  const channel = state.active?.channel || "telegram";
+  const previewUrl = message.optimistic && typeof meta.previewUrl === "string" ? meta.previewUrl : "";
+  const mediaSource = previewUrl || mediaUrl;
+  const canProxyMedia =
+    Boolean(previewUrl) ||
+    (channel === "telegram" && state.telegramConfigured) ||
+    (channel === "whatsapp_web" && Boolean(meta.localFile));
 
   if (type === "photo") {
     if (canProxyMedia) {
-      const image = document.createElement("img");
-      image.className = "message-media";
-      image.loading = "lazy";
-      image.decoding = "async";
-      image.alt = meta.fileName || "Telegram 图片";
-      image.src = mediaUrl;
-      image.addEventListener("click", () => window.open(mediaUrl, "_blank", "noopener,noreferrer"));
-      bubble.appendChild(image);
+      const alt = meta.fileName || (channel === "whatsapp_web" ? "WhatsApp 图片" : "Telegram 图片");
+      appendImagePreview(bubble, mediaSource, { alt, fileName: meta.fileName || "" });
     } else {
       bubble.appendChild(document.createTextNode("[图片]"));
     }
@@ -817,10 +940,19 @@ function appendMessageContent(bubble, message) {
   }
 
   if (type === "document") {
-    if (canProxyMedia) {
+    if (canProxyMedia && isImageMedia(meta)) {
+      const alt = meta.fileName || "图片文件";
+      appendImagePreview(bubble, mediaSource, { alt, fileName: meta.fileName || "" });
+      const download = document.createElement("a");
+      download.className = "file-link";
+      download.href = mediaSource;
+      download.download = meta.fileName || "image";
+      download.textContent = "下载原图";
+      bubble.appendChild(download);
+    } else if (canProxyMedia) {
       const link = document.createElement("a");
       link.className = "file-link";
-      link.href = mediaUrl;
+      link.href = mediaSource;
       link.download = meta.fileName || "telegram-file";
       link.textContent = "📎 " + (meta.fileName || "下载文件");
       bubble.appendChild(link);
@@ -837,7 +969,7 @@ function appendMessageContent(bubble, message) {
       audio.className = "audio-player";
       audio.controls = true;
       audio.preload = "none";
-      audio.src = mediaUrl;
+      audio.src = mediaSource;
       bubble.appendChild(audio);
     } else {
       bubble.appendChild(document.createTextNode(body || "[语音]"));
@@ -852,7 +984,7 @@ function appendMessageContent(bubble, message) {
       video.className = "video-player";
       video.controls = true;
       video.preload = "metadata";
-      video.src = mediaUrl;
+      video.src = mediaSource;
       bubble.appendChild(video);
     } else {
       bubble.appendChild(document.createTextNode(body || "[视频]"));
@@ -863,12 +995,7 @@ function appendMessageContent(bubble, message) {
 
   if (type === "sticker") {
     if (canProxyMedia) {
-      const image = document.createElement("img");
-      image.className = "message-media";
-      image.loading = "lazy";
-      image.alt = "贴纸";
-      image.src = mediaUrl;
-      bubble.appendChild(image);
+      appendImagePreview(bubble, mediaSource, { alt: "贴纸", fileName: "sticker.webp" });
     } else {
       bubble.appendChild(document.createTextNode(body || "[贴纸]"));
     }
@@ -1099,15 +1226,22 @@ function renderTelegramState() {
   const input = $("#messageInput");
   const send = $("#sendBtn");
   const attach = $("#attachBtn");
+  const canAttach = channel === "telegram" || channel === "whatsapp_web";
   input.disabled = !configured;
   send.disabled = !configured || state.sending || state.uploading;
   if (attach) {
-    attach.hidden = channel !== "telegram";
+    attach.hidden = !canAttach;
     attach.disabled = !configured || state.uploading;
   }
   input.placeholder = configured
     ? "输入回复，Enter 发送，Shift + Enter 换行"
     : `未配置 ${label} 凭据，暂时无法发送`;
+  const hint = $("#composerHint");
+  if (hint) {
+    hint.textContent = canAttach
+      ? "Enter 发送 · Shift + Enter 换行 · 可直接粘贴图片"
+      : "Enter 发送 · Shift + Enter 换行";
+  }
 }
 
 async function updateConversation(payload) {
@@ -1169,6 +1303,7 @@ async function deleteActiveConversation() {
   try {
     await api(`/api/conversations/${conversation.id}`, { method: "DELETE" });
     state.threadToken += 1;
+    forgetThread(conversation.id);
     state.activeId = null;
     state.active = null;
     state.messages = [];
@@ -1254,6 +1389,7 @@ function handleRealtime(event) {
 
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
+    forgetThread(event.conversationId);
     if (state.activeId === event.conversationId) {
       state.threadToken += 1;
       state.activeId = null;
@@ -1356,15 +1492,11 @@ function handleRealtime(event) {
 }
 
 function upsertMessage(message) {
-  const index = state.messages.findIndex(item => item.id === message.id);
-  if (index >= 0) state.messages[index] = message;
-  else state.messages.push(message);
-
-  state.messages.sort((a, b) => {
-    const left = new Date(a.createdAt || 0).getTime();
-    const right = new Date(b.createdAt || 0).getTime();
-    return left - right || a.id - b.id;
-  });
+  mergeMessage(state.messages, message);
+  const cached = state.messageCache.get(message.conversationId);
+  if (cached && state.activeId !== message.conversationId) {
+    mergeMessage(cached.messages, message);
+  }
 }
 
 function scheduleRefresh() {
@@ -1394,6 +1526,7 @@ async function refreshActiveThread() {
       return new Date(a.createdAt || 0) - new Date(b.createdAt || 0) || a.id - b.id;
     });
     if (state.messages.length <= data.messages.length) state.hasMore = data.hasMore;
+    rememberThread(id, state.messages, state.hasMore);
     const nearBottom = isNearBottom();
     renderMessages({ scrollToBottom: nearBottom });
     markRead(id, { silent: true });
@@ -1430,29 +1563,53 @@ async function sendMessage() {
   const input = $("#messageInput");
   const text = input.value.trim();
   if (!text) return;
-  const channel = state.active.channel || "telegram";
+  const conversation = state.active;
+  const conversationId = conversation.id;
+  const channel = conversation.channel || "telegram";
   if (!activeChannelConfigured()) {
-    showToast(state.active.accountId
+    showToast(conversation.accountId
       ? "该渠道账号未连接，请联系管理员检查登录状态"
       : `未配置 ${channelLabel(channel)} 凭据，无法发送`, "error");
     return;
   }
+
+  const targetLanguage = state.translate?.configured
+    ? ($("#replyLanguage")?.value || "auto")
+    : "auto";
+  const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   state.sending = true;
   const button = $("#sendBtn");
   button.disabled = true;
   button.textContent = "发送中…";
 
+  state.messages.push({
+    id: tempId,
+    conversationId,
+    direction: "out",
+    senderId: state.me?.id,
+    senderName: state.me?.displayName || state.me?.username || "我",
+    body: text,
+    type: "text",
+    meta: {},
+    deliveryStatus: "sending",
+    createdAt: new Date().toISOString(),
+    optimistic: true
+  });
+  renderMessages({ scrollToBottom: true });
+  input.value = "";
+  updateCharCount();
+  autoResize(input);
+  input.focus();
+
   try {
-    const targetLanguage = state.translate?.configured
-      ? ($("#replyLanguage")?.value || "auto")
-      : "auto";
-    const data = await api(`/api/conversations/${state.active.id}/messages`, {
+    const data = await api(`/api/conversations/${conversationId}/messages`, {
       method: "POST",
       body: { text, targetLanguage }
     });
+    dropOptimisticMessage(tempId, conversationId);
 
-    if (state.activeId === data.conversation.id) {
+    if (state.activeId === conversationId) {
       state.active = data.conversation;
       upsertConversation(data.conversation);
       upsertMessage(data.message);
@@ -1460,12 +1617,21 @@ async function sendMessage() {
       renderChatHeader();
       renderConversationList();
       scheduleSidebarStats();
+    } else {
+      upsertConversation(data.conversation);
+      const cached = state.messageCache.get(conversationId);
+      if (cached) mergeMessage(cached.messages, data.message);
+      renderConversationList();
     }
-    input.value = "";
-    updateCharCount();
-    autoResize(input);
     showToast("已发送", "success");
   } catch (error) {
+    dropOptimisticMessage(tempId, conversationId);
+    if (!input.value.trim()) {
+      input.value = text;
+      updateCharCount();
+      autoResize(input);
+    }
+    if (state.activeId === conversationId) renderMessages();
     showToast(error.message, "error");
   } finally {
     state.sending = false;
@@ -1475,29 +1641,72 @@ async function sendMessage() {
   }
 }
 
+function attachmentMessageType(file) {
+  const mimeType = String(file.type || "").toLowerCase();
+  if (mimeType.startsWith("image/")) return "photo";
+  if (mimeType.startsWith("video/")) return "video";
+  if (mimeType.startsWith("audio/")) return "audio";
+  const extension = String(file.name || "").split(".").pop().toLowerCase();
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"].includes(extension)) return "photo";
+  if (["mp3", "wav", "ogg", "m4a", "aac", "opus"].includes(extension)) return "audio";
+  if (["mp4", "webm", "mov", "m4v"].includes(extension)) return "video";
+  return "document";
+}
+
 async function uploadAttachment(file) {
   if (!state.active || !file || state.uploading || state.sending) return;
-  if ((state.active.channel || "telegram") !== "telegram") {
+  const conversation = state.active;
+  const conversationId = conversation.id;
+  const channel = conversation.channel || "telegram";
+  if (!["telegram", "whatsapp_web"].includes(channel)) {
     showToast("当前渠道暂不支持出站附件", "error");
     return;
   }
-  if (!state.telegramConfigured) {
-    showToast("未配置 TELEGRAM_BOT_TOKEN，无法发送附件", "error");
+  if (!activeChannelConfigured()) {
+    showToast(`${channelLabel(channel)} 未连接，无法发送附件`, "error");
     return;
   }
   if (file.size > 20 * 1024 * 1024) {
     showToast("文件不能超过 20MB", "error");
     return;
   }
-  const caption = $("#messageInput").value.trim();
+  const captionInput = $("#messageInput");
+  const caption = captionInput.value.trim();
   if (caption.length > 1024) {
     showToast("附件说明不能超过 1024 个字符", "error");
     return;
   }
 
-  const conversationId = state.active.id;
+  const type = attachmentMessageType(file);
+  const placeholder = { photo: "[图片]", video: "[视频]", audio: "[语音]", document: "[文件]" }[type];
+  const body = caption || (type === "document" && file.name ? `[文件] ${file.name}` : placeholder);
+  const tempId = `pending-media-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const previewUrl = URL.createObjectURL(file);
   const button = $("#attachBtn");
+
   state.uploading = true;
+  state.messages.push({
+    id: tempId,
+    conversationId,
+    direction: "out",
+    senderId: state.me?.id,
+    senderName: state.me?.displayName || state.me?.username || "我",
+    body,
+    type,
+    meta: {
+      fileName: file.name || "file",
+      mimeType: file.type || "application/octet-stream",
+      previewUrl,
+      uploadSize: file.size
+    },
+    deliveryStatus: "sending",
+    createdAt: new Date().toISOString(),
+    optimistic: true
+  });
+  renderMessages({ scrollToBottom: true });
+  captionInput.value = "";
+  updateCharCount();
+  autoResize(captionInput);
   button.disabled = true;
   button.textContent = "上传中…";
   renderTelegramState();
@@ -1526,6 +1735,7 @@ async function uploadAttachment(file) {
       throw new ApiError(data.error || `上传失败（${response.status}）`, response.status);
     }
 
+    dropOptimisticMessage(tempId, conversationId);
     if (state.activeId === conversationId) {
       state.active = data.conversation;
       upsertConversation(data.conversation);
@@ -1534,14 +1744,24 @@ async function uploadAttachment(file) {
       renderChatHeader();
       renderConversationList();
       scheduleSidebarStats();
+    } else {
+      upsertConversation(data.conversation);
+      const cached = state.messageCache.get(conversationId);
+      if (cached) mergeMessage(cached.messages, data.message);
+      renderConversationList();
     }
-    $("#messageInput").value = "";
-    updateCharCount();
-    autoResize($("#messageInput"));
     showToast("附件已发送", "success");
   } catch (error) {
+    dropOptimisticMessage(tempId, conversationId);
+    if (state.activeId === conversationId && !captionInput.value.trim()) {
+      captionInput.value = caption;
+      updateCharCount();
+      autoResize(captionInput);
+    }
+    if (state.activeId === conversationId) renderMessages();
     showToast(error.message, "error");
   } finally {
+    URL.revokeObjectURL(previewUrl);
     state.uploading = false;
     $("#fileInput").value = "";
     button.textContent = "附件";
@@ -1575,12 +1795,20 @@ function renderSidebarStats() {
     .sort((a, b) => b.newConversations - a.newConversations || b.assigned - a.assigned);
 
   const own = agents[0] || {};
-  $("#sidebarIncoming").textContent = Number(isAdmin ? stats.totals.newConversations : own.newConversations || 0)
-    .toLocaleString("zh-CN");
-  $("#sidebarActive").textContent = Number(isAdmin ? stats.totals.assigned : own.assigned || 0)
-    .toLocaleString("zh-CN");
-  $("#sidebarUnread").textContent = Number(isAdmin ? stats.totals.unread : own.unread || 0)
-    .toLocaleString("zh-CN");
+  const summary = isAdmin ? stats.totals : own;
+  const unread = Number(summary.unread || 0);
+  const open = Number(summary.open || 0);
+  const slaBreaches = Number(summary.slaBreaches || 0);
+
+  $("#sidebarIncoming").textContent = Number(summary.newConversations || 0).toLocaleString("zh-CN");
+  $("#sidebarActive").textContent = Number(summary.assigned || 0).toLocaleString("zh-CN");
+  $("#sidebarUnread").textContent = unread.toLocaleString("zh-CN");
+  $("#sidebarUnread").classList.toggle("danger", unread > 0);
+  $("#sidebarOpen").textContent = open.toLocaleString("zh-CN");
+  $("#sidebarOpen").classList.toggle("danger", open > 0);
+  $("#sidebarFirstResponse").textContent = formatMinutes(summary.avgFirstResponseMinutes);
+  $("#sidebarSla").textContent = slaBreaches.toLocaleString("zh-CN");
+  $("#sidebarSla").classList.toggle("danger", slaBreaches > 0);
   $("#sidebarStatsHint").textContent = isAdmin ? "全团队 · 今日" : "我的 · 今日";
   $("#sidebarStats").classList.toggle("agent", !isAdmin);
 
@@ -1592,7 +1820,7 @@ function renderSidebarStats() {
     const name = document.createElement("strong");
     name.textContent = agent.displayName;
     const value = document.createElement("span");
-    value.textContent = `进人 ${agent.newConversations} · 接待 ${agent.assigned}`;
+    value.textContent = `进人 ${agent.newConversations} · 接待 ${agent.assigned} · 待处理 ${agent.open}`;
     row.append(name, value);
     rows.appendChild(row);
   }
@@ -1647,6 +1875,7 @@ async function loadViewerStats() {
     $("#viewerSubtitle").textContent = days === 1
       ? "只读统计账号 · 今日数据 · 不显示客户会话内容。"
       : `只读统计账号 · 最近 ${days} 天 · 不显示客户会话内容。`;
+    $("#viewerRangeHint").textContent = rangeLabel(days);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -1694,9 +1923,9 @@ function renderStats() {
   for (const cardBox of [$("#statsCards"), $("#viewerCards")]) {
     if (!cardBox) continue;
     cardBox.replaceChildren();
-    for (const [label, value, hint] of cards) {
+    cards.forEach(([label, value, hint], index) => {
       const item = document.createElement("div");
-      item.className = "stats-card-item";
+      item.className = "stats-card-item" + (index < 4 ? " primary" : "");
       const name = document.createElement("span");
       name.textContent = label;
       const number = document.createElement("strong");
@@ -1705,7 +1934,7 @@ function renderStats() {
       note.textContent = hint;
       item.append(name, number, note);
       cardBox.appendChild(item);
-    }
+    });
   }
 
   const chart = $("#statsChart");
@@ -2530,12 +2759,774 @@ async function saveSupportLinks(event) {
     $("#supportWhatsappInput").value = support.whatsappNumber || "";
     $("#supportTelegramInput").value = support.telegramTarget || "";
     renderSupportLinksPreview(support);
+    if (state.supportImage?.imageUrl && !state.supportImageDirty) {
+      state.supportImage.stale =
+        state.supportImage.links?.whatsappUrl !== support.whatsappUrl ||
+        state.supportImage.links?.telegramUrl !== support.telegramUrl;
+      renderSupportImageState();
+    }
     showToast("客户页账号已保存，立即生效", "success");
   } catch (error) {
     setChannelError("supportLinksError", error.message);
   } finally {
     button.disabled = false;
     button.textContent = "保存客户页账号";
+  }
+}
+
+function supportLinksFromInputs() {
+  const whatsappNumber = $("#supportWhatsappInput").value.replace(/\D/g, "");
+  const telegramTarget = $("#supportTelegramInput").value.trim().replace(/^@+/, "");
+  return {
+    whatsappNumber,
+    telegramTarget,
+    whatsappUrl: whatsappNumber ? `https://wa.me/${whatsappNumber}` : "",
+    telegramUrl: telegramTarget ? `https://t.me/${telegramTarget}` : ""
+  };
+}
+
+function supportImageStatusText(image, hasPreview) {
+  if (image?.stale) return "图片已生成，但跳转账号已变更，建议重新生成后保存";
+  if (!hasPreview) return "尚未生成图片，客户页会显示默认海报";
+  return image?.updatedAt
+    ? `已生成 · ${new Date(image.updatedAt).toLocaleString("zh-CN")}`
+    : "预览已生成，点击「保存跳转图」后生效";
+}
+
+function renderSupportImageHotspots() {
+  const layer = $("#supportImageHotspots");
+  if (!layer) return;
+  layer.replaceChildren();
+  for (const hotspot of state.supportImageHotspots) {
+    const box = document.createElement("div");
+    box.className = `support-hotspot ${hotspot.channel}`;
+    box.style.left = `${hotspot.x}%`;
+    box.style.top = `${hotspot.y}%`;
+    box.style.width = `${hotspot.width}%`;
+    box.style.height = `${hotspot.height}%`;
+    box.textContent = hotspot.channel === "whatsapp" ? "WhatsApp" : "Telegram";
+    layer.appendChild(box);
+  }
+  const drag = state.supportHotspotDrag;
+  if (drag) {
+    const box = document.createElement("div");
+    box.className = `support-hotspot ${drag.channel} draft`;
+    box.style.left = `${Math.min(drag.startX, drag.currentX)}%`;
+    box.style.top = `${Math.min(drag.startY, drag.currentY)}%`;
+    box.style.width = `${Math.abs(drag.currentX - drag.startX)}%`;
+    box.style.height = `${Math.abs(drag.currentY - drag.startY)}%`;
+    box.textContent = "松开确定";
+    layer.appendChild(box);
+  }
+}
+
+function renderSupportImageState() {
+  const hasPreview = Boolean(state.supportImagePreviewUrl);
+  const stage = $("#supportImageStage");
+  if (stage) stage.hidden = !hasPreview;
+  if (hasPreview) $("#supportImagePreview").src = state.supportImagePreviewUrl;
+  $("#supportImageSaveBtn").disabled = !hasPreview || !state.supportImageHotspots.length;
+  $("#supportImageDownloadBtn").disabled = !hasPreview;
+  $("#supportImageDot").className = hasPreview ? "channel-dot on" : "channel-dot off";
+  $("#supportImageStatusText").textContent = supportImageStatusText(state.supportImage, hasPreview);
+  $("#supportImageHotspotHint").textContent = state.supportImageHotspots.length
+    ? `已设置 ${state.supportImageHotspots.length} 个热区`
+    : "未设置热区";
+  $$("[data-hotspot-channel]").forEach(button => {
+    button.classList.toggle("active", button.dataset.hotspotChannel === state.supportHotspotMode);
+  });
+  if (stage) stage.classList.toggle("drawing", Boolean(state.supportHotspotMode));
+  renderSupportImageHotspots();
+}
+
+function setSupportImagePreview(blob, hotspots) {
+  if (state.supportImagePreviewUrl) URL.revokeObjectURL(state.supportImagePreviewUrl);
+  state.supportImageBlob = blob;
+  state.supportImagePreviewUrl = URL.createObjectURL(blob);
+  state.supportImageHotspots = (hotspots || []).map(item => ({ ...item }));
+  state.supportHotspotMode = null;
+  state.supportHotspotDrag = null;
+  state.supportImageDirty = true;
+  renderSupportImageState();
+}
+
+function resetSupportImageEditor() {
+  if (state.supportImagePreviewUrl) URL.revokeObjectURL(state.supportImagePreviewUrl);
+  state.supportImagePreviewUrl = "";
+  state.supportImageBlob = null;
+  state.supportImageHotspots = [];
+  state.supportHotspotMode = null;
+  state.supportHotspotDrag = null;
+  state.supportImageDirty = false;
+  renderSupportImageState();
+}
+
+async function loadSupportImage() {
+  setChannelError("supportImageError", "");
+  try {
+    const data = await api("/api/admin/support-image");
+    const image = data.image || {};
+    state.supportImage = image;
+    if (!image.imageUrl) {
+      resetSupportImageEditor();
+      state.supportImage = image;
+      renderSupportImageState();
+      return;
+    }
+    const response = await fetch(image.imageUrl, { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error(`读取跳转图片失败（${response.status}）`);
+    const blob = await response.blob();
+    setSupportImagePreview(blob, image.hotspots || []);
+    state.supportImage = image;
+    state.supportImageDirty = false;
+    renderSupportImageState();
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+    $("#supportImageStatusText").textContent = "读取跳转图片失败";
+    $("#supportImageDot").className = "channel-dot off";
+  }
+}
+
+function roundedCanvasRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
+function fitCanvasText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let trimmed = String(text);
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}…`;
+}
+
+function drawSupportPanel(ctx, options) {
+  const { y, label, tag, subtitle, target, color, iconBackground } = options;
+  roundedCanvasRect(ctx, 84, y, 912, 340, 52);
+  ctx.fillStyle = "#17131f";
+  ctx.fill();
+  ctx.strokeStyle = "#2e2737";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(196, y + 170, 64, 0, Math.PI * 2);
+  ctx.fillStyle = iconBackground;
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.font = "800 38px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(tag, 196, y + 174);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#f7f2ea";
+  ctx.font = "800 42px Arial, sans-serif";
+  ctx.fillText(label, 300, y + 132);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "28px Arial, sans-serif";
+  ctx.fillText(subtitle, 300, y + 184);
+  ctx.fillStyle = color;
+  ctx.font = "700 26px Arial, sans-serif";
+  ctx.fillText("点击加好友", 300, y + 236);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "24px Arial, sans-serif";
+  ctx.fillText(fitCanvasText(ctx, target, 540), 300, y + 286);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "54px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("→", 884, y + 188);
+  ctx.textAlign = "left";
+}
+
+function generateSupportPoster(links) {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080;
+    canvas.height = 1600;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      reject(new Error("浏览器不支持生成图片"));
+      return;
+    }
+
+    const background = ctx.createRadialGradient(540, 40, 40, 540, 760, 1300);
+    background.addColorStop(0, "#2a1f0b");
+    background.addColorStop(1, "#0d0b10");
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, 1080, 1600);
+
+    const card = ctx.createLinearGradient(0, 36, 0, 1564);
+    card.addColorStop(0, "#211a29");
+    card.addColorStop(1, "#18131e");
+    roundedCanvasRect(ctx, 36, 36, 1008, 1528, 64);
+    ctx.fillStyle = card;
+    ctx.fill();
+    ctx.strokeStyle = "#2c2533";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    roundedCanvasRect(ctx, 92, 96, 196, 48, 24);
+    ctx.fillStyle = "rgba(255,252,0,.12)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(122, 120, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#fffc00";
+    ctx.fill();
+    ctx.fillStyle = "#fffc00";
+    ctx.font = "800 22px Arial, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("LET'S CHAT", 146, 123);
+
+    ctx.fillStyle = "#f7f2ea";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "800 68px Arial, sans-serif";
+    ctx.fillText("Want to video chat", 92, 246);
+    ctx.fillText("with me?", 92, 322);
+    ctx.fillStyle = "#a79eaa";
+    ctx.font = "28px Arial, sans-serif";
+    ctx.fillText("点击下方对应区域，直接打开聊天工具加好友", 92, 388);
+
+    let y = 520;
+    const hotspots = [];
+    if (links.whatsappUrl) {
+      drawSupportPanel(ctx, {
+        y,
+        label: "WhatsApp",
+        tag: "WA",
+        subtitle: "Open WhatsApp and tap Send",
+        target: `wa.me/${links.whatsappNumber}`,
+        color: "#25d366",
+        iconBackground: "#123328"
+      });
+      hotspots.push({
+        channel: "whatsapp",
+        x: 7.778,
+        y: Math.round((y / 1600) * 100 * 1000) / 1000,
+        width: 84.444,
+        height: 21.25
+      });
+      y += 390;
+    }
+    if (links.telegramUrl) {
+      drawSupportPanel(ctx, {
+        y,
+        label: "Telegram",
+        tag: "TG",
+        subtitle: "Open Telegram and tap Start",
+        target: `t.me/${links.telegramTarget}`,
+        color: "#2aabee",
+        iconBackground: "#102c3d"
+      });
+      hotspots.push({
+        channel: "telegram",
+        x: 7.778,
+        y: Math.round((y / 1600) * 100 * 1000) / 1000,
+        width: 84.444,
+        height: 21.25
+      });
+    }
+    if (!hotspots.length) {
+      ctx.fillStyle = "#a79eaa";
+      ctx.font = "28px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Channels are being set up. Please try again later.", 540, 850);
+      ctx.textAlign = "left";
+    }
+
+    ctx.fillStyle = "#7f7585";
+    ctx.font = "24px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("如果无法跳转，请确认手机上已安装对应应用", 540, 1492);
+    ctx.textAlign = "left";
+
+    canvas.toBlob(blob => {
+      if (blob) resolve({ blob, hotspots });
+      else reject(new Error("生成图片失败"));
+    }, "image/png");
+  });
+}
+
+async function persistSupportInputs() {
+  const inputLinks = supportLinksFromInputs();
+  if (!inputLinks.whatsappUrl && !inputLinks.telegramUrl) {
+    throw new Error("请先填写 WhatsApp 号码或 Telegram 用户名");
+  }
+  const saved = await api("/api/admin/support-links", {
+    method: "POST",
+    body: {
+      whatsappNumber: inputLinks.whatsappNumber,
+      telegramTarget: inputLinks.telegramTarget
+    }
+  });
+  const links = saved.support || {};
+  $("#supportWhatsappInput").value = links.whatsappNumber || "";
+  $("#supportTelegramInput").value = links.telegramTarget || "";
+  renderSupportLinksPreview(links);
+  return links;
+}
+
+async function generateSupportImage() {
+  setChannelError("supportImageError", "");
+  const button = $("#supportImageGenerateBtn");
+  button.disabled = true;
+  button.textContent = "生成中…";
+  try {
+    const links = await persistSupportInputs();
+    const generated = await generateSupportPoster(links);
+    setSupportImagePreview(generated.blob, generated.hotspots);
+    state.supportImage = { ...(state.supportImage || {}), stale: false, updatedAt: "" };
+    renderSupportImageState();
+    showToast("账号已保存，跳转图已生成；确认热区后点击保存", "success");
+  } catch (err) {
+    setChannelError("supportImageError", err.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "生成默认跳转图";
+  }
+}
+
+async function handleSupportImageFile(file) {
+  if (!file) return;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    setChannelError("supportImageError", "只支持 PNG、JPEG 或 WebP 图片");
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    setChannelError("supportImageError", "图片不能超过 10MB");
+    return;
+  }
+  setChannelError("supportImageError", "");
+  setSupportImagePreview(file, []);
+  state.supportImage = { ...(state.supportImage || {}), stale: false, updatedAt: "" };
+  renderSupportImageState();
+  showToast("图片已载入，请在图片上框选点击区域", "success");
+}
+
+function setSupportHotspotMode(channel) {
+  if (!state.supportImagePreviewUrl) {
+    showToast("请先生成或上传图片，再框选热区", "error");
+    return;
+  }
+  state.supportHotspotMode = state.supportHotspotMode === channel ? null : channel;
+  renderSupportImageState();
+  $("#supportImageHotspotHint").textContent = state.supportHotspotMode
+    ? "在图片上按住拖动，框选可点击区域"
+    : (state.supportImageHotspots.length ? `已设置 ${state.supportImageHotspots.length} 个热区` : "未设置热区");
+}
+
+function supportStagePoint(event) {
+  const stage = $("#supportImageStage");
+  const rect = stage.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)),
+    y: Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100))
+  };
+}
+
+function startSupportHotspotDrag(event) {
+  if (!state.supportHotspotMode || !state.supportImagePreviewUrl) return;
+  event.preventDefault();
+  const stage = $("#supportImageStage");
+  const point = supportStagePoint(event);
+  state.supportHotspotDrag = {
+    channel: state.supportHotspotMode,
+    startX: point.x,
+    startY: point.y,
+    currentX: point.x,
+    currentY: point.y
+  };
+  try { stage.setPointerCapture(event.pointerId); } catch {}
+  renderSupportImageHotspots();
+}
+
+function moveSupportHotspotDrag(event) {
+  if (!state.supportHotspotDrag) return;
+  event.preventDefault();
+  const point = supportStagePoint(event);
+  state.supportHotspotDrag.currentX = point.x;
+  state.supportHotspotDrag.currentY = point.y;
+  renderSupportImageHotspots();
+}
+
+function endSupportHotspotDrag(event) {
+  const drag = state.supportHotspotDrag;
+  if (!drag) return;
+  event.preventDefault();
+  const stage = $("#supportImageStage");
+  try { stage.releasePointerCapture(event.pointerId); } catch {}
+  state.supportHotspotDrag = null;
+  const x = Math.min(drag.startX, drag.currentX);
+  const y = Math.min(drag.startY, drag.currentY);
+  const width = Math.abs(drag.currentX - drag.startX);
+  const height = Math.abs(drag.currentY - drag.startY);
+  if (width < 2 || height < 2) {
+    renderSupportImageHotspots();
+    showToast("框选区域太小，请重新拖动", "error");
+    return;
+  }
+  state.supportImageHotspots = state.supportImageHotspots
+    .filter(item => item.channel !== drag.channel)
+    .concat({
+      channel: drag.channel,
+      x: Math.round(x * 1000) / 1000,
+      y: Math.round(y * 1000) / 1000,
+      width: Math.round(width * 1000) / 1000,
+      height: Math.round(height * 1000) / 1000
+    });
+  state.supportHotspotMode = null;
+  state.supportImageDirty = true;
+  renderSupportImageState();
+  showToast(`${drag.channel === "whatsapp" ? "WhatsApp" : "Telegram"} 热区已设置`, "success");
+}
+
+async function saveSupportImage() {
+  if (!state.supportImageBlob) {
+    setChannelError("supportImageError", "请先生成或上传图片");
+    return;
+  }
+  if (!state.supportImageHotspots.length) {
+    setChannelError("supportImageError", "请至少框选一个可点击区域");
+    return;
+  }
+  const button = $("#supportImageSaveBtn");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  setChannelError("supportImageError", "");
+  try {
+    const response = await fetch("/api/admin/support-image", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": state.supportImageBlob.type || "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(state.supportImageHotspots))
+      },
+      body: state.supportImageBlob
+    });
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text.slice(0, 200) }; }
+    if (!response.ok) {
+      if (response.status === 401 && state.me) handleSessionExpired();
+      throw new ApiError(data.error || `保存失败（${response.status}）`, response.status);
+    }
+    state.supportImage = data.image || {};
+    state.supportImageDirty = false;
+    renderSupportImageState();
+    showToast("客户跳转图已保存，客户页立即生效", "success");
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+  } finally {
+    button.disabled = !state.supportImagePreviewUrl || !state.supportImageHotspots.length;
+    button.textContent = "保存跳转图";
+  }
+}
+
+async function clearSupportImage() {
+  if (!window.confirm("确定清除客户跳转图片？清除后客户页会恢复默认海报。")) return;
+  const button = $("#supportImageClearBtn");
+  button.disabled = true;
+  setChannelError("supportImageError", "");
+  try {
+    const data = await api("/api/admin/support-image", { method: "DELETE" });
+    state.supportImage = data.image || {};
+    resetSupportImageEditor();
+    showToast("客户跳转图片已清除", "success");
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function downloadSupportImage() {
+  if (!state.supportImagePreviewUrl) return;
+  const extension = state.supportImageBlob?.type === "image/jpeg" ? "jpg" : "png";
+  const link = document.createElement("a");
+  link.href = state.supportImagePreviewUrl;
+  link.download = `customer-jump.${extension}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function generateShareCardPoster(links, channel) {
+  return new Promise((resolve, reject) => {
+    const isWhatsApp = channel === "whatsapp";
+    const label = isWhatsApp ? "WhatsApp" : "Telegram";
+    const tag = isWhatsApp ? "WA" : "TG";
+    const target = isWhatsApp
+      ? `wa.me/${links.whatsappNumber || ""}`
+      : `t.me/${links.telegramTarget || ""}`;
+    const accent = isWhatsApp ? "#25d366" : "#2aabee";
+    const iconBackground = isWhatsApp ? "#123328" : "#102c3d";
+    const backgroundStart = isWhatsApp ? "#123126" : "#0d2c3c";
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      reject(new Error("浏览器不支持生成图片"));
+      return;
+    }
+
+    const background = ctx.createRadialGradient(540, 50, 40, 540, 700, 1100);
+    background.addColorStop(0, backgroundStart);
+    background.addColorStop(1, "#0d0b10");
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, 1080, 1350);
+
+    const card = ctx.createLinearGradient(0, 48, 0, 1302);
+    card.addColorStop(0, "#211a29");
+    card.addColorStop(1, "#17121c");
+    roundedCanvasRect(ctx, 48, 48, 984, 1254, 64);
+    ctx.fillStyle = card;
+    ctx.fill();
+    ctx.strokeStyle = "#332b3c";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    roundedCanvasRect(ctx, 92, 92, 210, 48, 24);
+    ctx.fillStyle = "rgba(255,255,255,.08)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(122, 116, 8, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.font = "800 22px Arial, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SHARE CARD", 146, 119);
+
+    ctx.beginPath();
+    ctx.arc(540, 390, 126, 0, Math.PI * 2);
+    ctx.fillStyle = iconBackground;
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.font = "800 68px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tag, 540, 396);
+
+    ctx.fillStyle = "#f7f2ea";
+    ctx.font = "800 76px Arial, sans-serif";
+    ctx.fillText(label, 540, 590);
+
+    ctx.fillStyle = "#c9c0cf";
+    ctx.font = "30px Arial, sans-serif";
+    ctx.fillText("点击卡片，打开对应聊天工具加好友", 540, 660);
+
+    ctx.fillStyle = accent;
+    ctx.font = "26px Arial, sans-serif";
+    ctx.fillText(fitCanvasText(ctx, target, 760), 540, 714);
+
+    roundedCanvasRect(ctx, 190, 842, 700, 112, 56);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = isWhatsApp ? "#06341d" : "#062434";
+    ctx.font = "800 34px Arial, sans-serif";
+    ctx.fillText(`打开 ${label}`, 540, 900);
+
+    ctx.fillStyle = "#8f8597";
+    ctx.font = "24px Arial, sans-serif";
+    ctx.fillText("点击本卡片预览即可跳转", 540, 1050);
+    ctx.fillStyle = "#6f6578";
+    ctx.font = "22px Arial, sans-serif";
+    ctx.fillText("客服专用分享卡", 540, 1110);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+
+    canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error("生成分享卡失败"));
+    }, "image/png");
+  });
+}
+
+async function loadShareCards() {
+  setChannelError("shareCardError", "");
+  try {
+    const data = await api("/api/admin/share-cards");
+    state.shareCards = Array.isArray(data.cards) ? data.cards : [];
+    renderShareCards();
+  } catch (error) {
+    setChannelError("shareCardError", error.message);
+  }
+}
+
+function shareCardUrl(card) {
+  return `${window.location.origin}${card.sharePath}`;
+}
+
+function renderShareCards() {
+  const list = $("#shareCardList");
+  if (!list) return;
+  list.replaceChildren();
+  if (!state.shareCards.length) {
+    const empty = document.createElement("div");
+    empty.className = "share-card-empty";
+    empty.textContent = "还没有分享卡。保存账号后点上方按钮生成。";
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const card of state.shareCards) {
+    const item = document.createElement("div");
+    item.className = "share-card-item";
+    item.dataset.shareId = String(card.id);
+
+    const thumb = document.createElement("img");
+    thumb.className = "share-card-thumb";
+    thumb.src = card.imageUrl;
+    thumb.alt = card.title || "分享卡";
+    thumb.loading = "lazy";
+
+    const info = document.createElement("div");
+    info.className = "share-card-info";
+    const title = document.createElement("strong");
+    title.textContent = card.title || `${card.channel === "whatsapp" ? "WhatsApp" : "Telegram"} 加好友`;
+    const code = document.createElement("small");
+    code.textContent = `分享码：${card.code} · 跳转：${card.targetUrl}`;
+    const target = document.createElement("code");
+    target.textContent = shareCardUrl(card);
+    info.append(title, code, target);
+
+    const actions = document.createElement("div");
+    actions.className = "share-card-actions";
+    const actionDefinitions = [
+      ["copy", "复制链接"],
+      ["preview", "预览"],
+      ["qr", "二维码"],
+      ["delete", "删除"]
+    ];
+    for (const [action, text] of actionDefinitions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = action === "delete" ? "ghost danger" : "ghost";
+      button.dataset.shareAction = action;
+      button.textContent = text;
+      actions.appendChild(button);
+    }
+
+    const qr = document.createElement("img");
+    qr.className = "share-card-qr";
+    qr.alt = `${card.title || "分享卡"}二维码`;
+    qr.hidden = true;
+
+    item.append(thumb, info, actions, qr);
+    list.appendChild(item);
+  }
+}
+
+async function createShareCardFromAdmin(channel) {
+  const isWhatsApp = channel === "whatsapp";
+  const button = $(isWhatsApp ? "#shareCardWhatsappBtn" : "#shareCardTelegramBtn");
+  setChannelError("shareCardError", "");
+  button.disabled = true;
+  button.textContent = "生成中…";
+  try {
+    const links = await persistSupportInputs();
+    const target = isWhatsApp ? links.whatsappUrl : links.telegramUrl;
+    if (!target) throw new Error(`请先填写 ${isWhatsApp ? "WhatsApp 号码" : "Telegram 用户名"}`);
+    const blob = await generateShareCardPoster(links, channel);
+    const response = await fetch("/api/admin/share-cards", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": "image/png",
+        "x-channel": channel
+      },
+      body: blob
+    });
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text.slice(0, 200) }; }
+    if (!response.ok) {
+      if (response.status === 401 && state.me) handleSessionExpired();
+      throw new ApiError(data.error || `生成失败（${response.status}）`, response.status);
+    }
+    await loadShareCards();
+    showToast(`分享卡已生成，分享码：${data.card?.code || ""}`, "success");
+  } catch (error) {
+    setChannelError("shareCardError", error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = isWhatsApp ? "生成 WhatsApp 分享卡" : "生成 Telegram 分享卡";
+  }
+}
+
+async function copyShareCardLink(card) {
+  const url = shareCardUrl(card);
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("分享链接已复制", "success");
+  } catch {
+    const input = document.createElement("textarea");
+    input.value = url;
+    document.body.appendChild(input);
+    input.select();
+    try { document.execCommand("copy"); } catch {}
+    input.remove();
+    showToast("分享链接已复制", "success");
+  }
+}
+
+async function handleShareCardAction(event) {
+  const button = event.target.closest("[data-share-action]");
+  if (!button) return;
+  const item = button.closest("[data-share-id]");
+  const card = state.shareCards.find(entry => String(entry.id) === item?.dataset.shareId);
+  if (!card) return;
+  const action = button.dataset.shareAction;
+
+  if (action === "copy") {
+    await copyShareCardLink(card);
+    return;
+  }
+  if (action === "preview") {
+    window.open(`${shareCardUrl(card)}?preview=1`, "_blank", "noopener");
+    return;
+  }
+  if (action === "qr") {
+    const image = item.querySelector(".share-card-qr");
+    if (image?.src) {
+      image.hidden = !image.hidden;
+      return;
+    }
+    try {
+      const data = await api(`/api/admin/share-cards/${card.id}/qr`);
+      if (image) {
+        image.src = data.qrDataUrl;
+        image.hidden = false;
+      }
+    } catch (error) {
+      setChannelError("shareCardError", error.message);
+    }
+    return;
+  }
+  if (action === "delete") {
+    if (!window.confirm(`确定删除分享卡 ${card.code}？删除后链接会立即失效。`)) return;
+    try {
+      await api(`/api/admin/share-cards/${card.id}`, { method: "DELETE" });
+      await loadShareCards();
+      showToast("分享卡已删除", "success");
+    } catch (error) {
+      setChannelError("shareCardError", error.message);
+    }
   }
 }
 
@@ -2571,7 +3562,8 @@ async function openChannelsModal() {
   setChannelError("whatsappWebError", "");
   setChannelError("translateError", "");
   setChannelError("aiError", "");
-  await Promise.all([loadChannelSettings(), loadSupportLinks()]);
+  setChannelError("shareCardError", "");
+  await Promise.all([loadChannelSettings(), loadSupportLinks(), loadSupportImage(), loadShareCards()]);
 }
 
 async function saveTelegramToken(event) {
@@ -3220,6 +4212,10 @@ const AUDIT_LABELS = {
   "message.deleted": "删除消息",
   "conversation.deleted": "删除会话",
   "support.links_updated": "修改客户页跳转账号",
+  "support.image_updated": "生成客户跳转图片",
+  "support.image_cleared": "清除客户跳转图片",
+  "share_card.created": "生成客户分享卡",
+  "share_card.deleted": "删除客户分享卡",
   "telegram.token_updated": "修改 Telegram 渠道",
   "telegram.token_cleared": "清除 Telegram 渠道",
   "telegram.token_tested": "测试 Telegram Token",
@@ -4057,11 +5053,17 @@ function statusLabel(status) {
 }
 
 function deliveryStatusLabel(status) {
-  return { sent: "已发送", delivered: "已送达", read: "对方已读", failed: "发送失败" }[status] || "";
+  return {
+    sending: "发送中",
+    sent: "已发送",
+    delivered: "已送达",
+    read: "对方已读",
+    failed: "发送失败"
+  }[status] || "";
 }
 
 function deliveryStatusIcon(status) {
-  return { sent: "✓", delivered: "✓", read: "✓✓", failed: "!" }[status] || "✓";
+  return { sending: "…", sent: "✓", delivered: "✓", read: "✓✓", failed: "!" }[status] || "✓";
 }
 
 function updateCharCount() {
@@ -4072,6 +5074,35 @@ function updateCharCount() {
 function autoResize(element) {
   element.style.height = "auto";
   element.style.height = Math.min(element.scrollHeight, 150) + "px";
+}
+
+function clipboardImageFile(event) {
+  const data = event.clipboardData;
+  if (!data) return null;
+  for (const item of Array.from(data.items || [])) {
+    if (item.kind !== "file" || !String(item.type || "").startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) return file;
+  }
+  return Array.from(data.files || []).find(file => String(file.type || "").startsWith("image/")) || null;
+}
+
+function handlePastedImage(event) {
+  const file = clipboardImageFile(event);
+  if (!file) return;
+  const target = event.target;
+  if (target instanceof HTMLElement) {
+    if (target.closest(".modal")) return;
+    if (target.closest("input, textarea") && target.id !== "messageInput") return;
+  }
+  if (!state.active) {
+    showToast("请先打开一个会话，再粘贴图片", "error");
+    return;
+  }
+  event.preventDefault();
+  const ext = String(file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+  const name = file.name || `粘贴图片-${Date.now()}.${ext}`;
+  void uploadAttachment(new File([file], name, { type: file.type || "image/png" }));
 }
 
 /* ---------- Events ---------- */
@@ -4182,8 +5213,13 @@ function bindEvents() {
   $("#saveCustomerBtn").addEventListener("click", saveCustomerProfile);
 
   $("#attachBtn").addEventListener("click", () => {
-    if (!state.telegramConfigured) {
-      showToast("未配置 TELEGRAM_BOT_TOKEN，无法发送附件", "error");
+    const channel = state.active?.channel || "telegram";
+    if (!["telegram", "whatsapp_web"].includes(channel)) {
+      showToast("当前渠道暂不支持出站附件", "error");
+      return;
+    }
+    if (!activeChannelConfigured()) {
+      showToast(`${channelLabel(channel)} 未连接，无法发送附件`, "error");
       return;
     }
     $("#fileInput").click();
@@ -4207,6 +5243,7 @@ function bindEvents() {
   });
   input.addEventListener("compositionstart", () => { state.composing = true; });
   input.addEventListener("compositionend", () => { state.composing = false; });
+  window.addEventListener("paste", handlePastedImage, true);
   input.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !state.composing && !event.isComposing) {
       event.preventDefault();
@@ -4282,6 +5319,28 @@ function bindEvents() {
 
   $("#supportLinksForm").addEventListener("submit", saveSupportLinks);
   $("#supportLinksPreviewBtn").addEventListener("click", () => window.open("/go", "_blank", "noopener"));
+  $("#supportImageGenerateBtn").addEventListener("click", generateSupportImage);
+  $("#supportImageUploadBtn").addEventListener("click", () => $("#supportImageFile").click());
+  $("#supportImageFile").addEventListener("change", event => {
+    const file = event.target.files?.[0] || null;
+    event.target.value = "";
+    void handleSupportImageFile(file);
+  });
+  $("#supportImageDownloadBtn").addEventListener("click", downloadSupportImage);
+  $("#supportImageSaveBtn").addEventListener("click", saveSupportImage);
+  $("#supportImageClearBtn").addEventListener("click", clearSupportImage);
+  $("#supportImagePreviewBtn").addEventListener("click", () => window.open("/go", "_blank", "noopener"));
+  $("#shareCardWhatsappBtn").addEventListener("click", () => createShareCardFromAdmin("whatsapp"));
+  $("#shareCardTelegramBtn").addEventListener("click", () => createShareCardFromAdmin("telegram"));
+  $("#shareCardList").addEventListener("click", handleShareCardAction);
+  $$("[data-hotspot-channel]").forEach(button => {
+    button.addEventListener("click", () => setSupportHotspotMode(button.dataset.hotspotChannel));
+  });
+  const supportImageStage = $("#supportImageStage");
+  supportImageStage.addEventListener("pointerdown", startSupportHotspotDrag);
+  supportImageStage.addEventListener("pointermove", moveSupportHotspotDrag);
+  supportImageStage.addEventListener("pointerup", endSupportHotspotDrag);
+  supportImageStage.addEventListener("pointercancel", endSupportHotspotDrag);
   $("#telegramForm").addEventListener("submit", saveTelegramToken);
   $("#telegramClearBtn").addEventListener("click", clearTelegramToken);
   $("#whatsappForm").addEventListener("submit", saveWhatsAppCredentials);
@@ -4476,8 +5535,14 @@ function bindEvents() {
     document.body.classList.remove("mobile-chat-open");
   });
 
+  $("#imageViewerClose").addEventListener("click", closeImageViewer);
+  $("#imageViewer").addEventListener("click", event => {
+    if (event.target === $("#imageViewer")) closeImageViewer();
+  });
+
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
+      closeImageViewer();
       $("#channelsModal").hidden = true;
       $("#teamModal").hidden = true;
       $("#adminModal").hidden = true;

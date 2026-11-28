@@ -1,6 +1,8 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const express = require("express");
+const compression = require("compression");
 
 const {
   attachUser,
@@ -17,6 +19,24 @@ const {
 } = require("./auth");
 const { audit } = require("./db");
 const { readSupportLinks, buildSupportLinks, saveSupportLinks } = require("./support-links");
+const {
+  MAX_BYTES: MAX_SUPPORT_IMAGE_BYTES,
+  clearSupportImage,
+  imagePath: supportImagePath,
+  readSupportImage,
+  saveSupportImage
+} = require("./support-image");
+const {
+  MAX_BYTES: MAX_SHARE_CARD_BYTES,
+  createShareCard,
+  deleteShareCard,
+  getShareCardByCode,
+  getShareCardById,
+  listShareCards,
+  publicCard,
+  shareCardImagePath,
+  shareCardQrDataUrl
+} = require("./share-cards");
 const { createAdminService } = require("./admin");
 const {
   generateTotpSecret,
@@ -44,6 +64,7 @@ const {
 } = require("./store");
 const {
   nowIso,
+  safeJsonParse,
   toPublicUser,
   toConversationSummary,
   toPublicMessage,
@@ -72,23 +93,73 @@ function escapeHtml(value) {
   })[char]);
 }
 
-function renderSupportGoPage({ whatsappUrl, telegramUrl }) {
-  const buttons = [
-    whatsappUrl
-      ? `<a class="channel whatsapp" href="${escapeHtml(whatsappUrl)}">
-          <span class="icon">WA</span>
-          <span class="copy"><strong>WhatsApp</strong><small>Open WhatsApp and tap Send</small></span>
-          <span class="arrow">→</span>
-        </a>`
-      : "",
-    telegramUrl
-      ? `<a class="channel telegram" href="${escapeHtml(telegramUrl)}">
-          <span class="icon">TG</span>
-          <span class="copy"><strong>Telegram</strong><small>Open Telegram and tap Start</small></span>
-          <span class="arrow">→</span>
-        </a>`
-      : ""
-  ].join("");
+const MEDIA_MIME_BY_EXTENSION = {
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".pdf": "application/pdf"
+};
+
+function normalizeMediaMimeType(value, fileName) {
+  const supplied = String(value || "").replace(/[\r\n]/g, "").split(";")[0].trim().toLowerCase().slice(0, 120);
+  const extensionMime = MEDIA_MIME_BY_EXTENSION[path.extname(String(fileName || "")).toLowerCase()] || "";
+  if (!supplied || supplied === "application/octet-stream" || supplied === "binary/octet-stream") {
+    return extensionMime || supplied || "application/octet-stream";
+  }
+  if (extensionMime && /^text\/plain$/.test(supplied)) return extensionMime;
+  return supplied;
+}
+
+function renderSupportPosterSvg({ whatsappUrl, telegramUrl }) {
+  const panels = [];
+  let panelY = 520;
+  if (whatsappUrl) {
+    const y = panelY;
+    panels.push(`
+      <g>
+        <rect x="84" y="${y}" width="912" height="340" rx="52" fill="#17131f" stroke="#2e2737"/>
+        <circle cx="196" cy="${y + 170}" r="64" fill="#123328"/>
+        <text x="196" y="${y + 182}" fill="#25d366" font-size="38" font-weight="800" text-anchor="middle" font-family="Arial, sans-serif">WA</text>
+        <text x="300" y="${y + 132}" fill="#f7f2ea" font-size="42" font-weight="800" font-family="Arial, sans-serif">WhatsApp</text>
+        <text x="300" y="${y + 184}" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">Open WhatsApp and tap Send</text>
+        <text x="300" y="${y + 232}" fill="#25d366" font-size="24" font-family="Arial, sans-serif">点击加好友</text>
+        <text x="884" y="${y + 188}" fill="#a79eaa" font-size="54" text-anchor="middle" font-family="Arial, sans-serif">→</text>
+        <a href="${escapeHtml(whatsappUrl)}" aria-label="WhatsApp">
+          <rect x="84" y="${y}" width="912" height="340" rx="52" fill="transparent"/>
+        </a>
+      </g>`);
+    panelY += 390;
+  }
+  if (telegramUrl) {
+    const y = panelY;
+    panels.push(`
+      <g>
+        <rect x="84" y="${y}" width="912" height="340" rx="52" fill="#17131f" stroke="#2e2737"/>
+        <circle cx="196" cy="${y + 170}" r="64" fill="#102c3d"/>
+        <text x="196" y="${y + 182}" fill="#2aabee" font-size="38" font-weight="800" text-anchor="middle" font-family="Arial, sans-serif">TG</text>
+        <text x="300" y="${y + 132}" fill="#f7f2ea" font-size="42" font-weight="800" font-family="Arial, sans-serif">Telegram</text>
+        <text x="300" y="${y + 184}" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">Open Telegram and tap Start</text>
+        <text x="300" y="${y + 232}" fill="#2aabee" font-size="24" font-family="Arial, sans-serif">点击加好友</text>
+        <text x="884" y="${y + 188}" fill="#a79eaa" font-size="54" text-anchor="middle" font-family="Arial, sans-serif">→</text>
+        <a href="${escapeHtml(telegramUrl)}" aria-label="Telegram">
+          <rect x="84" y="${y}" width="912" height="340" rx="52" fill="transparent"/>
+        </a>
+      </g>`);
+  }
+
+  const empty = !panels.length
+    ? `<text x="540" y="850" fill="#a79eaa" font-size="28" text-anchor="middle" font-family="Arial, sans-serif">Channels are being set up. Please try again later.</text>`
+    : "";
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -98,35 +169,146 @@ function renderSupportGoPage({ whatsappUrl, telegramUrl }) {
 <meta name="robots" content="noindex">
 <title>Want to video chat with me?</title>
 <style>
-  :root { color-scheme: dark; --bg:#0d0b10; --card:#18131e; --line:#2c2533; --text:#f7f2ea; --muted:#a79eaa; --yellow:#fffc00; }
+  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:radial-gradient(circle at 50% 0%, #2a1f0b 0, var(--bg) 55%); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  main { width:min(460px,100%); background:linear-gradient(180deg,#211a29,var(--card)); border:1px solid var(--line); border-radius:26px; padding:28px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
-  .badge { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border-radius:999px; background:rgba(255,252,0,.12); color:var(--yellow); font-size:12px; font-weight:700; letter-spacing:.08em; }
-  .dot { width:8px; height:8px; border-radius:50%; background:var(--yellow); box-shadow:0 0 14px var(--yellow); }
-  h1 { margin:18px 0 8px; font-size:28px; line-height:1.2; }
-  p { margin:0; color:var(--muted); line-height:1.7; font-size:14px; }
-  .channels { display:grid; gap:12px; margin-top:22px; }
-  .channel { display:flex; align-items:center; gap:14px; padding:15px; border-radius:18px; text-decoration:none; color:var(--text); background:#120f16; border:1px solid var(--line); transition:transform .15s ease,border-color .15s ease; }
-  .channel:hover { transform:translateY(-1px); border-color:#4a3e55; }
-  .icon { width:46px; height:46px; flex:0 0 46px; display:grid; place-items:center; border-radius:14px; font-weight:800; font-size:13px; letter-spacing:.04em; }
-  .whatsapp .icon { background:rgba(37,211,102,.14); color:#25d366; }
-  .telegram .icon { background:rgba(42,171,238,.14); color:#2aabee; }
-  .copy { display:grid; gap:3px; flex:1; }
-  .copy strong { font-size:15px; }
-  .copy small { color:var(--muted); font-size:12px; }
-  .arrow { color:var(--muted); font-size:20px; }
-  .empty { margin-top:22px; padding:18px; border-radius:16px; background:rgba(255,255,255,.04); border:1px dashed var(--line); color:var(--muted); font-size:14px; line-height:1.7; }
-  .note { margin-top:18px; text-align:center; font-size:12px; color:#7f7585; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  img, svg { display:block; width:min(100%, 640px); height:auto; border-radius:24px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1600" role="img" aria-label="WhatsApp and Telegram contact poster">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="0%" r="78%">
+      <stop offset="0" stop-color="#2a1f0b"/>
+      <stop offset="1" stop-color="#0d0b10"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#211a29"/>
+      <stop offset="1" stop-color="#18131e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1600" fill="url(#glow)"/>
+  <rect x="36" y="36" width="1008" height="1528" rx="64" fill="url(#card)" stroke="#2c2533"/>
+  <rect x="92" y="96" width="196" height="48" rx="24" fill="#fffc00" fill-opacity=".12"/>
+  <circle cx="122" cy="120" r="8" fill="#fffc00"/>
+  <text x="146" y="130" fill="#fffc00" font-size="22" font-weight="800" letter-spacing="3" font-family="Arial, sans-serif">LET'S CHAT</text>
+  <text x="92" y="246" fill="#f7f2ea" font-size="68" font-weight="800" font-family="Arial, sans-serif">Want to video chat</text>
+  <text x="92" y="322" fill="#f7f2ea" font-size="68" font-weight="800" font-family="Arial, sans-serif">with me?</text>
+  <text x="92" y="388" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">点击下方对应区域，直接打开聊天工具加好友</text>
+  ${panels.join("")}
+  ${empty}
+  <text x="540" y="1492" fill="#7f7585" font-size="24" text-anchor="middle" font-family="Arial, sans-serif">如果无法跳转，请确认手机上已安装对应应用</text>
+</svg>
+</body>
+</html>`;
+}
+
+function renderSupportImagePage({ image, whatsappUrl, telegramUrl }) {
+  const hotspots = (image.hotspots || []).map(hotspot => {
+    const url = hotspot.channel === "whatsapp" ? whatsappUrl : telegramUrl;
+    if (!url) return "";
+    const label = hotspot.channel === "whatsapp" ? "WhatsApp" : "Telegram";
+    return `<a class="hotspot ${hotspot.channel}" href="${escapeHtml(url)}" aria-label="${label}" title="${label}"
+      style="left:${hotspot.x}%;top:${hotspot.y}%;width:${hotspot.width}%;height:${hotspot.height}%"></a>`;
+  }).join("");
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Want to video chat with me?</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  main { width:min(100%, 640px); }
+  .poster { position:relative; display:block; border-radius:24px; overflow:hidden; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+  .poster img { display:block; width:100%; height:auto; }
+  .hotspot { position:absolute; display:block; border-radius:18px; outline:none; transition:background .15s ease, box-shadow .15s ease; }
+  .hotspot:hover, .hotspot:focus-visible { background:rgba(255,255,255,.10); box-shadow:inset 0 0 0 2px rgba(255,255,255,.55); }
+  .note { margin:14px 0 0; color:#7f7585; text-align:center; font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
 </style>
 </head>
 <body>
 <main>
-  <div class="badge"><span class="dot"></span>LET'S CHAT</div>
-  <h1>Want to video chat with me?</h1>
-  <p>Choose how you would like to chat, and I will get back to you as soon as I can.</p>
-  ${buttons ? `<div class="channels">${buttons}</div>` : `<div class="empty">Channels are being set up. Please try again later, or reply to me on Snapchat.</div>`}
-  <div class="note">If the button does not work, make sure the app is installed on your phone.</div>
+  <div class="poster">
+    <img src="${escapeHtml(image.imageUrl)}" alt="WhatsApp / Telegram 联系海报">
+    ${hotspots}
+  </div>
+  <p class="note">点击图片中的渠道区域，直接打开对应聊天工具加好友。</p>
+</main>
+</body>
+</html>`;
+}
+
+function renderSupportGoPage({ whatsappUrl, telegramUrl, image }) {
+  if (image?.imageUrl && image.hotspots?.length) {
+    return renderSupportImagePage({ image, whatsappUrl, telegramUrl });
+  }
+  return renderSupportPosterSvg({ whatsappUrl, telegramUrl });
+}
+
+function requestOrigin(req, config) {
+  const configured = String(config.publicOrigin || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  return `${req.protocol}://${req.get("host") || "localhost"}`;
+}
+
+function isSharePreviewCrawler(userAgent) {
+  const ua = String(userAgent || "");
+  if (/facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|pinterestbot|vkshare|skypeuripreview/i.test(ua)) {
+    return true;
+  }
+  // WhatsApp's preview fetcher does not include a full browser engine UA.
+  return /whatsapp/i.test(ua) && !/mozilla|applewebkit|chrome|safari/i.test(ua);
+}
+
+function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
+  const isWhatsApp = card.channel === "whatsapp";
+  const label = isWhatsApp ? "WhatsApp" : "Telegram";
+  const title = card.title || `${label} 加好友`;
+  const description = `点击卡片，打开 ${label} 加好友`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escapeHtml(title)}</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="${escapeHtml(title)}">
+<meta property="og:description" content="${escapeHtml(description)}">
+<meta property="og:url" content="${escapeHtml(shareUrl)}">
+<meta property="og:image" content="${escapeHtml(imageUrl)}">
+<meta property="og:image:secure_url" content="${escapeHtml(imageUrl)}">
+<meta property="og:image:type" content="${escapeHtml(card.image_mime || "image/png")}">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="1350">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escapeHtml(title)}">
+<meta name="twitter:description" content="${escapeHtml(description)}">
+<meta name="twitter:image" content="${escapeHtml(imageUrl)}">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  main { width:min(100%, 640px); text-align:center; }
+  a { display:block; color:inherit; text-decoration:none; }
+  img { display:block; width:100%; height:auto; border-radius:24px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+  .note { color:#c9c0cf; font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+</style>
+</head>
+<body>
+<main>
+  <a href="${escapeHtml(targetUrl)}" aria-label="${escapeHtml(title)}">
+    <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(title)}">
+  </a>
+  <p class="note">点击上方卡片，直接打开 ${escapeHtml(label)} 加好友</p>
 </main>
 </body>
 </html>`;
@@ -136,6 +318,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy ? 1 : false);
+  app.use(compression({
+    threshold: 1024,
+    level: 5,
+    filter: (req, res) => {
+      if (String(res.getHeader("Content-Type") || "").includes("text/event-stream")) return false;
+      return compression.filter(req, res);
+    }
+  }));
 
   const loginAttempts = new Map();
   const admin = createAdminService({ db, config, logger, telegram, whatsapp, whatsappWeb, accounts });
@@ -541,6 +731,117 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (error.code === "VALIDATION") return jsonError(res, 400, error.message);
       throw error;
     }
+  });
+
+  app.get("/api/admin/support-image", requireAdmin, (req, res) => {
+    const support = buildSupportLinks(readSupportLinks(db, config));
+    const image = readSupportImage(db, config);
+    const stale = Boolean(image.imageUrl) && (
+      image.links.whatsappUrl !== support.whatsappUrl ||
+      image.links.telegramUrl !== support.telegramUrl
+    );
+    res.json({ support, image: { ...image, stale } });
+  });
+
+  app.post(
+    "/api/admin/support-image",
+    requireAdmin,
+    express.raw({
+      type: ["image/png", "image/jpeg", "image/jpg", "image/webp"],
+      limit: MAX_SUPPORT_IMAGE_BYTES
+    }),
+    (req, res) => {
+      try {
+        let hotspots = [];
+        const rawHotspots = req.get("x-hotspots") || "";
+        if (rawHotspots) {
+          let decoded = rawHotspots;
+          try { decoded = decodeURIComponent(rawHotspots); } catch {}
+          hotspots = JSON.parse(decoded);
+        }
+        const support = buildSupportLinks(readSupportLinks(db, config));
+        const image = saveSupportImage(db, config, {
+          buffer: req.body,
+          hotspots,
+          links: support
+        });
+        audit(db, req.user.id, "support.image_updated", "settings", "support", JSON.stringify({
+          mimeType: image.mimeType,
+          hotspots: image.hotspots.length
+        }));
+        res.json({ support, image: { ...image, stale: false } });
+      } catch (error) {
+        if (error.code === "VALIDATION" || error instanceof SyntaxError) {
+          return jsonError(res, 400, error.message || "图片数据无效");
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.delete("/api/admin/support-image", requireAdmin, (req, res) => {
+    const image = clearSupportImage(db, config);
+    audit(db, req.user.id, "support.image_cleared", "settings", "support");
+    res.json({ support: buildSupportLinks(readSupportLinks(db, config)), image });
+  });
+
+  app.get("/api/admin/share-cards", requireAdmin, (req, res) => {
+    res.json({ cards: listShareCards(db) });
+  });
+
+  app.post(
+    "/api/admin/share-cards",
+    requireAdmin,
+    express.raw({
+      type: ["image/png", "image/jpeg", "image/jpg", "image/webp"],
+      limit: MAX_SHARE_CARD_BYTES
+    }),
+    (req, res) => {
+      const rawChannel = String(req.get("x-channel") || "").toLowerCase();
+      const channel = rawChannel === "whatsapp" || rawChannel === "wa"
+        ? "whatsapp"
+        : rawChannel === "telegram" || rawChannel === "tg"
+          ? "telegram"
+          : "";
+      if (!channel) return jsonError(res, 400, "请选择分享卡渠道");
+      const support = buildSupportLinks(readSupportLinks(db, config));
+      const targetUrl = channel === "whatsapp" ? support.whatsappUrl : support.telegramUrl;
+      try {
+        const card = createShareCard(db, config, {
+          buffer: req.body,
+          channel,
+          targetUrl,
+          createdBy: req.user.id
+        });
+        audit(db, req.user.id, "share_card.created", "share_card", String(card.id), JSON.stringify({
+          code: card.code,
+          channel: card.channel
+        }));
+        res.status(201).json({ card });
+      } catch (error) {
+        if (error.code === "VALIDATION") return jsonError(res, 400, error.message);
+        throw error;
+      }
+    }
+  );
+
+  app.get("/api/admin/share-cards/:id/qr", requireAdmin, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    const row = id ? getShareCardById(db, id) : null;
+    if (!row) return jsonError(res, 404, "分享卡不存在");
+    const card = publicCard(row);
+    const shareUrl = `${requestOrigin(req, config)}${card.sharePath}`;
+    const qrDataUrl = await shareCardQrDataUrl(shareUrl);
+    res.json({ shareUrl, qrDataUrl });
+  }));
+
+  app.delete("/api/admin/share-cards/:id", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分享卡编号不正确");
+    const removed = deleteShareCard(db, config, id);
+    if (!removed) return jsonError(res, 404, "分享卡不存在");
+    audit(db, req.user.id, "share_card.deleted", "share_card", String(id));
+    res.json({ ok: true });
   });
 
   app.get("/api/admin/translate", requireAdmin, (req, res) => {
@@ -1345,7 +1646,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const conversation = accessibleConversation(req, id);
     if (!conversation) return jsonError(res, 404, "会话不存在");
 
-    if ((conversation.channel || "telegram") !== "telegram") {
+    const channel = conversation.channel || "telegram";
+    if (!["telegram", "whatsapp_web"].includes(channel)) {
       return jsonError(res, 400, "当前渠道暂不支持出站附件");
     }
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
@@ -1354,7 +1656,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (req.body.length > 20 * 1024 * 1024) {
       return jsonError(res, 413, "文件不能超过 20MB");
     }
-    if (!telegram?.configured) {
+    if (channel === "telegram" && !telegram?.configured) {
       return jsonError(res, 503, "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送附件");
     }
 
@@ -1370,22 +1672,33 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const caption = decode(req.get("x-caption")).trim();
     if (caption.length > 1024) return jsonError(res, 400, "附件说明不能超过 1024 个字符");
 
+    const file = {
+      buffer: req.body,
+      fileName,
+      mimeType,
+      caption
+    };
+    const mediaService = channel === "telegram"
+      ? telegram
+      : (conversation.account_id ? accounts : whatsappWeb);
+    if (!mediaService || typeof mediaService.sendMedia !== "function") {
+      return jsonError(res, 503, `${channel === "whatsapp_web" ? "WhatsApp 个人号" : "当前渠道"}暂不支持发送附件`);
+    }
+
     try {
-      const result = await telegram.sendMedia(conversation, {
-        buffer: req.body,
-        fileName,
-        mimeType,
-        caption
-      }, req.user);
+      const result = await mediaService.sendMedia(conversation, file, req.user);
       audit(db, req.user.id, "message.media_sent", "conversation", id, JSON.stringify({
+        channel,
         fileName,
         mimeType,
         size: req.body.length
       }));
       res.status(201).json(result);
     } catch (error) {
-      logger?.warn("发送 Telegram 附件失败", error.message);
-      const status = error.code === "NOT_CONFIGURED" ? 503 : 502;
+      logger?.warn(`发送 ${channel} 附件失败`, error.message);
+      const status = error.code === "NOT_CONFIGURED" ? 503
+        : error.code === "NOT_SUPPORTED" ? 501
+          : error.code === "INVALID_INPUT" ? 400 : 502;
       return jsonError(res, status, error.message || "发送附件失败");
     }
   }));
@@ -1645,7 +1958,45 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     const conversation = accessibleConversation(req, message.conversation_id);
     if (!conversation) return jsonError(res, 404, "会话不存在");
-    if ((conversation.channel || "telegram") !== "telegram") {
+    const channel = conversation.channel || "telegram";
+
+    if (channel === "whatsapp_web") {
+      const meta = safeJsonParse(message.meta_json, {});
+      const localFile = typeof meta.localFile === "string" ? path.basename(meta.localFile) : "";
+      if (!localFile) return jsonError(res, 501, "当前消息没有可用的本地媒体");
+      const mediaDir = message.direction === "in" ? "inbound-media" : "outbound-media";
+      const filePath = path.join(config.dataDir, mediaDir, localFile);
+      let stat;
+      try {
+        stat = fs.statSync(filePath);
+      } catch {
+        return jsonError(res, 404, "媒体文件不存在");
+      }
+      if (!stat.isFile()) return jsonError(res, 404, "媒体文件不存在");
+
+      const safeName = String(meta.fileName || "whatsapp-file").replace(/["\\\r\n]/g, "_");
+      const mimeType = normalizeMediaMimeType(meta.mimeType, safeName);
+      const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
+        .test(mimeType);
+      const inline = safeInline;
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Content-Length", String(stat.size));
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Disposition",
+        `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
+      );
+      res.setHeader("Cache-Control", "private, max-age=300");
+      fs.createReadStream(filePath)
+        .on("error", () => {
+          if (!res.headersSent) res.status(404).end();
+          else res.destroy();
+        })
+        .pipe(res);
+      return;
+    }
+
+    if (channel !== "telegram") {
       return jsonError(res, 501, "当前渠道暂不支持媒体下载");
     }
     if (!telegram?.configured) return jsonError(res, 503, "未配置 Telegram Bot Token");
@@ -1660,11 +2011,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!media?.response?.body) return jsonError(res, 404, "媒体不存在");
 
     const safeName = String(media.fileName || "telegram-file").replace(/["\\\r\n]/g, "_");
-    const inline = ["photo", "voice", "audio", "video", "video_note", "sticker"].includes(message.message_type);
-    res.setHeader("Content-Type", media.mimeType || "application/octet-stream");
+    const mimeType = normalizeMediaMimeType(media.mimeType, safeName);
+    const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
+      .test(mimeType);
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader(
       "Content-Disposition",
-      `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
+      `${safeInline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
     );
     res.setHeader("Cache-Control", "private, max-age=300");
 
@@ -1708,8 +2062,39 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.redirect(302, "/app");
   });
 
+  app.get("/s/:code", (req, res) => {
+    const row = getShareCardByCode(db, req.params.code);
+    if (!row) return res.status(404).type("text/plain").send("分享卡不存在或已删除");
+    const preview = String(req.query.preview || "") === "1";
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    if (!preview && !isSharePreviewCrawler(req.get("user-agent"))) {
+      return res.redirect(302, row.target_url);
+    }
+    const card = publicCard(row);
+    const baseUrl = requestOrigin(req, config);
+    res.type("html").send(renderShareCardPage({
+      card: row,
+      targetUrl: row.target_url,
+      imageUrl: `${baseUrl}${card.imageUrl}`,
+      shareUrl: `${baseUrl}${card.sharePath}`
+    }));
+  });
+
+  app.get("/share-cards/:code/image", (req, res) => {
+    const row = getShareCardByCode(db, req.params.code);
+    if (!row) return res.status(404).type("text/plain").send("分享卡不存在或已删除");
+    const fullPath = shareCardImagePath(config, row);
+    if (!fullPath || !fs.existsSync(fullPath)) return res.status(404).type("text/plain").send("分享卡图片不存在");
+    res.setHeader("Content-Type", row.image_mime || "image/png");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(fullPath);
+  });
+
   app.get("/go", (req, res) => {
     const { whatsappUrl, telegramUrl } = buildSupportLinks(readSupportLinks(db, config));
+    const image = readSupportImage(db, config);
 
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Robots-Tag", "noindex");
@@ -1717,21 +2102,33 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const to = String(req.query.to || "").toLowerCase();
     if (to === "whatsapp" || to === "wa") {
       if (!whatsappUrl) return res.status(503).type("html").send(renderSupportGoPage({
-        whatsappUrl, telegramUrl
+        whatsappUrl, telegramUrl, image
       }));
       return res.redirect(302, whatsappUrl);
     }
     if (to === "telegram" || to === "tg") {
       if (!telegramUrl) return res.status(503).type("html").send(renderSupportGoPage({
-        whatsappUrl, telegramUrl
+        whatsappUrl, telegramUrl, image
       }));
       return res.redirect(302, telegramUrl);
     }
 
     res.type("html").send(renderSupportGoPage({
       whatsappUrl,
-      telegramUrl
+      telegramUrl,
+      image
     }));
+  });
+
+  app.get("/support-image", (req, res) => {
+    const image = readSupportImage(db, config);
+    if (!image.imageUrl) return res.status(404).type("text/plain").send("support image not generated");
+    const fullPath = supportImagePath(config, image.fileName);
+    if (!fs.existsSync(fullPath)) return res.status(404).type("text/plain").send("support image not found");
+    res.setHeader("Content-Type", image.mimeType || "image/png");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(fullPath);
   });
 
   const publicDir = path.join(config.root, "public");
