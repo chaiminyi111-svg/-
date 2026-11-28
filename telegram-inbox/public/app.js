@@ -1093,6 +1093,52 @@ function buildMessageRow(message) {
   return row;
 }
 
+function isImageMimeType(value) {
+  return /^image\//i.test(String(value || "").split(";")[0].trim());
+}
+
+function isImageMedia(meta) {
+  return isImageMimeType(meta.mimeType) ||
+    /\.(avif|bmp|gif|jpe?g|png|webp)$/i.test(String(meta.fileName || ""));
+}
+
+function openImageViewer(source, { alt = "图片", fileName = "" } = {}) {
+  if (!source) return;
+  const viewer = $("#imageViewer");
+  const image = $("#imageViewerImage");
+  const download = $("#imageViewerDownload");
+  const title = $("#imageViewerTitle");
+  if (!viewer || !image || !download || !title) return;
+  image.src = source;
+  image.alt = alt;
+  title.textContent = fileName || alt || "图片预览";
+  download.href = source;
+  download.download = fileName || "image";
+  viewer.hidden = false;
+  document.body.classList.add("image-viewer-open");
+}
+
+function closeImageViewer() {
+  const viewer = $("#imageViewer");
+  const image = $("#imageViewerImage");
+  if (!viewer) return;
+  viewer.hidden = true;
+  if (image) image.removeAttribute("src");
+  document.body.classList.remove("image-viewer-open");
+}
+
+function appendImagePreview(bubble, source, { alt = "图片", fileName = "" } = {}) {
+  const image = document.createElement("img");
+  image.className = "message-media";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.alt = alt;
+  image.src = source;
+  image.addEventListener("click", () => openImageViewer(source, { alt, fileName }));
+  bubble.appendChild(image);
+  return image;
+}
+
 function appendMessageContent(bubble, message) {
   const type = message.type || "text";
   const meta = message.meta || {};
@@ -1108,14 +1154,8 @@ function appendMessageContent(bubble, message) {
 
   if (type === "photo") {
     if (canProxyMedia) {
-      const image = document.createElement("img");
-      image.className = "message-media";
-      image.loading = "lazy";
-      image.decoding = "async";
-      image.alt = meta.fileName || (channel === "whatsapp_web" ? "WhatsApp 图片" : "Telegram 图片");
-      image.src = mediaSource;
-      image.addEventListener("click", () => window.open(mediaSource, "_blank", "noopener,noreferrer"));
-      bubble.appendChild(image);
+      const alt = meta.fileName || (channel === "whatsapp_web" ? "WhatsApp 图片" : "Telegram 图片");
+      appendImagePreview(bubble, mediaSource, { alt, fileName: meta.fileName || "" });
     } else {
       bubble.appendChild(document.createTextNode("[图片]"));
     }
@@ -1124,7 +1164,16 @@ function appendMessageContent(bubble, message) {
   }
 
   if (type === "document") {
-    if (canProxyMedia) {
+    if (canProxyMedia && isImageMedia(meta)) {
+      const alt = meta.fileName || "图片文件";
+      appendImagePreview(bubble, mediaSource, { alt, fileName: meta.fileName || "" });
+      const download = document.createElement("a");
+      download.className = "file-link";
+      download.href = mediaSource;
+      download.download = meta.fileName || "image";
+      download.textContent = "下载原图";
+      bubble.appendChild(download);
+    } else if (canProxyMedia) {
       const link = document.createElement("a");
       link.className = "file-link";
       link.href = mediaSource;
@@ -1170,12 +1219,7 @@ function appendMessageContent(bubble, message) {
 
   if (type === "sticker") {
     if (canProxyMedia) {
-      const image = document.createElement("img");
-      image.className = "message-media";
-      image.loading = "lazy";
-      image.alt = "贴纸";
-      image.src = mediaSource;
-      bubble.appendChild(image);
+      appendImagePreview(bubble, mediaSource, { alt: "贴纸", fileName: "sticker.webp" });
     } else {
       bubble.appendChild(document.createTextNode(body || "[贴纸]"));
     }
@@ -5670,8 +5714,14 @@ function bindEvents() {
     document.body.classList.remove("mobile-chat-open");
   });
 
+  $("#imageViewerClose").addEventListener("click", closeImageViewer);
+  $("#imageViewer").addEventListener("click", event => {
+    if (event.target === $("#imageViewer")) closeImageViewer();
+  });
+
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
+      closeImageViewer();
       $("#channelsModal").hidden = true;
       $("#teamModal").hidden = true;
       $("#adminModal").hidden = true;

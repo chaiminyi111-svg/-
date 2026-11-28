@@ -94,14 +94,22 @@ function startMockTelegram() {
     }
 
     if (url.pathname === "/botTEST/getFile") {
+      const payload = JSON.parse(body || "{}");
+      const filePath = payload.file_id === "OCTET" ? "photos/file_octet.jpg" : "photos/file_1.jpg";
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ ok: true, result: { file_path: "photos/file_1.jpg" } }));
+      res.end(JSON.stringify({ ok: true, result: { file_path: filePath } }));
       return;
     }
 
     if (url.pathname === "/file/botTEST/photos/file_1.jpg") {
       res.setHeader("content-type", "image/jpeg");
       res.end(Buffer.from("fake-image-bytes"));
+      return;
+    }
+
+    if (url.pathname === "/file/botTEST/photos/file_octet.jpg") {
+      res.setHeader("content-type", "application/octet-stream");
+      res.end(Buffer.from("fake-octet-image-bytes"));
       return;
     }
 
@@ -946,7 +954,27 @@ test("Telegram support inbox end-to-end API", async t => {
     });
     assert.equal(media.status, 200);
     assert.equal(media.headers.get("content-type"), "image/jpeg");
+    assert.match(media.headers.get("content-disposition"), /^inline;/);
     assert.equal(Buffer.from(await media.arrayBuffer()).toString(), "fake-image-bytes");
+
+    const octetPhoto = await telegram.ingestUpdate({
+      update_id: 3,
+      message: {
+        message_id: 102,
+        date: now + 2,
+        chat: { id: 555, type: "private", username: "alice" },
+        from: { id: 555, first_name: "Alice", username: "alice" },
+        photo: [{ file_id: "OCTET", width: 100, height: 100, file_size: 21 }],
+        caption: "无 MIME 图片"
+      }
+    });
+    const octetMedia = await fetch(`${base}/api/messages/${octetPhoto.message.id}/media`, {
+      headers: { cookie: adminCookie }
+    });
+    assert.equal(octetMedia.status, 200);
+    assert.equal(octetMedia.headers.get("content-type"), "image/jpeg");
+    assert.match(octetMedia.headers.get("content-disposition"), /^inline;/);
+    assert.equal(Buffer.from(await octetMedia.arrayBuffer()).toString(), "fake-octet-image-bytes");
 
     const anonymous = await fetch(`${base}/api/messages/${photo.message.id}/media`);
     assert.equal(anonymous.status, 401);
@@ -1087,7 +1115,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(result.data.stats.rangeDays, 7);
     assert.equal(result.data.stats.daily.length, 7);
     assert.equal(result.data.stats.totals.conversations, 1);
-    assert.equal(result.data.stats.totals.messagesIn, 2);
+    assert.equal(result.data.stats.totals.messagesIn, 3);
     assert.equal(result.data.stats.totals.messagesOut, 3);
     assert.equal(result.data.stats.totals.newConversations, 1);
     assert.equal(result.data.stats.totals.assigned, 1);

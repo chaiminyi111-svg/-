@@ -93,6 +93,33 @@ function escapeHtml(value) {
   })[char]);
 }
 
+const MEDIA_MIME_BY_EXTENSION = {
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".pdf": "application/pdf"
+};
+
+function normalizeMediaMimeType(value, fileName) {
+  const supplied = String(value || "").replace(/[\r\n]/g, "").split(";")[0].trim().toLowerCase().slice(0, 120);
+  const extensionMime = MEDIA_MIME_BY_EXTENSION[path.extname(String(fileName || "")).toLowerCase()] || "";
+  if (!supplied || supplied === "application/octet-stream" || supplied === "binary/octet-stream") {
+    return extensionMime || supplied || "application/octet-stream";
+  }
+  if (extensionMime && /^text\/plain$/.test(supplied)) return extensionMime;
+  return supplied;
+}
+
 function renderSupportPosterSvg({ whatsappUrl, telegramUrl }) {
   const panels = [];
   let panelY = 520;
@@ -1950,11 +1977,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (!stat.isFile()) return jsonError(res, 404, "媒体文件不存在");
 
       const safeName = String(meta.fileName || "whatsapp-file").replace(/["\\\r\n]/g, "_");
-      const mimeType = String(meta.mimeType || "application/octet-stream").replace(/[\r\n]/g, "").slice(0, 120) ||
-        "application/octet-stream";
+      const mimeType = normalizeMediaMimeType(meta.mimeType, safeName);
       const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
         .test(mimeType);
-      const inline = safeInline && ["photo", "video", "audio", "voice", "sticker"].includes(message.message_type);
+      const inline = safeInline;
       res.setHeader("Content-Type", mimeType);
       res.setHeader("Content-Length", String(stat.size));
       res.setHeader("X-Content-Type-Options", "nosniff");
@@ -1987,11 +2013,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!media?.response?.body) return jsonError(res, 404, "媒体不存在");
 
     const safeName = String(media.fileName || "telegram-file").replace(/["\\\r\n]/g, "_");
-    const inline = ["photo", "voice", "audio", "video", "video_note", "sticker"].includes(message.message_type);
-    res.setHeader("Content-Type", media.mimeType || "application/octet-stream");
+    const mimeType = normalizeMediaMimeType(media.mimeType, safeName);
+    const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
+      .test(mimeType);
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader(
       "Content-Disposition",
-      `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
+      `${safeInline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
     );
     res.setHeader("Cache-Control", "private, max-age=300");
 
