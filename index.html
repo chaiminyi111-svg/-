@@ -57,6 +57,7 @@
         linear-gradient(rgba(80, 60, 40, .035) 1px, transparent 1px),
         linear-gradient(90deg, rgba(80, 60, 40, .035) 1px, transparent 1px);
       background-size: 48px 48px;
+      -webkit-mask-image: radial-gradient(circle at 50% 40%, #000, transparent 78%);
       mask-image: radial-gradient(circle at 50% 40%, #000, transparent 78%);
     }
 
@@ -148,6 +149,7 @@
       font-weight: 650;
       cursor: pointer;
       transition: background .2s ease, color .2s ease, transform .2s ease;
+      -webkit-backdrop-filter: blur(10px);
       backdrop-filter: blur(10px);
     }
 
@@ -171,6 +173,7 @@
       border: 1px solid rgba(255, 255, 255, .72);
       border-radius: var(--radius);
       box-shadow: var(--shadow);
+      -webkit-backdrop-filter: blur(16px);
       backdrop-filter: blur(16px);
     }
 
@@ -755,7 +758,7 @@
           <div>
             <p class="eyebrow">今日成果</p>
             <div class="count-line">
-              <strong id="todayCount">0</strong>
+              <strong id="todayCount" aria-live="polite">0</strong>
               <span>个番茄</span>
             </div>
           </div>
@@ -935,7 +938,9 @@
         ringProgress.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - ratio));
         document.title = running
           ? formatTime(remaining) + " · " + (mode === "focus" ? "专注中" : "休息中") + " · 番茄钟"
-          : "番茄钟 · 专注 25 分钟";
+          : mode === "break"
+            ? "番茄钟 · 休息 5 分钟"
+            : "番茄钟 · 专注 25 分钟";
         updateButtons();
       }
 
