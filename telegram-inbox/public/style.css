@@ -294,37 +294,7 @@ textarea {
   box-shadow: 0 4px 12px rgba(255, 138, 61, .24);
 }
 
-.personal-accounts {
-  display: grid;
-  gap: 12px;
-}
-
-.personal-card {
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--soft);
-}
-
-.personal-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.personal-card-head > div {
-  display: grid;
-  gap: 3px;
-}
-
-.personal-card-head strong { font-size: 13px; }
-.personal-status { color: var(--muted); font-size: 11px; }
-.personal-status.on { color: var(--green); font-weight: 700; }
-
-.personal-password {
+.account-password {
   margin-top: 0;
   padding-top: 10px;
   border-top: 1px dashed var(--line);
@@ -3005,13 +2975,30 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid var(--ui-modal-line, var(--line));
   border-radius: 9px;
   padding: 8px 10px;
-  background: var(--ui-modal-bg, #fff);
+  background: var(--ui-modal-soft, #fff);
   font-size: 10px;
   color: var(--ui-modal-muted, var(--muted));
   line-height: 1.5;
 }
 .admin-log-item strong, .admin-audit-item strong, .admin-account-item strong {
   color: var(--ui-modal-ink, var(--ink));
+  font-size: 11px;
+}
+.admin-account-conversation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-account-conversation > div { min-width: 0; }
+.admin-account-conversation > div > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-account-conversation .mini-select {
+  flex: 0 0 140px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  background: var(--ui-modal-soft, #fff);
+  color: var(--ui-modal-ink, var(--ink));
+  border-radius: 8px;
+  padding: 6px 8px;
   font-size: 11px;
 }
 .admin-audit-item code, .admin-log-item code { color: var(--ui-accent, #ff8a3d); font-size: 10px; }
@@ -3029,7 +3016,7 @@ input:focus, select:focus, textarea:focus {
 .admin-form label { display: grid; gap: 4px; font-size: 10px; color: var(--ui-modal-muted, var(--muted)); }
 .admin-form input, .admin-form select, .admin-toolbar-actions input, .admin-inline input, .admin-block textarea {
   border: 1px solid var(--ui-modal-line, var(--line));
-  background: var(--ui-modal-bg, #fff);
+  background: var(--ui-modal-soft, #fff);
   color: var(--ui-modal-ink, var(--ink));
   border-radius: 8px;
   padding: 8px 9px;

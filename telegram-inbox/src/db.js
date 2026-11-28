@@ -37,10 +37,10 @@ CREATE TABLE IF NOT EXISTS channel_accounts (
   external_id TEXT,
   display_name TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (channel, owner_id)
+  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_channel_accounts_owner ON channel_accounts(owner_id);
+CREATE INDEX IF NOT EXISTS idx_channel_accounts_channel ON channel_accounts(channel);
 
 CREATE TABLE IF NOT EXISTS conversations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,6 +151,8 @@ function openDatabase(dbPath) {
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   migrateUserRoles(db);
+  migrateChannelAccounts(db);
+  migrateAccountOwnersToAdmin(db);
   ensureColumn(db, "conversations", "channel", "TEXT NOT NULL DEFAULT 'telegram'");
   ensureColumn(db, "conversations", "account_id", "INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL");
   ensureColumn(db, "conversations", "notes", "TEXT NOT NULL DEFAULT ''");
@@ -231,6 +233,64 @@ function migrateUserRoles(db) {
   }
 }
 
+function migrateChannelAccounts(db) {
+  const table = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_accounts'"
+  ).get();
+  if (!table?.sql) return;
+  if (!/UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql)) return;
+
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.exec("BEGIN IMMEDIATE;");
+    db.exec("DROP TABLE IF EXISTS channel_accounts_migrated;");
+    db.exec(`
+      CREATE TABLE channel_accounts_migrated (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user')),
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        session_path TEXT NOT NULL,
+        external_id TEXT,
+        display_name TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    db.exec(`
+      INSERT INTO channel_accounts_migrated
+        (id, channel, owner_id, label, session_path, external_id, display_name, created_at, updated_at)
+      SELECT id, channel, owner_id, label, session_path, external_id, display_name, created_at, updated_at
+      FROM channel_accounts
+    `);
+    db.exec("DROP TABLE channel_accounts;");
+    db.exec("ALTER TABLE channel_accounts_migrated RENAME TO channel_accounts;");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_owner ON channel_accounts(owner_id);");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_channel ON channel_accounts(channel);");
+    db.exec("COMMIT;");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK;");
+    } catch {}
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
+function migrateAccountOwnersToAdmin(db) {
+  const admin = db.prepare(
+    "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+  ).get();
+  if (!admin) return 0;
+  const result = db.prepare(
+    `UPDATE channel_accounts
+     SET owner_id = ?, updated_at = ?
+     WHERE owner_id IN (SELECT id FROM users WHERE role <> 'admin')`
+  ).run(admin.id, nowIso());
+  return Number(result.changes || 0);
+}
+
 function ensureColumn(db, table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
   if (!columns.some(item => item.name === column)) {
@@ -295,6 +355,7 @@ function setSetting(db, key, value) {
 module.exports = {
   openDatabase,
   bootstrapAdmin,
+  migrateAccountOwnersToAdmin,
   withTransaction,
   audit,
   getSetting,

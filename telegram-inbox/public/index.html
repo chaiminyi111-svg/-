@@ -16,11 +16,11 @@
         <div class="brand-mark">CS</div>
         <div>
           <strong>聚合客服台</strong>
-          <span>Telegram · WhatsApp · 个人号</span>
+          <span>Telegram · WhatsApp · 账号池</span>
         </div>
       </div>
       <h1>登录客服工作台</h1>
-      <p class="login-desc">集中接收 Telegram、WhatsApp 和个人号消息，分配客服、跟进客户、统一回复。</p>
+      <p class="login-desc">集中接收 Telegram 和 WhatsApp 消息，管理员统一挂载账号池，分配客服、跟进客户、统一回复。</p>
       <form id="loginForm" class="login-form">
         <label>
           用户名
@@ -47,17 +47,12 @@
         <div class="brand-mark small">CS</div>
         <div class="brand-text">
           <strong>聚合客服台</strong>
-          <span>Telegram · WhatsApp · 个人号</span>
+          <span>Telegram · WhatsApp · 账号池</span>
         </div>
       </div>
       <div class="topbar-right">
-        <div id="modeSwitch" class="mode-switch" role="tablist" aria-label="工作模式">
-          <button class="mode-tab active" type="button" data-mode="shared">共用收件箱</button>
-          <button class="mode-tab" type="button" data-mode="personal">个人号模式</button>
-        </div>
         <span id="connectionStatus" class="connection"><i></i><span>连接中</span></span>
         <span id="currentUser" class="current-user"></span>
-        <button id="personalAccountsBtn" class="ghost" type="button" hidden>个人号</button>
         <button id="appearanceBtn" class="ghost" type="button" title="切换界面风格">外观</button>
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
@@ -121,7 +116,7 @@
         <div id="chatEmpty" class="chat-empty">
           <div class="empty-illustration">CS</div>
           <h2>选择一个会话开始回复</h2>
-          <p>左侧集中展示 Telegram、WhatsApp 和个人号会话。分配客服、标记状态，回复会通过对应渠道发出。</p>
+          <p>左侧集中展示 Telegram、WhatsApp 和渠道账号的会话。管理员可看到客户从哪个账号进来，并在面板直接分配客服。</p>
           <div id="setupHint" class="setup-hint" hidden>
             <strong>还没有配置消息渠道</strong>
             <p>点击顶栏「渠道」，填写 Telegram 或 WhatsApp 凭据，保存后即可收发消息；也可以在 <code>.env</code> 中配置。</p>
@@ -493,27 +488,12 @@
     </div>
   </div>
 
-  <div id="personalModal" class="modal" hidden>
-    <div class="modal-card channels-card" role="dialog" aria-modal="true" aria-labelledby="personalTitle">
-      <header class="modal-head">
-        <div>
-          <h3 id="personalTitle">我的个人号</h3>
-          <p>每个员工绑定自己的 WhatsApp / Telegram 个人号，一人一个账号，消息只进入自己的收件箱。</p>
-        </div>
-        <button id="personalClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
-      <div id="personalModeNote" class="channel-note"></div>
-      <div id="personalAccountsList" class="personal-accounts"></div>
-      <div id="personalError" class="form-error" hidden></div>
-    </div>
-  </div>
-
   <div id="channelsModal" class="modal" hidden>
     <div class="modal-card channels-card" role="dialog" aria-modal="true" aria-labelledby="channelsTitle">
       <header class="modal-head">
         <div>
           <h3 id="channelsTitle">管理员渠道设置</h3>
-          <p>配置 Telegram、WhatsApp 凭据，或扫码登录 WhatsApp 个人号。保存后立即生效，无需重启。</p>
+          <p>配置 Telegram、WhatsApp 凭据。个人号请在「管理 → 渠道账号」中添加。保存后立即生效，无需重启。</p>
         </div>
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -945,7 +925,7 @@
         <button class="admin-tab" type="button" data-admin-tab="employees">员工账号</button>
         <button class="admin-tab" type="button" data-admin-tab="audit">审计日志</button>
         <button class="admin-tab" type="button" data-admin-tab="data">数据管理</button>
-        <button class="admin-tab" type="button" data-admin-tab="channels">渠道诊断</button>
+        <button class="admin-tab" type="button" data-admin-tab="channels">渠道账号</button>
         <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
       </div>
 
@@ -961,7 +941,7 @@
           <div id="adminSystemCards" class="stats-cards"></div>
           <div class="admin-two-col">
             <div class="admin-block">
-              <h4>个人号在线</h4>
+              <h4>渠道账号在线</h4>
               <div id="adminAccountSummary" class="admin-kv"></div>
             </div>
             <div class="admin-block">
@@ -975,7 +955,7 @@
           <div class="admin-toolbar">
             <div>
               <h4>员工账号</h4>
-              <p>新建、重置密码、停用/启用、强制下线，并查看个人号绑定数量和当前接待会话。</p>
+              <p>新建、重置密码、停用/启用、强制下线，并查看当前接待会话。渠道账号由管理员统一管理。</p>
             </div>
             <button id="adminOpenTeam" class="ghost" type="button">完整团队管理</button>
           </div>
@@ -987,7 +967,7 @@
                   <th>角色</th>
                   <th>状态</th>
                   <th>接待中</th>
-                  <th>个人号</th>
+                  <th>渠道账号</th>
                   <th>两步验证</th>
                   <th>操作</th>
                 </tr>
@@ -1018,7 +998,7 @@
           <div class="admin-toolbar">
             <div>
               <h4>审计日志</h4>
-              <p>登录、账号变更、个人号绑定、导出、备份和渠道配置都会记录。</p>
+              <p>登录、账号变更、渠道账号管理、导出、备份和渠道配置都会记录。</p>
             </div>
             <div class="admin-toolbar-actions">
               <input id="adminAuditAction" placeholder="筛选动作，例如 auth.login">
@@ -1063,23 +1043,40 @@
         <section class="admin-panel" data-admin-panel="channels" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>渠道诊断</h4>
-              <p>查看 Telegram、WhatsApp 和个人号连接状态、最近错误，并重连账号。</p>
+              <h4>渠道账号</h4>
+              <p>管理员集中挂载多个 Telegram（飞机号）和 WhatsApp 个人号，员工账号不再绑定个人号。</p>
             </div>
             <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
           </div>
           <div id="adminDiagnostics" class="admin-diag"></div>
-          <form id="adminTelegramTestForm" class="admin-form">
-            <h4>测试 Telegram Bot Token</h4>
-            <div class="admin-inline">
-              <input id="adminTelegramTestToken" type="password" placeholder="只测试，不保存">
-              <button class="primary" type="submit">测试</button>
-            </div>
-            <div id="adminTelegramTestResult" class="channel-note"></div>
-          </form>
+
           <div class="admin-block">
-            <h4>个人号账号</h4>
+            <h4>添加渠道账号</h4>
+            <p class="channel-note">添加后用手机扫码登录。每个账号使用独立会话目录，可同时挂载多个账号。</p>
+            <form id="adminAddAccountForm" class="admin-form">
+              <div class="admin-form-grid">
+                <label>渠道
+                  <select id="adminNewAccountChannel">
+                    <option value="telegram_user">Telegram 个人号（飞机号）</option>
+                    <option value="whatsapp_web">WhatsApp 个人号</option>
+                  </select>
+                </label>
+                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：飞机号 1 / 客服 WhatsApp"></label>
+              </div>
+              <button class="primary" type="submit">添加并扫码</button>
+              <div id="adminAccountMessage" class="form-error" hidden></div>
+            </form>
+          </div>
+
+          <div class="admin-block">
+            <h4>账号列表</h4>
             <div id="adminDiagnosticAccounts" class="admin-account-list"></div>
+          </div>
+
+          <div class="admin-block">
+            <h4>客户会话（按账号）</h4>
+            <p class="channel-note">这里显示每个渠道账号进来的客户，可直接在右侧选择客服并分配。</p>
+            <div id="adminAccountConversations" class="admin-account-list"></div>
           </div>
         </section>
 

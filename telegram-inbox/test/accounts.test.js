@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 
 const { openDatabase, bootstrapAdmin } = require("../src/db");
 const { hashPassword } = require("../src/auth");
@@ -17,6 +18,9 @@ function setup() {
     dataDir,
     dbPath: path.join(dataDir, "test.db"),
     accountsDir: path.join(dataDir, "accounts"),
+    adminUsername: "admin",
+    adminPassword: "admin-pass-123",
+    adminDisplayName: "管理员",
     personalAccountsEnabled: true,
     whatsappWebEnabled: true,
     telegramUserEnabled: true,
@@ -51,7 +55,7 @@ function insertConversation(db, { chatId, channel = "telegram", accountId = null
   return Number(result.lastInsertRowid);
 }
 
-test("personal accounts are scoped to the employee and support mode filtering", async t => {
+test("admins can add multiple accounts per channel and employees cannot manage them", async t => {
   const ctx = setup();
   const accounts = createAccountsService({
     db: ctx.db,
@@ -63,54 +67,99 @@ test("personal accounts are scoped to the employee and support mode filtering", 
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const account = await accounts.ensureAccount(ctx.alice, "whatsapp_web", "Alice 的 WhatsApp");
-  assert.equal(account.owner_id, ctx.alice.id);
-  assert.equal(account.channel, "whatsapp_web");
-  assert.match(account.session_path, /accounts[\\/]whatsapp_web[\\/]/);
-  assert.ok(fs.existsSync(path.dirname(account.session_path)));
+  const first = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+  const second = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 二号");
+  const third = await accounts.createAccount(ctx.admin, "telegram_user", "飞机号 一号");
 
-  const same = await accounts.ensureAccount(ctx.alice, "whatsapp_web", "Alice 的 WhatsApp");
-  assert.equal(same.id, account.id);
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.channel, "whatsapp_web");
+  assert.equal(second.channel, "whatsapp_web");
+  assert.equal(third.channel, "telegram_user");
+  assert.notEqual(first.session_path, second.session_path);
+  assert.match(first.session_path, /accounts[\\/]whatsapp_web[\\/]/);
+  assert.ok(fs.existsSync(path.dirname(first.session_path)));
 
-  assert.equal(accounts.list(ctx.alice).length, 1);
-  assert.equal(accounts.list(ctx.bob).length, 0);
-  assert.equal(accounts.list(ctx.admin, { all: true }).length, 1);
-  assert.equal(accounts.get(ctx.bob, account.id), null);
+  const all = accounts.list(ctx.admin);
+  assert.equal(all.length, 3);
+  assert.ok(all.every(item => item.ownerId === ctx.admin.id));
+  assert.ok(all.every(item => item.ownerName === "管理员"));
 
-  const sharedId = insertConversation(ctx.db, { chatId: "bot:shared", assigneeId: ctx.alice.id });
-  const personalId = insertConversation(ctx.db, {
-    chatId: `waweb:${account.id}:8613800000000`,
+  assert.equal(accounts.list(ctx.alice).length, 0);
+  assert.equal(accounts.get(ctx.alice, first.id), null);
+
+  assert.throws(
+    () => accounts.createAccount(ctx.alice, "whatsapp_web", "Alice 的号"),
+    error => error.code === "FORBIDDEN"
+  );
+  await assert.rejects(
+    () => accounts.beginLogin(ctx.alice, first.id),
+    error => error.code === "FORBIDDEN"
+  );
+  await assert.rejects(
+    () => accounts.remove(ctx.alice, first.id),
+    error => error.code === "FORBIDDEN"
+  );
+});
+
+test("shared inbox includes account conversations and agents only see assigned ones", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const account = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+
+  const botAlice = insertConversation(ctx.db, { chatId: "bot:alice", assigneeId: ctx.alice.id });
+  const accountAlice = insertConversation(ctx.db, {
+    chatId: `waweb:${account.id}:8613800000001`,
     channel: "whatsapp_web",
     accountId: account.id,
     assigneeId: ctx.alice.id,
     title: "Alice 的客户"
   });
+  const accountBob = insertConversation(ctx.db, {
+    chatId: `waweb:${account.id}:8613800000002`,
+    channel: "whatsapp_web",
+    accountId: account.id,
+    assigneeId: ctx.bob.id,
+    title: "Bob 的客户"
+  });
+  const accountUnassigned = insertConversation(ctx.db, {
+    chatId: `waweb:${account.id}:8613800000003`,
+    channel: "whatsapp_web",
+    accountId: account.id,
+    title: "待分配客户"
+  });
 
-  const shared = listConversations(ctx.db, {
+  const adminList = listConversations(ctx.db, {
+    mode: "shared", scope: "all", status: "all", userId: ctx.admin.id, isAdmin: true
+  });
+  assert.equal(adminList.items.length, 4);
+
+  const aliceList = listConversations(ctx.db, {
     mode: "shared", scope: "all", status: "all", userId: ctx.alice.id, isAdmin: false
   });
-  assert.deepEqual(shared.items.map(item => item.id), [sharedId]);
+  assert.deepEqual(
+    aliceList.items.map(item => item.id).sort((a, b) => a - b),
+    [botAlice, accountAlice].sort((a, b) => a - b)
+  );
+  const aliceAccount = aliceList.items.find(item => item.id === accountAlice);
+  assert.equal(aliceAccount.accountId, account.id);
+  assert.equal(aliceAccount.accountLabel, "WhatsApp 一号");
+  assert.ok(!aliceList.items.some(item => item.id === accountBob || item.id === accountUnassigned));
+
+  const counts = getConversationCounts(ctx.db, {
+    mode: "shared", userId: ctx.admin.id, isAdmin: true
+  });
+  assert.equal(counts.all, 4);
+  assert.equal(counts.unassigned, 1);
 
   const personal = listConversations(ctx.db, {
-    mode: "personal", scope: "all", status: "all", userId: ctx.alice.id, isAdmin: false
+    mode: "personal", scope: "all", status: "all", userId: ctx.admin.id, isAdmin: true
   });
-  assert.deepEqual(personal.items.map(item => item.id), [personalId]);
-  assert.equal(personal.items[0].accountId, account.id);
-  assert.equal(personal.items[0].accountOwnerName, "Alice");
-
-  const bobPersonal = listConversations(ctx.db, {
-    mode: "personal", scope: "all", status: "all", userId: ctx.bob.id, isAdmin: false
-  });
-  assert.equal(bobPersonal.items.length, 0);
-
-  const sharedCounts = getConversationCounts(ctx.db, {
-    mode: "shared", userId: ctx.alice.id, isAdmin: false
-  });
-  assert.equal(sharedCounts.all, 1);
-  const personalCounts = getConversationCounts(ctx.db, {
-    mode: "personal", userId: ctx.alice.id, isAdmin: false
-  });
-  assert.equal(personalCounts.all, 1);
+  assert.equal(personal.items.length, 3);
 });
 
 test("account login status and replies are delegated to the account service", async t => {
@@ -123,12 +172,12 @@ test("account login status and replies are delegated to the account service", as
       return {
         enabled: true,
         accountId: 1,
-        ownerId: ctx.alice.id,
+        ownerId: ctx.admin.id,
         configured: this.running,
         running: this.running,
         loginInProgress: !this.running,
         qr: this.qr || null,
-        me: this.running ? { id: "8613800000000", name: "Alice 的手机" } : null,
+        me: this.running ? { id: "8613800000000", name: "管理员的手机" } : null,
         error: null
       };
     },
@@ -171,14 +220,14 @@ test("account login status and replies are delegated to the account service", as
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const row = await accounts.ensureAccount(ctx.alice, "whatsapp_web", "Alice");
-  const before = accounts.get(ctx.alice, row.id);
+  const row = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+  const before = accounts.get(ctx.admin, row.id);
   assert.equal(before.status.running, false);
 
-  const after = await accounts.beginLogin(ctx.alice, row.id);
+  const after = await accounts.beginLogin(ctx.admin, row.id);
   assert.equal(after.status.running, true);
   assert.match(after.status.qr, /^data:image\/png/);
-  assert.equal(after.displayName, "Alice 的手机");
+  assert.equal(after.displayName, "管理员的手机");
   assert.deepEqual(calls, ["beginLogin"]);
 
   const conversation = { id: 42, account_id: row.id, telegram_chat_id: `waweb:${row.id}:8613800000000` };
@@ -190,12 +239,12 @@ test("account login status and replies are delegated to the account service", as
   assert.equal(deleted.remote, true);
   assert.deepEqual(calls.at(-1), ["deleteMessage", 42, 7]);
 
-  const reconnected = await accounts.reconnect(ctx.alice, row.id);
+  const reconnected = await accounts.reconnect(ctx.admin, row.id);
   assert.equal(reconnected.status.running, true);
   assert.deepEqual(calls.slice(-2), ["stop", "start"]);
 
-  await accounts.logout(ctx.alice, row.id);
-  assert.equal(accounts.get(ctx.alice, row.id).status.running, false);
+  await accounts.logout(ctx.admin, row.id);
+  assert.equal(accounts.get(ctx.admin, row.id).status.running, false);
   assert.equal(calls.at(-1), "logout");
 });
 
@@ -207,7 +256,7 @@ test("deleting an account with conversations is rejected", async t => {
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const row = await accounts.ensureAccount(ctx.alice, "whatsapp_web", "Alice");
+  const row = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
   insertConversation(ctx.db, {
     chatId: `waweb:${row.id}:8613800000000`,
     channel: "whatsapp_web",
@@ -216,8 +265,230 @@ test("deleting an account with conversations is rejected", async t => {
   });
 
   await assert.rejects(
-    () => accounts.remove(ctx.alice, row.id),
+    () => accounts.remove(ctx.admin, row.id),
     error => error.code === "CONFLICT"
   );
-  assert.ok(accounts.get(ctx.alice, row.id));
+  assert.ok(accounts.get(ctx.admin, row.id));
+});
+
+test("legacy single-account schema is rebuilt and employee accounts move to an admin", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "accounts-migrate-"));
+  const dbPath = path.join(dir, "legacy.db");
+  const now = nowIso();
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'viewer')),
+      active INTEGER NOT NULL DEFAULT 1,
+      ai_allowed INTEGER NOT NULL DEFAULT 0,
+      ai_enabled INTEGER NOT NULL DEFAULT 0,
+      ai_mode TEXT NOT NULL DEFAULT 'auto',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE channel_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user')),
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      session_path TEXT NOT NULL,
+      external_id TEXT,
+      display_name TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (channel, owner_id)
+    );
+    INSERT INTO users (id, username, display_name, password_hash, role, active, created_at, updated_at)
+    VALUES (1, 'admin', '管理员', 'x', 'admin', 1, '${now}', '${now}'),
+           (2, 'alice', 'Alice', 'x', 'agent', 1, '${now}', '${now}');
+    INSERT INTO channel_accounts
+      (channel, owner_id, label, session_path, created_at, updated_at)
+    VALUES ('whatsapp_web', 2, 'Alice 的号', '/data/accounts/whatsapp_web/alice-1', '${now}', '${now}');
+  `);
+  legacy.close();
+
+  const db = openDatabase(dbPath);
+  try {
+    const table = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_accounts'"
+    ).get();
+    assert.ok(table);
+    assert.ok(!/UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql));
+
+    const migrated = db.prepare("SELECT * FROM channel_accounts").get();
+    assert.equal(migrated.owner_id, 1);
+    assert.equal(migrated.session_path, "/data/accounts/whatsapp_web/alice-1");
+
+    db.prepare(
+      `INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at)
+       VALUES ('whatsapp_web', 1, '二号', '/data/accounts/whatsapp_web/admin-2', ?, ?)`
+    ).run(now, now);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 2);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function httpRequest(base, pathName, { method = "GET", body, cookie } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
+  const response = await fetch(base + pathName, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { raw: text };
+  }
+  return { response, data };
+}
+
+async function httpLogin(base, username, password) {
+  const { response, data } = await httpRequest(base, "/api/auth/login", {
+    method: "POST",
+    body: { username, password }
+  });
+  assert.equal(response.status, 200, JSON.stringify(data));
+  const cookies = response.headers.getSetCookie();
+  assert.ok(cookies.length > 0);
+  return cookies[0].split(";")[0];
+}
+
+test("account APIs are admin-only and the shared inbox exposes account conversations", async t => {
+  const ctx = setup();
+  const { createApp } = require("../src/app");
+  const { createBroadcaster } = require("../src/realtime");
+  const broadcaster = createBroadcaster(ctx.logger);
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger, broadcaster });
+  const config = {
+    ...ctx.config,
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "admin",
+    adminPassword: "admin-pass-123",
+    sessionDays: 7,
+    trustProxy: false,
+    cookieSecure: false,
+    publicOrigin: "",
+    maxMessageLength: 4096
+  };
+  const app = createApp({
+    db: ctx.db,
+    config,
+    telegram: null,
+    whatsapp: null,
+    whatsappWeb: null,
+    accounts,
+    broadcaster,
+    logger: ctx.logger,
+    translate: null,
+    ai: null
+  });
+  const server = await new Promise(resolve => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    broadcaster.close();
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const adminCookie = await httpLogin(base, "admin", "admin-pass-123");
+  const aliceCookie = await httpLogin(base, "alice", "alice-pass-123");
+
+  const adminList = await httpRequest(base, "/api/accounts", { cookie: adminCookie });
+  assert.equal(adminList.response.status, 200);
+  assert.equal(adminList.data.accounts.length, 0);
+
+  const first = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: adminCookie,
+    body: { channel: "whatsapp_web", label: "WhatsApp 一号" }
+  });
+  assert.equal(first.response.status, 201, JSON.stringify(first.data));
+  const second = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: adminCookie,
+    body: { channel: "whatsapp_web", label: "WhatsApp 二号" }
+  });
+  assert.equal(second.response.status, 201, JSON.stringify(second.data));
+  const third = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: adminCookie,
+    body: { channel: "telegram_user", label: "飞机号 一号" }
+  });
+  assert.equal(third.response.status, 201, JSON.stringify(third.data));
+  assert.notEqual(first.data.account.id, second.data.account.id);
+
+  const agentList = await httpRequest(base, "/api/accounts", { cookie: aliceCookie });
+  assert.equal(agentList.response.status, 403);
+  const agentCreate = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: aliceCookie,
+    body: { channel: "whatsapp_web", label: "Alice 的号" }
+  });
+  assert.equal(agentCreate.response.status, 403);
+  const agentDelete = await httpRequest(base, `/api/accounts/${first.data.account.id}`, {
+    method: "DELETE", cookie: aliceCookie
+  });
+  assert.equal(agentDelete.response.status, 403);
+
+  const accountId = first.data.account.id;
+  const botAlice = insertConversation(ctx.db, { chatId: "bot:http", assigneeId: ctx.alice.id });
+  const accountAlice = insertConversation(ctx.db, {
+    chatId: `waweb:${accountId}:8613800000010`,
+    channel: "whatsapp_web",
+    accountId,
+    assigneeId: ctx.alice.id,
+    title: "账号客户"
+  });
+  const accountUnassigned = insertConversation(ctx.db, {
+    chatId: `waweb:${accountId}:8613800000011`,
+    channel: "whatsapp_web",
+    accountId,
+    title: "待分配账号客户"
+  });
+
+  const adminConvos = await httpRequest(base, "/api/conversations?mode=shared&scope=all&status=all", { cookie: adminCookie });
+  assert.equal(adminConvos.response.status, 200);
+  assert.equal(adminConvos.data.items.length, 3);
+  const accountItem = adminConvos.data.items.find(item => item.id === accountAlice);
+  assert.equal(accountItem.accountLabel, "WhatsApp 一号");
+
+  const agentConvos = await httpRequest(base, "/api/conversations?mode=shared&scope=all&status=all", { cookie: aliceCookie });
+  assert.equal(agentConvos.response.status, 200);
+  assert.deepEqual(
+    agentConvos.data.items.map(item => item.id).sort((a, b) => a - b),
+    [botAlice, accountAlice].sort((a, b) => a - b)
+  );
+
+  const diagnostics = await httpRequest(base, "/api/admin/diagnostics", { cookie: adminCookie });
+  assert.equal(diagnostics.response.status, 200);
+  const overview = diagnostics.data.diagnostics.accountOverview.find(item => item.id === accountId);
+  assert.equal(overview.conversationCount, 2);
+  assert.equal(overview.unassignedCount, 1);
+  for (const id of [second.data.account.id, third.data.account.id]) {
+    const empty = diagnostics.data.diagnostics.accountOverview.find(item => item.id === id);
+    assert.equal(empty.conversationCount, 0);
+    assert.equal(empty.unassignedCount, 0);
+  }
+  assert.ok(diagnostics.data.diagnostics.accountConversations.some(item => item.id === accountUnassigned));
+
+  const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
+    method: "PATCH", cookie: adminCookie,
+    body: { assigneeId: ctx.alice.id }
+  });
+  assert.equal(assign.response.status, 200);
+  const afterAssign = await httpRequest(base, "/api/conversations?mode=shared&scope=all&status=all", { cookie: aliceCookie });
+  assert.equal(afterAssign.data.items.length, 3);
 });

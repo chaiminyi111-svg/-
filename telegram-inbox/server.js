@@ -1,6 +1,6 @@
 const config = require("./src/config");
 const { createLogger } = require("./src/util");
-const { openDatabase, bootstrapAdmin } = require("./src/db");
+const { openDatabase, bootstrapAdmin, migrateAccountOwnersToAdmin } = require("./src/db");
 const { createBroadcaster } = require("./src/realtime");
 const { createTelegramService } = require("./src/telegram");
 const { createWhatsAppService } = require("./src/whatsapp");
@@ -15,6 +15,7 @@ const logger = createLogger(config.logLevel);
 async function main() {
   const db = openDatabase(config.dbPath);
   const bootstrap = bootstrapAdmin(db, config);
+  migrateAccountOwnersToAdmin(db);
 
   if (bootstrap.created) {
     logger.info(`已创建初始管理员：${bootstrap.username}`);
@@ -58,7 +59,7 @@ async function main() {
     logger.info(`Telegram Bot：${telegram.configured ? "已配置" : "未配置（只能查看已有数据）"}`);
     logger.info(`WhatsApp Cloud API：${whatsapp.configured ? "已配置" : "未配置"}`);
     logger.info(`WhatsApp 个人号：${whatsappWeb.status().enabled ? (whatsappWeb.configured ? "已登录" : "已启用，等待扫码") : "未启用"}`);
-    logger.info(`个人号模式：${accounts.enabled ? "已启用" : "未启用"}`);
+    logger.info(`渠道账号池：${accounts.enabled ? "已启用" : "未启用"}`);
     logger.info(`Google 翻译：${translate.configured() ? "已配置" : "未配置"}`);
     logger.info(`AI 自动回复：${ai.configured() ? (ai.status().enabled ? "已启用" : "已配置，总开关关闭") : "未配置"}`);
   });

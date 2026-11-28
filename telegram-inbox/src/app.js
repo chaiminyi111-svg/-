@@ -169,10 +169,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const conversation = id ? getConversationById(db, id) : null;
     if (!conversation) return null;
     if (req.user.role === "admin") return conversation;
-    if (
-      req.user.role === "agent" &&
-      (conversation.assignee_id === req.user.id || conversation.account_owner_id === req.user.id)
-    ) {
+    if (req.user.role === "agent" && conversation.assignee_id === req.user.id) {
       return conversation;
     }
     return null;
@@ -806,12 +803,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.get("/api/admin/whatsapp-web", requireAdmin, (req, res) => {
-    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 个人号服务未启动");
+    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     res.json({ whatsappWeb: whatsappWeb.status() });
   });
 
   app.post("/api/admin/whatsapp-web/login", requireAdmin, asyncRoute(async (req, res) => {
-    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 个人号服务未启动");
+    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       const result = await whatsappWeb.beginLogin();
       audit(db, req.user.id, "whatsapp_web.login_started", "channel", "whatsapp_web");
@@ -823,7 +820,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.post("/api/admin/whatsapp-web/logout", requireAdmin, asyncRoute(async (req, res) => {
-    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 个人号服务未启动");
+    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       const result = await whatsappWeb.logout();
       audit(db, req.user.id, "whatsapp_web.logged_out", "channel", "whatsapp_web");
@@ -834,7 +831,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.post("/api/admin/whatsapp-web/reconnect", requireAdmin, asyncRoute(async (req, res) => {
-    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 个人号服务未启动");
+    if (!whatsappWeb) return jsonError(res, 503, "WhatsApp 渠道账号服务未启动");
     try {
       await whatsappWeb.stop();
       await whatsappWeb.start();
@@ -996,16 +993,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   function accountErrorResponse(res, error) {
     const status = error?.code === "NOT_FOUND" ? 404
-      : error?.code === "NOT_CONFIGURED" ? 503
-        : error?.code === "INVALID_INPUT" ? 400
-          : error?.code === "CONFLICT" ? 409
-            : 502;
-    return jsonError(res, status, error?.message || "个人号操作失败");
+      : error?.code === "FORBIDDEN" ? 403
+        : error?.code === "NOT_CONFIGURED" ? 503
+          : error?.code === "INVALID_INPUT" ? 400
+            : error?.code === "CONFLICT" ? 409
+              : 502;
+    return jsonError(res, status, error?.message || "渠道账号操作失败");
   }
 
-  app.get("/api/accounts", requireAuth, (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
-    const all = req.query.all === "1" && req.user.role === "admin";
+  app.get("/api/accounts", requireAdmin, (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     res.json({
       enabled: accounts.enabled,
       channels: [
@@ -1022,22 +1019,22 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           hint: accounts.channelHint("telegram_user")
         }
       ],
-      accounts: accounts.list(req.user, { all })
+      accounts: accounts.list(req.user)
     });
   });
 
-  app.get("/api/accounts/:id", requireAuth, (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.get("/api/accounts/:id", requireAdmin, (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     const account = id ? accounts.get(req.user, id) : null;
-    if (!account) return jsonError(res, 404, "个人号账号不存在");
+    if (!account) return jsonError(res, 404, "渠道账号不存在");
     res.json({ account });
   });
 
-  app.post("/api/accounts", requireAuth, (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts", requireAdmin, (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     try {
-      const row = accounts.ensureAccount(
+      const row = accounts.createAccount(
         req.user,
         String(req.body?.channel || ""),
         String(req.body?.label || "")
@@ -1050,10 +1047,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
-  app.post("/api/accounts/:id/login", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts/:id/login", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       const account = await accounts.beginLogin(req.user, id);
       audit(db, req.user.id, "account.login_started", "channel_account", id, account.channel);
@@ -1063,10 +1060,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/password", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts/:id/password", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       const account = await accounts.submitPassword(req.user, id, req.body?.password);
       audit(db, req.user.id, "account.password_submitted", "channel_account", id);
@@ -1076,10 +1073,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/logout", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts/:id/logout", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       const account = await accounts.logout(req.user, id);
       audit(db, req.user.id, "account.logged_out", "channel_account", id);
@@ -1089,10 +1086,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/relogin", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts/:id/relogin", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       await accounts.logout(req.user, id);
       const account = await accounts.beginLogin(req.user, id);
@@ -1103,10 +1100,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/reconnect", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.post("/api/accounts/:id/reconnect", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       const account = await accounts.reconnect(req.user, id);
       audit(db, req.user.id, "account.reconnected", "channel_account", id, account.channel);
@@ -1116,10 +1113,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.delete("/api/accounts/:id", requireAuth, asyncRoute(async (req, res) => {
-    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+  app.delete("/api/accounts/:id", requireAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
       await accounts.remove(req.user, id);
       audit(db, req.user.id, "account.removed", "channel_account", id);
@@ -1150,8 +1147,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const mineParams = [req.user.id];
     if (mode === "personal") {
       mineWhere.push("account_id IS NOT NULL");
-    } else {
-      mineWhere.push("account_id IS NULL");
     }
     counts.mine = Number(
       db.prepare(`SELECT COUNT(*) AS c FROM conversations WHERE ${mineWhere.join(" AND ")}`)
@@ -1241,11 +1236,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       : channel === "whatsapp" ? whatsapp
         : channel === "whatsapp_web" ? whatsappWeb
           : telegram;
-    if (!conversation.account_id && !service?.configured) {
+    if (!service) {
+      return jsonError(res, 503, "渠道账号服务未启动，暂时无法发送消息");
+    }
+    if (!conversation.account_id && !service.configured) {
       return jsonError(res, 503, channel === "whatsapp"
         ? "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息"
         : channel === "whatsapp_web"
-          ? "WhatsApp 个人号未登录，请管理员在「渠道」中扫码"
+          ? "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查"
           : "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息");
     }
 

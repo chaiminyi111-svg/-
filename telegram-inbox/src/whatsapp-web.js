@@ -511,8 +511,8 @@ function createWhatsAppWebService({
           CHANNEL,
           accountId,
           title,
-          ownerId,
-          ownerId ? now : null,
+          null,
+          null,
           createdAt,
           messagePreview(content.body),
           now,
@@ -521,7 +521,7 @@ function createWhatsAppWebService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config);
         created = true;
       } else {
         db.prepare(

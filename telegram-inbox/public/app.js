@@ -111,7 +111,6 @@ const state = {
   hasMore: false,
   filters: { scope: "all", status: "open", q: "" },
   mode: "shared",
-  personal: { enabled: false, channels: [], accounts: [], timer: null, loading: false },
   cannedReplies: [],
   editingCannedId: null,
   customerTags: [],
@@ -240,7 +239,6 @@ async function boot() {
     state.telegramConfigured = Boolean(health.telegramConfigured);
     state.whatsappConfigured = Boolean(health.whatsappConfigured);
     state.whatsappWebConfigured = Boolean(health.whatsappWebConfigured && health.whatsappWebRunning);
-    state.personal.enabled = Boolean(health.personalAccountsEnabled);
     const data = await api("/api/auth/me");
     state.me = data.user;
     await enterInbox();
@@ -261,7 +259,6 @@ async function enterInbox() {
   await loadTranslateConfig();
   await loadAiPreferences();
   await loadConversations();
-  await loadPersonalAccounts({ silent: true });
   await loadSidebarStats();
   connectRealtime();
   startFallbackPolling();
@@ -302,10 +299,8 @@ function showInbox() {
   $("#teamBtn").hidden = state.me.role !== "admin";
   $("#adminBtn").hidden = state.me.role !== "admin";
   $("#passwordBtn").hidden = state.me.role === "admin";
-  $("#personalAccountsBtn").hidden = state.me.role === "viewer" || !state.personal.enabled;
-  $("#modeSwitch").hidden = state.me.role === "viewer" || !state.personal.enabled;
   $("#aiBtn").hidden = state.me.role === "viewer";
-  applyModeUi();
+  state.mode = "shared";
   applyRoleScope();
   renderTelegramState();
 }
@@ -314,220 +309,6 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, ch => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   }[ch]));
-}
-
-function applyModeUi() {
-  for (const tab of $$(".mode-tab")) {
-    tab.classList.toggle("active", tab.dataset.mode === state.mode);
-  }
-  const personal = state.mode === "personal";
-  $("#personalAccountsBtn").textContent = personal ? "我的个人号" : "个人号";
-  document.body.classList.toggle("personal-mode", personal);
-}
-
-function stopPersonalPolling() {
-  if (state.personal.timer) clearInterval(state.personal.timer);
-  state.personal.timer = null;
-}
-
-function startPersonalPolling() {
-  stopPersonalPolling();
-  state.personal.timer = setInterval(() => {
-    if ($("#personalModal").hidden) {
-      stopPersonalPolling();
-      return;
-    }
-    loadPersonalAccounts({ silent: true });
-  }, 2500);
-}
-
-function setPersonalError(message) {
-  const error = $("#personalError");
-  error.textContent = message || "";
-  error.hidden = !message;
-}
-
-async function loadPersonalAccounts(options = {}) {
-  if (!state.me || state.me.role === "viewer") return;
-  if (state.personal.loading) return;
-  state.personal.loading = true;
-  try {
-    const data = await api("/api/accounts");
-    state.personal.enabled = Boolean(data.enabled);
-    state.personal.channels = Array.isArray(data.channels) ? data.channels : [];
-    state.personal.accounts = Array.isArray(data.accounts) ? data.accounts : [];
-    renderPersonalAccounts();
-    if (state.active) {
-      renderTelegramState();
-    }
-  } catch (error) {
-    if (!options.silent && error.status !== 401) setPersonalError(error.message);
-  } finally {
-    state.personal.loading = false;
-  }
-}
-
-function personalStatusText(channel, account) {
-  if (!channel.available) return "未启用";
-  if (!account) return "未绑定";
-  const status = account.status || {};
-  if (status.passwordRequired) return "需要两步验证密码";
-  if (status.running) {
-    const name = status.me?.name ||
-      [status.me?.firstName, status.me?.lastName].filter(Boolean).join(" ") ||
-      status.me?.username ||
-      account.displayName ||
-      "";
-    return name ? `已连接 ${name}` : "已连接";
-  }
-  if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
-  if (status.error) return status.error;
-  return "未登录";
-}
-
-function renderPersonalAccounts() {
-  const wrap = $("#personalAccountsList");
-  if (!wrap) return;
-  if (wrap.contains(document.activeElement) && document.activeElement?.tagName === "INPUT") return;
-  const enabled = state.personal.enabled;
-  $("#personalModeNote").textContent = enabled
-    ? "个人号消息只进入你自己的收件箱；管理员可以在「共用收件箱」和「个人号模式」之间切换查看。"
-    : "服务器未启用个人号模式（PERSONAL_ACCOUNTS_ENABLED=false）。";
-
-  if (!state.personal.channels.length) {
-    wrap.innerHTML = '<p class="channel-note">个人号服务未启动。</p>';
-    return;
-  }
-
-  const cards = state.personal.channels.map(channel => {
-    const account = state.personal.accounts.find(item => item.channel === channel.channel);
-    const status = account?.status || {};
-    const available = Boolean(channel.available) && enabled;
-    const connected = Boolean(status.running);
-    const qr = status.qr
-      ? `<div class="qr-wrap"><img src="${escapeHtml(status.qr)}" alt="${escapeHtml(channel.label)} 登录二维码" width="320" height="320"><p>用手机 ${escapeHtml(channel.label)} 扫描二维码完成登录。</p></div>`
-      : "";
-    const password = status.passwordRequired
-      ? `<form class="channel-form personal-password" data-password-form="${account.id}">
-           <label>两步验证密码${status.passwordHint ? `（提示：${escapeHtml(status.passwordHint)}）` : ""}
-             <input type="password" name="password" autocomplete="current-password" required>
-           </label>
-           <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>
-         </form>`
-      : "";
-    const actions = [];
-    if (available) {
-      if (!account) {
-        actions.push(`<button class="primary" type="button" data-personal-action="bind" data-channel="${channel.channel}">绑定并扫码</button>`);
-      } else if (!connected) {
-        actions.push(`<button class="primary" type="button" data-personal-action="login" data-id="${account.id}">${status.loginInProgress ? "刷新二维码" : "扫码登录"}</button>`);
-      }
-      if (account) {
-        actions.push(`<button class="ghost" type="button" data-personal-action="logout" data-id="${account.id}">退出登录</button>`);
-      }
-    }
-    return `<section class="personal-card">
-      <div class="personal-card-head">
-        <div>
-          <strong>${escapeHtml(channel.label)} 个人号</strong>
-          <span class="personal-status ${connected ? "on" : ""}">${escapeHtml(personalStatusText(channel, account))}</span>
-        </div>
-        <span class="channel-dot ${connected ? "on" : "off"}" aria-hidden="true"></span>
-      </div>
-      ${account ? `<p class="channel-note">账号：${escapeHtml(account.label || "我的个人号")}${account.displayName ? ` · ${escapeHtml(account.displayName)}` : ""}</p>` : ""}
-      ${!channel.available ? `<p class="channel-note">${escapeHtml(channel.hint || "")}</p>` : ""}
-      ${qr}
-      ${password}
-      <div class="channel-actions">${actions.join("")}</div>
-      ${status.error && !status.running ? `<div class="form-error">${escapeHtml(status.error)}</div>` : ""}
-    </section>`;
-  });
-
-  const html = cards.join("");
-  if (wrap._renderedHtml === html) return;
-  wrap.innerHTML = html;
-  wrap._renderedHtml = html;
-}
-
-async function openPersonalModal() {
-  setPersonalError("");
-  $("#personalModal").hidden = false;
-  await loadPersonalAccounts();
-  startPersonalPolling();
-}
-
-async function personalBind(channel) {
-  setPersonalError("");
-  try {
-    const data = await api("/api/accounts", {
-      method: "POST",
-      body: { channel, label: `${state.me.displayName} 的${channel === "whatsapp_web" ? "WhatsApp" : "Telegram"}` }
-    });
-    await api(`/api/accounts/${data.account.id}/login`, { method: "POST" });
-    await loadPersonalAccounts();
-    startPersonalPolling();
-  } catch (error) {
-    setPersonalError(error.message);
-  }
-}
-
-async function personalLogin(id) {
-  setPersonalError("");
-  try {
-    await api(`/api/accounts/${id}/login`, { method: "POST" });
-    await loadPersonalAccounts();
-    startPersonalPolling();
-  } catch (error) {
-    setPersonalError(error.message);
-  }
-}
-
-async function personalLogout(id) {
-  setPersonalError("");
-  try {
-    await api(`/api/accounts/${id}/logout`, { method: "POST" });
-    await loadPersonalAccounts();
-    if (state.mode === "personal") await loadConversations();
-  } catch (error) {
-    setPersonalError(error.message);
-  }
-}
-
-async function personalPassword(id, password) {
-  setPersonalError("");
-  try {
-    await api(`/api/accounts/${id}/password`, {
-      method: "POST",
-      body: { password }
-    });
-    await loadPersonalAccounts();
-    startPersonalPolling();
-  } catch (error) {
-    setPersonalError(error.message);
-  }
-}
-
-async function switchMode(mode) {
-  if (mode !== "shared" && mode !== "personal") return;
-  if (state.mode === mode) return;
-  if (mode === "personal" && !state.personal.enabled) {
-    showToast("服务器未启用个人号模式", "error");
-    return;
-  }
-  state.mode = mode;
-  state.activeId = null;
-  state.active = null;
-  state.messages = [];
-  document.body.classList.remove("mobile-chat-open");
-  applyModeUi();
-  renderChatHeader();
-  renderMessages();
-  await loadConversations();
-  await loadPersonalAccounts({ silent: true });
-  if (mode === "personal") {
-    const hasAccounts = state.personal.accounts.length > 0;
-    if (!hasAccounts) showToast("还没有绑定个人号，点击「我的个人号」扫码绑定", "error");
-  }
 }
 
 async function logout() {
@@ -556,8 +337,6 @@ function showLogin() {
   $("#viewerView").hidden = true;
   $("#loginView").hidden = false;
   $("#channelsModal").hidden = true;
-  $("#personalModal").hidden = true;
-  stopPersonalPolling();
   state.mode = "shared";
   $("#teamModal").hidden = true;
   $("#adminModal").hidden = true;
@@ -671,14 +450,13 @@ function renderCounts() {
 
   const total = state.counts.all ?? 0;
   const open = state.counts.open ?? 0;
-  const modeLabel = state.mode === "personal" ? "个人号" : "共用";
   $("#inboxSubtitle").textContent = total
     ? (state.me.role === "admin"
-      ? `${modeLabel} · ${total} 个会话 · ${open} 个待处理`
-      : `${modeLabel} · ${total} 个分配给我的会话 · ${open} 个待处理`)
-    : (state.mode === "personal"
-      ? "还没有个人号会话，扫码绑定后客户消息会出现在这里"
-      : (state.me.role === "admin" ? "Telegram 私聊与群聊" : "暂无分配给我的会话"));
+      ? `${total} 个会话 · ${open} 个待处理`
+      : `${total} 个分配给我的会话 · ${open} 个待处理`)
+    : (state.me.role === "admin"
+      ? "全部渠道会话会集中显示在这里"
+      : "暂无分配给我的会话");
 }
 
 function conversationTime(iso) {
@@ -704,13 +482,11 @@ function renderConversationList() {
     $("#listEmpty").hidden = false;
     $("#listEmptyText").textContent = state.filters.q
       ? "没有找到匹配的会话，试试其他关键词。"
-      : state.mode === "personal"
-        ? "还没有个人号会话。点击「个人号」绑定自己的 WhatsApp 或 Telegram，客户消息会出现在这里。"
-        : state.me.role === "agent"
-          ? "管理员分配会话后，会显示在这里。"
-          : (state.telegramConfigured || state.whatsappConfigured || state.whatsappWebConfigured)
-            ? "在 Telegram 或 WhatsApp 里给客户发一条消息，就会出现在这里。"
-            : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在「渠道」中扫码登录 WhatsApp 个人号，消息会出现在这里。";
+      : state.me.role === "agent"
+        ? "管理员分配会话后，会显示在这里。"
+        : (state.telegramConfigured || state.whatsappConfigured || state.whatsappWebConfigured)
+          ? "在 Telegram 或 WhatsApp 里给客户发一条消息，就会出现在这里。"
+          : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在「管理 → 渠道账号」中添加账号，消息会出现在这里。";
     updateDocumentTitle();
     return;
   }
@@ -750,21 +526,17 @@ function renderConversationList() {
     meta.className = "conversation-meta";
     const channel = document.createElement("span");
     channel.className = "channel-chip " + (conversation.channel || "telegram");
-    channel.textContent = conversation.accountId
-      ? (conversation.channel === "whatsapp_web" ? "WA·个人" : "TG·个人")
-      : conversation.channel === "whatsapp"
-        ? "WA"
-        : conversation.channel === "whatsapp_web" ? "WAW" : "TG";
-    channel.title = conversation.accountId
-      ? `${channelLabel(conversation.channel)} · ${conversation.accountLabel || conversation.accountName || "个人号"}`
-      : channelLabel(conversation.channel);
+    channel.textContent = conversation.channel === "whatsapp" || conversation.channel === "whatsapp_web"
+      ? "WA"
+      : "TG";
+    channel.title = channelLabel(conversation.channel);
     meta.appendChild(channel);
-    if (conversation.accountId && state.me.role === "admin" && conversation.accountOwnerName) {
-      const owner = document.createElement("span");
-      owner.className = "assignee-chip";
-      owner.textContent = conversation.accountOwnerName;
-      owner.title = "个人号所属员工";
-      meta.appendChild(owner);
+    if (conversation.accountId) {
+      const account = document.createElement("span");
+      account.className = "assignee-chip";
+      account.textContent = conversation.accountLabel || conversation.accountName || "渠道账号";
+      account.title = "客户进来的账号";
+      meta.appendChild(account);
     }
     if (conversation.assigneeName) {
       const assignee = document.createElement("span");
@@ -1161,7 +933,7 @@ function renderChatHeader() {
     .replace(/^mtproto:\d+:/, "");
   $("#chatSubtitle").textContent =
     channelLabel(conversation.channel) +
-    (conversation.accountId ? ` · ${conversation.accountLabel || conversation.accountName || "个人号"}` : "") + " · " +
+    (conversation.accountId ? ` · ${conversation.accountLabel || conversation.accountName || "渠道账号"}` : "") + " · " +
     (conversation.username ? "@" + conversation.username + " · " : "") +
     typeLabel + " · ID " + displayId;
 
@@ -1295,16 +1067,13 @@ function renderAssigneeOptions(conversation) {
 
 function channelLabel(channel) {
   if (channel === "whatsapp") return "WhatsApp";
-  if (channel === "whatsapp_web") return "WhatsApp 个人号";
-  if (channel === "telegram_user") return "Telegram 个人号";
+  if (channel === "whatsapp_web") return "WhatsApp 账号";
+  if (channel === "telegram_user") return "Telegram 账号";
   return "Telegram";
 }
 
 function activeChannelConfigured() {
-  if (state.active?.accountId) {
-    const account = state.personal.accounts.find(item => item.id === state.active.accountId);
-    return Boolean(account?.status?.running);
-  }
+  if (state.active?.accountId) return true;
   const channel = state.active?.channel || "telegram";
   if (channel === "whatsapp") return state.whatsappConfigured;
   if (channel === "whatsapp_web") return state.whatsappWebConfigured;
@@ -1318,13 +1087,13 @@ function renderTelegramState() {
   $("#telegramWarning").hidden = configured;
   $("#setupHint").hidden = configured;
   $("#telegramWarning").textContent = state.active?.accountId
-    ? "该个人号未登录或连接已断开，当前只能查看本地数据。请到「个人号」中重新扫码。"
+    ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中检查登录状态。"
     : channel === "whatsapp"
       ? "未配置 WhatsApp 凭据，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中配置。"
       : channel === "whatsapp_web"
-        ? "WhatsApp 个人号未登录或连接已断开，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中扫码。"
+        ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中重新扫码。"
         : channel === "telegram_user"
-          ? "Telegram 个人号未登录或连接已断开，当前只能查看本地数据。请到「个人号」中重新扫码。"
+          ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中重新扫码。"
           : "未配置 Telegram Bot Token，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中配置。";
 
   const input = $("#messageInput");
@@ -1482,22 +1251,6 @@ function stopFallbackPolling() {
 
 function handleRealtime(event) {
   if (!event || !event.type) return;
-
-  if (event.conversation) {
-    const eventMode = event.conversation.accountId ? "personal" : "shared";
-    if (eventMode !== state.mode) {
-      if (state.activeId === event.conversation.id) {
-        state.threadToken += 1;
-        state.activeId = null;
-        state.active = null;
-        state.messages = [];
-        renderChatHeader();
-        renderMessages();
-      }
-      scheduleRefresh();
-      return;
-    }
-  }
 
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
@@ -1680,7 +1433,7 @@ async function sendMessage() {
   const channel = state.active.channel || "telegram";
   if (!activeChannelConfigured()) {
     showToast(state.active.accountId
-      ? "该个人号未登录，请到「我的个人号」中扫码"
+      ? "该渠道账号未连接，请联系管理员检查登录状态"
       : `未配置 ${channelLabel(channel)} 凭据，无法发送`, "error");
     return;
   }
@@ -3456,13 +3209,13 @@ const AUDIT_LABELS = {
   "user.updated": "修改员工",
   "user.password_reset": "重置员工密码",
   "user.force_logout": "强制下线",
-  "account.created": "绑定个人号",
-  "account.login_started": "开始个人号登录",
-  "account.relogin_started": "重新生成个人号二维码",
-  "account.password_submitted": "提交个人号两步密码",
-  "account.logged_out": "退出个人号",
-  "account.removed": "删除个人号",
-  "account.reconnected": "重连个人号",
+  "account.created": "添加渠道账号",
+  "account.login_started": "开始渠道账号登录",
+  "account.relogin_started": "重新生成渠道账号二维码",
+  "account.password_submitted": "提交渠道账号两步密码",
+  "account.logged_out": "退出渠道账号",
+  "account.removed": "删除渠道账号",
+  "account.reconnected": "重连渠道账号",
   "message.recalled": "撤回消息",
   "message.deleted": "删除消息",
   "conversation.deleted": "删除会话",
@@ -3472,9 +3225,9 @@ const AUDIT_LABELS = {
   "telegram.token_tested": "测试 Telegram Token",
   "whatsapp.credentials_updated": "修改 WhatsApp 渠道",
   "whatsapp.credentials_cleared": "清除 WhatsApp 渠道",
-  "whatsapp_web.login_started": "WhatsApp 个人号扫码",
-  "whatsapp_web.logged_out": "WhatsApp 个人号退出",
-  "whatsapp_web.reconnected": "WhatsApp 个人号重连",
+  "whatsapp_web.login_started": "WhatsApp 账号扫码",
+  "whatsapp_web.logged_out": "WhatsApp 账号退出",
+  "whatsapp_web.reconnected": "WhatsApp 账号重连",
   "data.backup_created": "创建数据库备份",
   "data.backup_downloaded": "下载数据库备份",
   "data.conversations_exported": "导出会话 CSV",
@@ -3577,10 +3330,10 @@ function renderAdminSystem() {
     ["进程内存", formatBytes(system.memory?.rss), `堆 ${formatBytes(system.memory?.heapUsed)}`],
     ["磁盘", system.disk ? `${formatBytes(system.disk.used)} / ${formatBytes(system.disk.total)}` : "—", system.disk ? `剩余 ${formatBytes(system.disk.free)}` : "无法读取"],
     ["数据库", formatBytes(system.database?.size), `WAL ${formatBytes(system.database?.walSize)}`],
-    ["个人号在线", `${accounts.online || 0} / ${accounts.total || 0}`, "已登录 / 已绑定"],
+    ["渠道账号在线", `${accounts.online || 0} / ${accounts.total || 0}`, "已登录 / 已添加"],
     ["Telegram", channels.telegram?.configured ? "已配置" : "未配置", channels.telegram?.running ? "轮询中" : "未运行"],
     ["WhatsApp", channels.whatsapp?.configured ? "已配置" : "未配置", channels.whatsapp?.phoneNumberId || "Cloud API"],
-    ["WhatsApp 个人号", channels.whatsappWeb?.running ? "在线" : channels.whatsappWeb?.enabled ? "等待扫码" : "未启用", "Web 扫码"],
+    ["WhatsApp 账号", channels.whatsappWeb?.running ? "在线" : channels.whatsappWeb?.enabled ? "等待扫码" : "未启用", "Web 扫码"],
     ["最近错误", String((system.recentErrors || []).length), "最近 30 条"]
   ]);
 
@@ -3594,7 +3347,7 @@ function renderAdminSystem() {
         [channel === "whatsapp_web" ? "WhatsApp" : "Telegram", `${value.online || 0} / ${value.total || 0}`]
       ),
       ...(accounts.errors || []).map(item => [
-        `${item.ownerName || item.channel} 错误`,
+        `${item.label || item.ownerName || item.channel} 错误`,
         item.error
       ])
     ];
@@ -3906,14 +3659,55 @@ async function adminCleanup(preview) {
   }
 }
 
+let adminChannelPollTimer = null;
+
 async function loadAdminChannels() {
   try {
-    const data = await api("/api/admin/diagnostics");
-    state.admin.diagnostics = data.diagnostics;
+    const [diagData, userData] = await Promise.all([
+      api("/api/admin/diagnostics"),
+      api("/api/users")
+    ]);
+    state.admin.diagnostics = diagData.diagnostics;
+    state.admin.users = userData.users || [];
     renderAdminDiagnostics();
+    scheduleAdminChannelPoll();
   } catch (error) {
     showToast(error.message, "error");
   }
+}
+
+function scheduleAdminChannelPoll() {
+  if (adminChannelPollTimer) clearTimeout(adminChannelPollTimer);
+  adminChannelPollTimer = null;
+  if (document.hidden) return;
+  const accounts = state.admin.diagnostics?.accounts || [];
+  if (!accounts.some(account => account.status?.loginInProgress)) return;
+  adminChannelPollTimer = setTimeout(() => {
+    loadAdminChannels().catch(() => {});
+  }, 3000);
+}
+
+function accountStatusLabel(account) {
+  const status = account.status || {};
+  if (status.running) {
+    const me = status.me || {};
+    const name = me.name || me.username || "";
+    return name ? `在线 · ${name}` : "在线";
+  }
+  if (status.passwordRequired) return "需要两步验证密码";
+  if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
+  if (status.error) return status.error;
+  if (!account.available) return "渠道未启用";
+  return "未登录";
+}
+
+function agentOptions(selectedId) {
+  const users = (state.admin.users || []).filter(user => user.role === "admin" || user.role === "agent");
+  const options = ['<option value="">未分配</option>'];
+  for (const user of users) {
+    options.push(`<option value="${user.id}"${user.id === selectedId ? " selected" : ""}>${escapeHtml(user.displayName || user.username)}</option>`);
+  }
+  return options.join("");
 }
 
 function renderAdminDiagnostics() {
@@ -3926,10 +3720,7 @@ function renderAdminDiagnostics() {
       data.telegram?.warning],
     ["WhatsApp Cloud API", data.whatsapp?.configured, data.whatsapp?.configured,
       data.whatsapp?.info?.displayPhoneNumber || data.whatsapp?.phoneNumberId || "未配置",
-      data.whatsapp?.warning],
-    ["WhatsApp 个人号", data.whatsappWeb?.enabled, data.whatsappWeb?.running,
-      data.whatsappWeb?.running ? "在线" : data.whatsappWeb?.loginInProgress ? "等待扫码" : "未登录",
-      data.whatsappWeb?.error]
+      data.whatsapp?.warning]
   ];
   box.innerHTML = rows.map(([label, configured, running, detail, warning]) => `
     <div class="admin-diag-row">
@@ -3944,81 +3735,115 @@ function renderAdminDiagnostics() {
     </div>
   `).join("");
 
-  if (data.whatsappWeb?.enabled) {
-    const actions = document.createElement("div");
-    actions.className = "admin-actions";
-    const login = document.createElement("button");
-    login.className = "mini-button";
-    login.textContent = data.whatsappWeb.loginInProgress ? "重新生成二维码" : "开始扫码";
-    login.dataset.adminChannelAction = "whatsapp-login";
-    const reconnect = document.createElement("button");
-    reconnect.className = "mini-button";
-    reconnect.textContent = "重连";
-    reconnect.dataset.adminChannelAction = "whatsapp-reconnect";
-    const logout = document.createElement("button");
-    logout.className = "mini-button danger";
-    logout.textContent = "退出个人号";
-    logout.dataset.adminChannelAction = "whatsapp-logout";
-    actions.append(login, reconnect, logout);
-    box.appendChild(actions);
-  }
-
-  if (data.whatsappWeb?.qr) {
-    const qr = document.createElement("div");
-    qr.className = "admin-block";
-    qr.innerHTML = `<h4>WhatsApp 个人号二维码</h4><img src="${data.whatsappWeb.qr}" alt="WhatsApp 二维码" width="260" height="260"><p class="channel-note">用手机 WhatsApp 扫描；过期后点下方重新生成。</p>`;
-    box.appendChild(qr);
-  }
-
   const accountBox = $("#adminDiagnosticAccounts");
   if (accountBox) {
     accountBox.replaceChildren();
-    if (!data.accounts?.length) {
+    const accounts = data.accounts || [];
+    const overview = data.accountOverview || [];
+    if (!accounts.length) {
       const empty = document.createElement("p");
       empty.className = "admin-empty";
-      empty.textContent = "还没有绑定个人号。";
+      empty.textContent = "还没有渠道账号。用上面的表单添加一个 Telegram 飞机号或 WhatsApp 账号。";
       accountBox.appendChild(empty);
-    } else {
-      for (const account of data.accounts) {
-        const row = document.createElement("div");
-        row.className = "admin-account-item";
-        const title = document.createElement("strong");
-        title.textContent = `${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} · ${account.ownerName || account.label}`;
-        const status = document.createElement("div");
-        status.textContent = `${account.displayName || account.label || ""} · ${account.status?.running ? "在线" : "离线"}`;
-        if (account.status?.error) {
-          const error = document.createElement("div");
-          error.className = "admin-warning";
-          error.textContent = account.status.error;
-          status.appendChild(error);
-        }
-        const actions = document.createElement("div");
-        actions.className = "admin-actions";
-        const relogin = document.createElement("button");
-        relogin.className = "mini-button";
-        relogin.textContent = "重新生成二维码";
-        relogin.dataset.adminAccountAction = "relogin";
-        relogin.dataset.accountId = String(account.id);
-        const reconnect = document.createElement("button");
-        reconnect.className = "mini-button";
-        reconnect.textContent = "重连";
-        reconnect.dataset.adminAccountAction = "reconnect";
-        reconnect.dataset.accountId = String(account.id);
-        const logout = document.createElement("button");
-        logout.className = "mini-button danger";
-        logout.textContent = "断开";
-        logout.dataset.adminAccountAction = "logout";
-        logout.dataset.accountId = String(account.id);
-        const remove = document.createElement("button");
-        remove.className = "mini-button danger";
-        remove.textContent = "解绑";
-        remove.dataset.adminAccountAction = "remove";
-        remove.dataset.accountId = String(account.id);
-        actions.append(relogin, reconnect, logout, remove);
-        row.append(title, status, actions);
-        accountBox.appendChild(row);
-      }
     }
+    for (const account of accounts) {
+      const stats = overview.find(item => item.id === account.id) || {};
+      const row = document.createElement("div");
+      row.className = "admin-account-item";
+      const title = document.createElement("strong");
+      title.textContent = `${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} · ${account.label || account.displayName || "账号"}`;
+      const status = document.createElement("div");
+      status.textContent = `${account.displayName || account.externalId || ""} · ${accountStatusLabel(account)} · ${stats.conversationCount || 0} 个客户${stats.unassignedCount ? `（${stats.unassignedCount} 待分配）` : ""}`;
+      if (account.status?.error) {
+        const error = document.createElement("div");
+        error.className = "admin-warning";
+        error.textContent = account.status.error;
+        status.appendChild(error);
+      }
+      row.append(title, status);
+      if (account.status?.qr) {
+        const qr = document.createElement("div");
+        qr.className = "qr-wrap";
+        qr.innerHTML = `<img src="${account.status.qr}" alt="登录二维码" width="240" height="240"><p>用手机 ${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} 扫码登录。</p>`;
+        row.appendChild(qr);
+      }
+      if (account.status?.passwordRequired) {
+        const form = document.createElement("form");
+        form.className = "channel-form account-password";
+        form.dataset.adminPasswordForm = String(account.id);
+        form.innerHTML = `<label>两步验证密码${account.status.passwordHint ? `（提示：${escapeHtml(account.status.passwordHint)}）` : ""}
+          <input type="password" name="password" autocomplete="current-password" required></label>
+          <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
+        row.appendChild(form);
+      }
+      const actions = document.createElement("div");
+      actions.className = "admin-actions";
+      const addAction = (label, action, danger = false) => {
+        const button = document.createElement("button");
+        button.className = "mini-button" + (danger ? " danger" : "");
+        button.textContent = label;
+        button.dataset.adminAccountAction = action;
+        button.dataset.accountId = String(account.id);
+        actions.appendChild(button);
+      };
+      if (!account.status?.running) {
+        addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
+      }
+      addAction("重连", "reconnect");
+      if (account.status?.running) addAction("断开", "logout", true);
+      addAction("删除", "remove", true);
+      row.appendChild(actions);
+      accountBox.appendChild(row);
+    }
+  }
+
+  const convBox = $("#adminAccountConversations");
+  if (convBox) {
+    convBox.replaceChildren();
+    const conversations = data.accountConversations || [];
+    if (!conversations.length) {
+      const empty = document.createElement("p");
+      empty.className = "admin-empty";
+      empty.textContent = "暂无渠道账号的客户会话。";
+      convBox.appendChild(empty);
+    }
+    for (const conversation of conversations) {
+      const row = document.createElement("div");
+      row.className = "admin-account-item admin-account-conversation";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = conversation.title || "未命名客户";
+      const detail = document.createElement("div");
+      const statusLabel = conversation.status === "closed" ? "已关闭"
+        : conversation.status === "pending" ? "跟进中" : "待处理";
+      detail.textContent = `${conversation.accountLabel || "账号"} · ${conversation.lastMessagePreview || "暂无消息"} · ${conversation.unreadCount ? conversation.unreadCount + " 条未读 · " : ""}${statusLabel}`;
+      info.append(title, detail);
+      const select = document.createElement("select");
+      select.className = "mini-select";
+      select.dataset.adminAssignConversation = String(conversation.id);
+      select.innerHTML = agentOptions(conversation.assigneeId);
+      row.append(info, select);
+      convBox.appendChild(row);
+    }
+  }
+}
+
+async function adminAddAccount(event) {
+  event.preventDefault();
+  const message = $("#adminAccountMessage");
+  message.hidden = true;
+  const channel = $("#adminNewAccountChannel").value;
+  const label = $("#adminNewAccountLabel").value.trim();
+  try {
+    const data = await api("/api/accounts", { method: "POST", body: { channel, label } });
+    await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
+    event.target.reset();
+    showToast("渠道账号已添加，请扫码登录", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    message.textContent = error.message;
+    message.hidden = false;
+    await loadAdminChannels();
   }
 }
 
@@ -4027,19 +3852,24 @@ async function adminAccountAction(action, accountId) {
   const confirmText = action === "relogin"
     ? "重新生成二维码会先断开当前登录，确定继续？"
     : action === "remove"
-      ? "解绑后会话记录会保留，但这个个人号需要重新绑定。确定继续？"
+      ? "删除后需要重新添加；已有会话的账号不能删除。确定继续？"
       : action === "reconnect"
-        ? "确定重新连接这个个人号？"
-        : "确定断开这个个人号？";
-  if (!window.confirm(confirmText)) return;
+        ? "确定重新连接这个账号？"
+        : action === "login"
+          ? ""
+          : "确定断开这个账号？";
+  if (confirmText && !window.confirm(confirmText)) return;
   try {
     if (action === "remove") {
       await api(`/api/accounts/${accountId}`, { method: "DELETE" });
-      showToast("个人号已解绑", "success");
+      showToast("渠道账号已删除", "success");
     } else {
-      const path = action === "relogin" ? "relogin" : action === "reconnect" ? "reconnect" : "logout";
+      const path = action === "login" ? "login"
+        : action === "relogin" ? "relogin"
+          : action === "reconnect" ? "reconnect" : "logout";
       await api(`/api/accounts/${accountId}/${path}`, { method: "POST", body: {} });
-      showToast(action === "relogin" ? "二维码已重新生成" : action === "reconnect" ? "个人号已重连" : "个人号已断开", "success");
+      showToast(action === "login" || action === "relogin" ? "二维码已生成"
+        : action === "reconnect" ? "渠道账号已重连" : "渠道账号已断开", "success");
     }
     await loadAdminChannels();
   } catch (error) {
@@ -4047,20 +3877,30 @@ async function adminAccountAction(action, accountId) {
   }
 }
 
-async function adminTelegramTest(event) {
-  event.preventDefault();
-  const result = $("#adminTelegramTestResult");
-  result.textContent = "测试中…";
+async function adminSubmitAccountPassword(accountId, password) {
   try {
-    const data = await api("/api/admin/diagnostics/telegram/test", {
-      method: "POST",
-      body: { token: $("#adminTelegramTestToken").value.trim() }
-    });
-    result.textContent = `连接成功：@${data.bot.username || data.bot.id}`;
+    await api(`/api/accounts/${accountId}/password`, { method: "POST", body: { password } });
+    showToast("两步验证密码已提交", "success");
+    await loadAdminChannels();
   } catch (error) {
-    result.textContent = error.message;
+    showToast(error.message, "error");
   }
 }
+
+async function adminAssignAccountConversation(conversationId, assigneeId) {
+  try {
+    await api(`/api/conversations/${conversationId}`, {
+      method: "PATCH",
+      body: { assigneeId: assigneeId ? Number(assigneeId) : null }
+    });
+    showToast(assigneeId ? "已分配给客服" : "已取消分配", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadAdminChannels();
+  }
+}
+
 
 async function loadAdminSecurity() {
   try {
@@ -4273,41 +4113,6 @@ function bindEvents() {
     $("#passwordModal").hidden = false;
     $("#passwordError").hidden = true;
     $("#passwordForm").reset();
-  });
-
-  $$(".mode-tab").forEach(tab => {
-    tab.addEventListener("click", () => switchMode(tab.dataset.mode));
-  });
-
-  $("#personalAccountsBtn").addEventListener("click", openPersonalModal);
-  $("#personalClose").addEventListener("click", () => {
-    $("#personalModal").hidden = true;
-    stopPersonalPolling();
-  });
-  $("#personalModal").addEventListener("click", event => {
-    if (event.target === $("#personalModal")) {
-      $("#personalModal").hidden = true;
-      stopPersonalPolling();
-    }
-  });
-  $("#personalAccountsList").addEventListener("click", event => {
-    const button = event.target.closest("[data-personal-action]");
-    if (!button) return;
-    const action = button.dataset.personalAction;
-    if (action === "bind") {
-      personalBind(button.dataset.channel);
-    } else if (action === "login") {
-      personalLogin(Number(button.dataset.id));
-    } else if (action === "logout") {
-      personalLogout(Number(button.dataset.id));
-    }
-  });
-  $("#personalAccountsList").addEventListener("submit", event => {
-    const form = event.target.closest("[data-password-form]");
-    if (!form) return;
-    event.preventDefault();
-    const password = form.querySelector('input[name="password"]')?.value || "";
-    personalPassword(Number(form.dataset.passwordForm), password);
   });
 
   $("#refreshBtn").addEventListener("click", async () => {
@@ -4556,7 +4361,12 @@ function bindEvents() {
     adminCleanup(false);
   });
   $("#adminDiagRefresh").addEventListener("click", loadAdminChannels);
-  $("#adminTelegramTestForm").addEventListener("submit", adminTelegramTest);
+  $("#adminAddAccountForm").addEventListener("submit", adminAddAccount);
+  $("#adminAccountConversations").addEventListener("change", event => {
+    const select = event.target.closest("[data-admin-assign-conversation]");
+    if (!select) return;
+    adminAssignAccountConversation(Number(select.dataset.adminAssignConversation), select.value);
+  });
   $("#adminDiagnostics").addEventListener("click", event => {
     const button = event.target.closest("[data-admin-channel-action]");
     if (!button) return;
@@ -4580,6 +4390,13 @@ function bindEvents() {
     const button = event.target.closest("[data-admin-account-action]");
     if (!button) return;
     adminAccountAction(button.dataset.adminAccountAction, Number(button.dataset.accountId));
+  });
+  $("#adminDiagnosticAccounts").addEventListener("submit", event => {
+    const form = event.target.closest("[data-admin-password-form]");
+    if (!form) return;
+    event.preventDefault();
+    const password = form.querySelector('input[name="password"]')?.value || "";
+    adminSubmitAccountPassword(Number(form.dataset.adminPasswordForm), password);
   });
   $("#adminSecurityRefresh").addEventListener("click", loadAdminSecurity);
   $("#adminPasswordForm").addEventListener("submit", async event => {

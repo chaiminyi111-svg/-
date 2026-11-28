@@ -37,15 +37,9 @@ function getConversationByChatId(db, chatId) {
 }
 
 function applyModeFilter(where, params, options) {
-  const mode = options.mode === "personal" ? "personal" : options.mode === "shared" ? "shared" : "all";
-  if (mode === "shared") {
-    where.push("c.account_id IS NULL");
-  } else if (mode === "personal") {
+  const mode = options.mode === "personal" ? "personal" : "shared";
+  if (mode === "personal") {
     where.push("c.account_id IS NOT NULL");
-    if (options.isAdmin === false) {
-      where.push("c.account_id IN (SELECT id FROM channel_accounts WHERE owner_id = ?)");
-      params.push(options.userId);
-    }
   }
 }
 

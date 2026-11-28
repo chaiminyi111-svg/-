@@ -230,8 +230,8 @@ function createTelegramUserService({
           accountId,
           title,
           username,
-          ownerId,
-          ownerId ? now : null,
+          null,
+          null,
           createdAt,
           messagePreview(content.body),
           now,
@@ -240,7 +240,7 @@ function createTelegramUserService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config);
         created = true;
       } else {
         db.prepare(

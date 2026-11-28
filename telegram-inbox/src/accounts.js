@@ -27,6 +27,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return config.personalAccountsEnabled !== false;
   }
 
+  function isAdmin(user) {
+    return user?.role === "admin";
+  }
+
   function channelAvailable(channel) {
     if (channel === "whatsapp_web") return Boolean(config.whatsappWebEnabled);
     if (channel === "telegram_user") {
@@ -55,26 +59,24 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).get(id);
   }
 
-  function rowsForUser(user, all = false) {
-    if (all && user?.role === "admin") {
-      return db.prepare(
-        `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
-         FROM channel_accounts a
-         LEFT JOIN users u ON u.id = a.owner_id
-         ORDER BY a.owner_id, a.channel`
-      ).all();
-    }
+  function rowsForUser(user) {
+    if (!isAdmin(user)) return [];
     return db.prepare(
       `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
-       WHERE a.owner_id = ?
-       ORDER BY a.channel`
-    ).all(user.id);
+       ORDER BY a.channel, a.id`
+    ).all();
   }
 
   function canManage(user, row) {
-    return Boolean(row) && (user?.role === "admin" || row.owner_id === user?.id);
+    return Boolean(row) && isAdmin(user);
+  }
+
+  function assertAdmin(user) {
+    if (!isAdmin(user)) {
+      throw new AccountError("只有管理员可以管理渠道账号", "FORBIDDEN");
+    }
   }
 
   function fallbackStatus(row) {
@@ -155,8 +157,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     };
   }
 
-  function list(user, options = {}) {
-    return rowsForUser(user, Boolean(options.all)).map(row => serialize(row));
+  function list(user) {
+    return rowsForUser(user).map(row => serialize(row));
   }
 
   function get(user, id) {
@@ -165,26 +167,18 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(row);
   }
 
-  function ensureAccount(user, channel, label) {
+  function createAccount(user, channel, label) {
     if (!enabled()) {
-      throw new AccountError("个人号模式未启用", "NOT_CONFIGURED");
+      throw new AccountError("渠道账号池未启用", "NOT_CONFIGURED");
+    }
+    if (!isAdmin(user)) {
+      throw new AccountError("只有管理员可以添加渠道账号", "FORBIDDEN");
     }
     if (!CHANNELS.has(channel)) {
       throw new AccountError("不支持的渠道", "INVALID_INPUT");
     }
     if (!channelAvailable(channel)) {
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
-    }
-
-    const existing = db.prepare(
-      "SELECT * FROM channel_accounts WHERE channel = ? AND owner_id = ?"
-    ).get(channel, user.id);
-    if (existing) {
-      if (label && label !== existing.label) {
-        db.prepare("UPDATE channel_accounts SET label = ?, updated_at = ? WHERE id = ?")
-          .run(label, nowIso(), existing.id);
-      }
-      return rowById(existing.id);
     }
 
     const sessionPath = path.join(
@@ -201,7 +195,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).run(
       channel,
       user.id,
-      String(label || `${channelLabel(channel)} 个人号`).slice(0, 60),
+      String(label || `${channelLabel(channel)} 账号`).slice(0, 60),
       sessionPath,
       now,
       now
@@ -218,12 +212,13 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       try {
         await service.start();
       } catch (error) {
-        logger?.warn(`个人号 ${row.id} 启动失败`, error?.message || String(error));
+        logger?.warn(`渠道账号 ${row.id} 启动失败`, error?.message || String(error));
       }
     }
   }
 
   async function beginLogin(user, id) {
+    assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
@@ -234,6 +229,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function submitPassword(user, id, password) {
+    assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
     const service = services.get(row.id);
@@ -243,6 +239,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function logout(user, id) {
+    assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
     const service = services.get(row.id);
@@ -256,6 +253,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function remove(user, id) {
+    assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
     const count = Number(
@@ -293,6 +291,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function reconnect(user, id) {
+    assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
@@ -316,7 +315,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     channelHint,
     list,
     get,
-    ensureAccount,
+    createAccount,
+    ensureAccount: createAccount,
     startAll,
     beginLogin,
     submitPassword,
