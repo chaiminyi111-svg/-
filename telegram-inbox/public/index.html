@@ -575,6 +575,39 @@
         <div id="supportLinksError" class="form-error" hidden></div>
       </form>
 
+      <div class="channel-status" id="supportImageStatus">
+        <span class="channel-dot" id="supportImageDot" aria-hidden="true"></span>
+        <div>
+          <strong>客户跳转图片</strong>
+          <span id="supportImageStatusText">生成一张图片，客户点击图片中的区域即可跳转</span>
+        </div>
+      </div>
+      <div class="support-image-editor">
+        <div class="support-image-actions">
+          <button class="ghost" type="button" id="supportImageGenerateBtn">生成默认跳转图</button>
+          <button class="ghost" type="button" id="supportImageUploadBtn">上传自己的图片</button>
+          <button class="ghost" type="button" id="supportImageDownloadBtn" disabled>下载图片</button>
+          <button class="ghost danger" type="button" id="supportImageClearBtn">清除图片</button>
+          <input id="supportImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <p class="channel-note" id="supportImageHint">可以先生成默认图，也可以上传自己的海报，然后在图片上框选 WhatsApp 和 Telegram 的点击区域。</p>
+        <p class="channel-note">客户页通过 /go 展示图片并让热区可点击；单纯把下载的图片发到聊天软件里，图片本身不会带多个跳转链接。</p>
+        <div class="support-image-stage" id="supportImageStage" hidden>
+          <img id="supportImagePreview" alt="客户跳转图预览">
+          <div class="support-image-hotspots" id="supportImageHotspots"></div>
+        </div>
+        <div class="support-image-hotspot-tools">
+          <button class="ghost" type="button" data-hotspot-channel="whatsapp">框选 WhatsApp 区域</button>
+          <button class="ghost" type="button" data-hotspot-channel="telegram">框选 Telegram 区域</button>
+          <span id="supportImageHotspotHint">未设置热区</span>
+        </div>
+        <div class="channel-actions">
+          <button class="primary" type="button" id="supportImageSaveBtn" disabled>保存跳转图</button>
+          <button class="ghost" type="button" id="supportImagePreviewBtn">预览图片客户页</button>
+        </div>
+        <div id="supportImageError" class="form-error" hidden></div>
+      </div>
+
       <div class="channel-divider"></div>
 
       <div class="channel-status" id="channelStatus">

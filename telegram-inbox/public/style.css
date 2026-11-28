@@ -1108,6 +1108,93 @@ textarea {
   line-height: 1.6;
 }
 
+.support-image-editor {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.support-image-actions,
+.support-image-hotspot-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.support-image-actions .ghost,
+.support-image-hotspot-tools .ghost {
+  min-height: 34px;
+  font-size: 11px;
+}
+
+.support-image-hotspot-tools {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.support-image-hotspot-tools .ghost.active {
+  border-color: #0d7fb4;
+  color: #0d7fb4;
+  background: rgba(13, 127, 180, .08);
+}
+
+.support-image-stage {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 360px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0b10;
+  touch-action: none;
+  user-select: none;
+}
+
+.support-image-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+
+.support-image-stage.drawing,
+.support-image-stage.drawing * {
+  cursor: crosshair;
+}
+
+.support-image-hotspots {
+  position: absolute;
+  inset: 0;
+}
+
+.support-hotspot {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 2px solid;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .65);
+}
+
+.support-hotspot.whatsapp {
+  border-color: #25d366;
+  background: rgba(37, 211, 102, .22);
+}
+
+.support-hotspot.telegram {
+  border-color: #2aabee;
+  background: rgba(42, 171, 238, .22);
+}
+
 .channel-help strong { display: block; margin-bottom: 3px; color: #52697e; font-size: 11px; }
 .channel-help p { margin: 0; }
 .channel-help p + p { margin-top: 5px; }

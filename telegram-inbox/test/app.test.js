@@ -520,6 +520,67 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(invalid.response.status, 400);
   });
 
+  await t.test("admin can generate and serve a clickable customer image", async () => {
+    const before = await apiRequest(base, "/api/admin/support-image", { cookie: adminCookie });
+    assert.equal(before.response.status, 200);
+    assert.equal(before.data.image.imageUrl, "");
+    assert.deepEqual(before.data.image.hotspots, []);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const hotspots = [
+      { channel: "whatsapp", x: 7.778, y: 32.5, width: 84.444, height: 21.25 },
+      { channel: "telegram", x: 7.778, y: 56.875, width: 84.444, height: 21.25 }
+    ];
+    const upload = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: png
+    });
+    const uploaded = await upload.json();
+    assert.equal(upload.status, 200, JSON.stringify(uploaded));
+    assert.match(uploaded.image.imageUrl, /^\/support-image\?v=/);
+    assert.equal(uploaded.image.hotspots.length, 2);
+    assert.equal(uploaded.image.stale, false);
+
+    const served = await fetch(base + "/support-image");
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+
+    const page = await apiRequest(base, "/go");
+    assert.equal(page.response.status, 200);
+    assert.match(page.data.raw, /\/support-image\?v=/);
+    assert.match(page.data.raw, /class="hotspot whatsapp"/);
+    assert.match(page.data.raw, /class="hotspot telegram"/);
+    assert.match(page.data.raw, /https:\/\/wa\.me\/8613900001111/);
+    assert.match(page.data.raw, /https:\/\/t\.me\/new_support_bot/);
+
+    const invalid = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: Buffer.from("not an image")
+    });
+    assert.equal(invalid.status, 400);
+
+    const cleared = await apiRequest(base, "/api/admin/support-image", {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleared.response.status, 200);
+    assert.equal(cleared.data.image.imageUrl, "");
+  });
+
   await t.test("admin can list conversation and messages", async () => {
     const list = await apiRequest(base, "/api/conversations?scope=all&status=all", {
       cookie: adminCookie
@@ -592,6 +653,9 @@ test("Telegram support inbox end-to-end API", async t => {
 
     const denied = await apiRequest(base, "/api/admin/support-links", { cookie: agent1Cookie });
     assert.equal(denied.response.status, 403);
+
+    const deniedImage = await apiRequest(base, "/api/admin/support-image", { cookie: agent1Cookie });
+    assert.equal(deniedImage.response.status, 403);
   });
 
   await t.test("admin can create a read-only viewer account", async () => {

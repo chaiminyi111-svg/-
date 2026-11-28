@@ -19,6 +19,13 @@ const {
 } = require("./auth");
 const { audit } = require("./db");
 const { readSupportLinks, buildSupportLinks, saveSupportLinks } = require("./support-links");
+const {
+  MAX_BYTES: MAX_SUPPORT_IMAGE_BYTES,
+  clearSupportImage,
+  imagePath: supportImagePath,
+  readSupportImage,
+  saveSupportImage
+} = require("./support-image");
 const { createAdminService } = require("./admin");
 const {
   generateTotpSecret,
@@ -75,23 +82,46 @@ function escapeHtml(value) {
   })[char]);
 }
 
-function renderSupportGoPage({ whatsappUrl, telegramUrl }) {
-  const buttons = [
-    whatsappUrl
-      ? `<a class="channel whatsapp" href="${escapeHtml(whatsappUrl)}">
-          <span class="icon">WA</span>
-          <span class="copy"><strong>WhatsApp</strong><small>Open WhatsApp and tap Send</small></span>
-          <span class="arrow">→</span>
-        </a>`
-      : "",
-    telegramUrl
-      ? `<a class="channel telegram" href="${escapeHtml(telegramUrl)}">
-          <span class="icon">TG</span>
-          <span class="copy"><strong>Telegram</strong><small>Open Telegram and tap Start</small></span>
-          <span class="arrow">→</span>
-        </a>`
-      : ""
-  ].join("");
+function renderSupportPosterSvg({ whatsappUrl, telegramUrl }) {
+  const panels = [];
+  let panelY = 520;
+  if (whatsappUrl) {
+    const y = panelY;
+    panels.push(`
+      <g>
+        <rect x="84" y="${y}" width="912" height="340" rx="52" fill="#17131f" stroke="#2e2737"/>
+        <circle cx="196" cy="${y + 170}" r="64" fill="#123328"/>
+        <text x="196" y="${y + 182}" fill="#25d366" font-size="38" font-weight="800" text-anchor="middle" font-family="Arial, sans-serif">WA</text>
+        <text x="300" y="${y + 132}" fill="#f7f2ea" font-size="42" font-weight="800" font-family="Arial, sans-serif">WhatsApp</text>
+        <text x="300" y="${y + 184}" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">Open WhatsApp and tap Send</text>
+        <text x="300" y="${y + 232}" fill="#25d366" font-size="24" font-family="Arial, sans-serif">点击加好友</text>
+        <text x="884" y="${y + 188}" fill="#a79eaa" font-size="54" text-anchor="middle" font-family="Arial, sans-serif">→</text>
+        <a href="${escapeHtml(whatsappUrl)}" aria-label="WhatsApp">
+          <rect x="84" y="${y}" width="912" height="340" rx="52" fill="transparent"/>
+        </a>
+      </g>`);
+    panelY += 390;
+  }
+  if (telegramUrl) {
+    const y = panelY;
+    panels.push(`
+      <g>
+        <rect x="84" y="${y}" width="912" height="340" rx="52" fill="#17131f" stroke="#2e2737"/>
+        <circle cx="196" cy="${y + 170}" r="64" fill="#102c3d"/>
+        <text x="196" y="${y + 182}" fill="#2aabee" font-size="38" font-weight="800" text-anchor="middle" font-family="Arial, sans-serif">TG</text>
+        <text x="300" y="${y + 132}" fill="#f7f2ea" font-size="42" font-weight="800" font-family="Arial, sans-serif">Telegram</text>
+        <text x="300" y="${y + 184}" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">Open Telegram and tap Start</text>
+        <text x="300" y="${y + 232}" fill="#2aabee" font-size="24" font-family="Arial, sans-serif">点击加好友</text>
+        <text x="884" y="${y + 188}" fill="#a79eaa" font-size="54" text-anchor="middle" font-family="Arial, sans-serif">→</text>
+        <a href="${escapeHtml(telegramUrl)}" aria-label="Telegram">
+          <rect x="84" y="${y}" width="912" height="340" rx="52" fill="transparent"/>
+        </a>
+      </g>`);
+  }
+
+  const empty = !panels.length
+    ? `<text x="540" y="850" fill="#a79eaa" font-size="28" text-anchor="middle" font-family="Arial, sans-serif">Channels are being set up. Please try again later.</text>`
+    : "";
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -101,38 +131,87 @@ function renderSupportGoPage({ whatsappUrl, telegramUrl }) {
 <meta name="robots" content="noindex">
 <title>Want to video chat with me?</title>
 <style>
-  :root { color-scheme: dark; --bg:#0d0b10; --card:#18131e; --line:#2c2533; --text:#f7f2ea; --muted:#a79eaa; --yellow:#fffc00; }
+  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:radial-gradient(circle at 50% 0%, #2a1f0b 0, var(--bg) 55%); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  main { width:min(460px,100%); background:linear-gradient(180deg,#211a29,var(--card)); border:1px solid var(--line); border-radius:26px; padding:28px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
-  .badge { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border-radius:999px; background:rgba(255,252,0,.12); color:var(--yellow); font-size:12px; font-weight:700; letter-spacing:.08em; }
-  .dot { width:8px; height:8px; border-radius:50%; background:var(--yellow); box-shadow:0 0 14px var(--yellow); }
-  h1 { margin:18px 0 8px; font-size:28px; line-height:1.2; }
-  p { margin:0; color:var(--muted); line-height:1.7; font-size:14px; }
-  .channels { display:grid; gap:12px; margin-top:22px; }
-  .channel { display:flex; align-items:center; gap:14px; padding:15px; border-radius:18px; text-decoration:none; color:var(--text); background:#120f16; border:1px solid var(--line); transition:transform .15s ease,border-color .15s ease; }
-  .channel:hover { transform:translateY(-1px); border-color:#4a3e55; }
-  .icon { width:46px; height:46px; flex:0 0 46px; display:grid; place-items:center; border-radius:14px; font-weight:800; font-size:13px; letter-spacing:.04em; }
-  .whatsapp .icon { background:rgba(37,211,102,.14); color:#25d366; }
-  .telegram .icon { background:rgba(42,171,238,.14); color:#2aabee; }
-  .copy { display:grid; gap:3px; flex:1; }
-  .copy strong { font-size:15px; }
-  .copy small { color:var(--muted); font-size:12px; }
-  .arrow { color:var(--muted); font-size:20px; }
-  .empty { margin-top:22px; padding:18px; border-radius:16px; background:rgba(255,255,255,.04); border:1px dashed var(--line); color:var(--muted); font-size:14px; line-height:1.7; }
-  .note { margin-top:18px; text-align:center; font-size:12px; color:#7f7585; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  img, svg { display:block; width:min(100%, 640px); height:auto; border-radius:24px; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1600" role="img" aria-label="WhatsApp and Telegram contact poster">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="0%" r="78%">
+      <stop offset="0" stop-color="#2a1f0b"/>
+      <stop offset="1" stop-color="#0d0b10"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#211a29"/>
+      <stop offset="1" stop-color="#18131e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1600" fill="url(#glow)"/>
+  <rect x="36" y="36" width="1008" height="1528" rx="64" fill="url(#card)" stroke="#2c2533"/>
+  <rect x="92" y="96" width="196" height="48" rx="24" fill="#fffc00" fill-opacity=".12"/>
+  <circle cx="122" cy="120" r="8" fill="#fffc00"/>
+  <text x="146" y="130" fill="#fffc00" font-size="22" font-weight="800" letter-spacing="3" font-family="Arial, sans-serif">LET'S CHAT</text>
+  <text x="92" y="246" fill="#f7f2ea" font-size="68" font-weight="800" font-family="Arial, sans-serif">Want to video chat</text>
+  <text x="92" y="322" fill="#f7f2ea" font-size="68" font-weight="800" font-family="Arial, sans-serif">with me?</text>
+  <text x="92" y="388" fill="#a79eaa" font-size="28" font-family="Arial, sans-serif">点击下方对应区域，直接打开聊天工具加好友</text>
+  ${panels.join("")}
+  ${empty}
+  <text x="540" y="1492" fill="#7f7585" font-size="24" text-anchor="middle" font-family="Arial, sans-serif">如果无法跳转，请确认手机上已安装对应应用</text>
+</svg>
+</body>
+</html>`;
+}
+
+function renderSupportImagePage({ image, whatsappUrl, telegramUrl }) {
+  const hotspots = (image.hotspots || []).map(hotspot => {
+    const url = hotspot.channel === "whatsapp" ? whatsappUrl : telegramUrl;
+    if (!url) return "";
+    const label = hotspot.channel === "whatsapp" ? "WhatsApp" : "Telegram";
+    return `<a class="hotspot ${hotspot.channel}" href="${escapeHtml(url)}" aria-label="${label}" title="${label}"
+      style="left:${hotspot.x}%;top:${hotspot.y}%;width:${hotspot.width}%;height:${hotspot.height}%"></a>`;
+  }).join("");
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Want to video chat with me?</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:#0d0b10; }
+  body { display:grid; place-items:center; padding:18px; }
+  main { width:min(100%, 640px); }
+  .poster { position:relative; display:block; border-radius:24px; overflow:hidden; box-shadow:0 24px 80px rgba(0,0,0,.45); }
+  .poster img { display:block; width:100%; height:auto; }
+  .hotspot { position:absolute; display:block; border-radius:18px; outline:none; transition:background .15s ease, box-shadow .15s ease; }
+  .hotspot:hover, .hotspot:focus-visible { background:rgba(255,255,255,.10); box-shadow:inset 0 0 0 2px rgba(255,255,255,.55); }
+  .note { margin:14px 0 0; color:#7f7585; text-align:center; font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
 </style>
 </head>
 <body>
 <main>
-  <div class="badge"><span class="dot"></span>LET'S CHAT</div>
-  <h1>Want to video chat with me?</h1>
-  <p>Choose how you would like to chat, and I will get back to you as soon as I can.</p>
-  ${buttons ? `<div class="channels">${buttons}</div>` : `<div class="empty">Channels are being set up. Please try again later, or reply to me on Snapchat.</div>`}
-  <div class="note">If the button does not work, make sure the app is installed on your phone.</div>
+  <div class="poster">
+    <img src="${escapeHtml(image.imageUrl)}" alt="WhatsApp / Telegram 联系海报">
+    ${hotspots}
+  </div>
+  <p class="note">点击图片中的渠道区域，直接打开对应聊天工具加好友。</p>
 </main>
 </body>
 </html>`;
+}
+
+function renderSupportGoPage({ whatsappUrl, telegramUrl, image }) {
+  if (image?.imageUrl && image.hotspots?.length) {
+    return renderSupportImagePage({ image, whatsappUrl, telegramUrl });
+  }
+  return renderSupportPosterSvg({ whatsappUrl, telegramUrl });
 }
 
 function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
@@ -555,6 +634,58 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (error.code === "VALIDATION") return jsonError(res, 400, error.message);
       throw error;
     }
+  });
+
+  app.get("/api/admin/support-image", requireAdmin, (req, res) => {
+    const support = buildSupportLinks(readSupportLinks(db, config));
+    const image = readSupportImage(db, config);
+    const stale = Boolean(image.imageUrl) && (
+      image.links.whatsappUrl !== support.whatsappUrl ||
+      image.links.telegramUrl !== support.telegramUrl
+    );
+    res.json({ support, image: { ...image, stale } });
+  });
+
+  app.post(
+    "/api/admin/support-image",
+    requireAdmin,
+    express.raw({
+      type: ["image/png", "image/jpeg", "image/jpg", "image/webp"],
+      limit: MAX_SUPPORT_IMAGE_BYTES
+    }),
+    (req, res) => {
+      try {
+        let hotspots = [];
+        const rawHotspots = req.get("x-hotspots") || "";
+        if (rawHotspots) {
+          let decoded = rawHotspots;
+          try { decoded = decodeURIComponent(rawHotspots); } catch {}
+          hotspots = JSON.parse(decoded);
+        }
+        const support = buildSupportLinks(readSupportLinks(db, config));
+        const image = saveSupportImage(db, config, {
+          buffer: req.body,
+          hotspots,
+          links: support
+        });
+        audit(db, req.user.id, "support.image_updated", "settings", "support", JSON.stringify({
+          mimeType: image.mimeType,
+          hotspots: image.hotspots.length
+        }));
+        res.json({ support, image: { ...image, stale: false } });
+      } catch (error) {
+        if (error.code === "VALIDATION" || error instanceof SyntaxError) {
+          return jsonError(res, 400, error.message || "图片数据无效");
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.delete("/api/admin/support-image", requireAdmin, (req, res) => {
+    const image = clearSupportImage(db, config);
+    audit(db, req.user.id, "support.image_cleared", "settings", "support");
+    res.json({ support: buildSupportLinks(readSupportLinks(db, config)), image });
   });
 
   app.get("/api/admin/translate", requireAdmin, (req, res) => {
@@ -1774,6 +1905,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/go", (req, res) => {
     const { whatsappUrl, telegramUrl } = buildSupportLinks(readSupportLinks(db, config));
+    const image = readSupportImage(db, config);
 
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Robots-Tag", "noindex");
@@ -1781,21 +1913,33 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const to = String(req.query.to || "").toLowerCase();
     if (to === "whatsapp" || to === "wa") {
       if (!whatsappUrl) return res.status(503).type("html").send(renderSupportGoPage({
-        whatsappUrl, telegramUrl
+        whatsappUrl, telegramUrl, image
       }));
       return res.redirect(302, whatsappUrl);
     }
     if (to === "telegram" || to === "tg") {
       if (!telegramUrl) return res.status(503).type("html").send(renderSupportGoPage({
-        whatsappUrl, telegramUrl
+        whatsappUrl, telegramUrl, image
       }));
       return res.redirect(302, telegramUrl);
     }
 
     res.type("html").send(renderSupportGoPage({
       whatsappUrl,
-      telegramUrl
+      telegramUrl,
+      image
     }));
+  });
+
+  app.get("/support-image", (req, res) => {
+    const image = readSupportImage(db, config);
+    if (!image.imageUrl) return res.status(404).type("text/plain").send("support image not generated");
+    const fullPath = supportImagePath(config, image.fileName);
+    if (!fs.existsSync(fullPath)) return res.status(404).type("text/plain").send("support image not found");
+    res.setHeader("Content-Type", image.mimeType || "image/png");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(fullPath);
   });
 
   const publicDir = path.join(config.root, "public");

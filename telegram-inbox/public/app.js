@@ -143,6 +143,13 @@ const state = {
   telegramConfigured: false,
   whatsappConfigured: false,
   whatsappWebConfigured: false,
+  supportImage: null,
+  supportImageBlob: null,
+  supportImagePreviewUrl: "",
+  supportImageHotspots: [],
+  supportHotspotMode: null,
+  supportHotspotDrag: null,
+  supportImageDirty: false,
   eventSource: null,
   sseConnected: false,
   fallbackTimer: null,
@@ -2950,6 +2957,12 @@ async function saveSupportLinks(event) {
     $("#supportWhatsappInput").value = support.whatsappNumber || "";
     $("#supportTelegramInput").value = support.telegramTarget || "";
     renderSupportLinksPreview(support);
+    if (state.supportImage?.imageUrl && !state.supportImageDirty) {
+      state.supportImage.stale =
+        state.supportImage.links?.whatsappUrl !== support.whatsappUrl ||
+        state.supportImage.links?.telegramUrl !== support.telegramUrl;
+      renderSupportImageState();
+    }
     showToast("客户页账号已保存，立即生效", "success");
   } catch (error) {
     setChannelError("supportLinksError", error.message);
@@ -2957,6 +2970,486 @@ async function saveSupportLinks(event) {
     button.disabled = false;
     button.textContent = "保存客户页账号";
   }
+}
+
+function supportLinksFromInputs() {
+  const whatsappNumber = $("#supportWhatsappInput").value.replace(/\D/g, "");
+  const telegramTarget = $("#supportTelegramInput").value.trim().replace(/^@+/, "");
+  return {
+    whatsappNumber,
+    telegramTarget,
+    whatsappUrl: whatsappNumber ? `https://wa.me/${whatsappNumber}` : "",
+    telegramUrl: telegramTarget ? `https://t.me/${telegramTarget}` : ""
+  };
+}
+
+function supportImageStatusText(image, hasPreview) {
+  if (image?.stale) return "图片已生成，但跳转账号已变更，建议重新生成后保存";
+  if (!hasPreview) return "尚未生成图片，客户页会显示默认海报";
+  return image?.updatedAt
+    ? `已生成 · ${new Date(image.updatedAt).toLocaleString("zh-CN")}`
+    : "预览已生成，点击「保存跳转图」后生效";
+}
+
+function renderSupportImageHotspots() {
+  const layer = $("#supportImageHotspots");
+  if (!layer) return;
+  layer.replaceChildren();
+  for (const hotspot of state.supportImageHotspots) {
+    const box = document.createElement("div");
+    box.className = `support-hotspot ${hotspot.channel}`;
+    box.style.left = `${hotspot.x}%`;
+    box.style.top = `${hotspot.y}%`;
+    box.style.width = `${hotspot.width}%`;
+    box.style.height = `${hotspot.height}%`;
+    box.textContent = hotspot.channel === "whatsapp" ? "WhatsApp" : "Telegram";
+    layer.appendChild(box);
+  }
+  const drag = state.supportHotspotDrag;
+  if (drag) {
+    const box = document.createElement("div");
+    box.className = `support-hotspot ${drag.channel} draft`;
+    box.style.left = `${Math.min(drag.startX, drag.currentX)}%`;
+    box.style.top = `${Math.min(drag.startY, drag.currentY)}%`;
+    box.style.width = `${Math.abs(drag.currentX - drag.startX)}%`;
+    box.style.height = `${Math.abs(drag.currentY - drag.startY)}%`;
+    box.textContent = "松开确定";
+    layer.appendChild(box);
+  }
+}
+
+function renderSupportImageState() {
+  const hasPreview = Boolean(state.supportImagePreviewUrl);
+  const stage = $("#supportImageStage");
+  if (stage) stage.hidden = !hasPreview;
+  if (hasPreview) $("#supportImagePreview").src = state.supportImagePreviewUrl;
+  $("#supportImageSaveBtn").disabled = !hasPreview || !state.supportImageHotspots.length;
+  $("#supportImageDownloadBtn").disabled = !hasPreview;
+  $("#supportImageDot").className = hasPreview ? "channel-dot on" : "channel-dot off";
+  $("#supportImageStatusText").textContent = supportImageStatusText(state.supportImage, hasPreview);
+  $("#supportImageHotspotHint").textContent = state.supportImageHotspots.length
+    ? `已设置 ${state.supportImageHotspots.length} 个热区`
+    : "未设置热区";
+  $$("[data-hotspot-channel]").forEach(button => {
+    button.classList.toggle("active", button.dataset.hotspotChannel === state.supportHotspotMode);
+  });
+  if (stage) stage.classList.toggle("drawing", Boolean(state.supportHotspotMode));
+  renderSupportImageHotspots();
+}
+
+function setSupportImagePreview(blob, hotspots) {
+  if (state.supportImagePreviewUrl) URL.revokeObjectURL(state.supportImagePreviewUrl);
+  state.supportImageBlob = blob;
+  state.supportImagePreviewUrl = URL.createObjectURL(blob);
+  state.supportImageHotspots = (hotspots || []).map(item => ({ ...item }));
+  state.supportHotspotMode = null;
+  state.supportHotspotDrag = null;
+  state.supportImageDirty = true;
+  renderSupportImageState();
+}
+
+function resetSupportImageEditor() {
+  if (state.supportImagePreviewUrl) URL.revokeObjectURL(state.supportImagePreviewUrl);
+  state.supportImagePreviewUrl = "";
+  state.supportImageBlob = null;
+  state.supportImageHotspots = [];
+  state.supportHotspotMode = null;
+  state.supportHotspotDrag = null;
+  state.supportImageDirty = false;
+  renderSupportImageState();
+}
+
+async function loadSupportImage() {
+  setChannelError("supportImageError", "");
+  try {
+    const data = await api("/api/admin/support-image");
+    const image = data.image || {};
+    state.supportImage = image;
+    if (!image.imageUrl) {
+      resetSupportImageEditor();
+      state.supportImage = image;
+      renderSupportImageState();
+      return;
+    }
+    const response = await fetch(image.imageUrl, { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error(`读取跳转图片失败（${response.status}）`);
+    const blob = await response.blob();
+    setSupportImagePreview(blob, image.hotspots || []);
+    state.supportImage = image;
+    state.supportImageDirty = false;
+    renderSupportImageState();
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+    $("#supportImageStatusText").textContent = "读取跳转图片失败";
+    $("#supportImageDot").className = "channel-dot off";
+  }
+}
+
+function roundedCanvasRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
+function fitCanvasText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let trimmed = String(text);
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}…`;
+}
+
+function drawSupportPanel(ctx, options) {
+  const { y, label, tag, subtitle, target, color, iconBackground } = options;
+  roundedCanvasRect(ctx, 84, y, 912, 340, 52);
+  ctx.fillStyle = "#17131f";
+  ctx.fill();
+  ctx.strokeStyle = "#2e2737";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(196, y + 170, 64, 0, Math.PI * 2);
+  ctx.fillStyle = iconBackground;
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.font = "800 38px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(tag, 196, y + 174);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#f7f2ea";
+  ctx.font = "800 42px Arial, sans-serif";
+  ctx.fillText(label, 300, y + 132);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "28px Arial, sans-serif";
+  ctx.fillText(subtitle, 300, y + 184);
+  ctx.fillStyle = color;
+  ctx.font = "700 26px Arial, sans-serif";
+  ctx.fillText("点击加好友", 300, y + 236);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "24px Arial, sans-serif";
+  ctx.fillText(fitCanvasText(ctx, target, 540), 300, y + 286);
+  ctx.fillStyle = "#a79eaa";
+  ctx.font = "54px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("→", 884, y + 188);
+  ctx.textAlign = "left";
+}
+
+function generateSupportPoster(links) {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080;
+    canvas.height = 1600;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      reject(new Error("浏览器不支持生成图片"));
+      return;
+    }
+
+    const background = ctx.createRadialGradient(540, 40, 40, 540, 760, 1300);
+    background.addColorStop(0, "#2a1f0b");
+    background.addColorStop(1, "#0d0b10");
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, 1080, 1600);
+
+    const card = ctx.createLinearGradient(0, 36, 0, 1564);
+    card.addColorStop(0, "#211a29");
+    card.addColorStop(1, "#18131e");
+    roundedCanvasRect(ctx, 36, 36, 1008, 1528, 64);
+    ctx.fillStyle = card;
+    ctx.fill();
+    ctx.strokeStyle = "#2c2533";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    roundedCanvasRect(ctx, 92, 96, 196, 48, 24);
+    ctx.fillStyle = "rgba(255,252,0,.12)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(122, 120, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#fffc00";
+    ctx.fill();
+    ctx.fillStyle = "#fffc00";
+    ctx.font = "800 22px Arial, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("LET'S CHAT", 146, 123);
+
+    ctx.fillStyle = "#f7f2ea";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = "800 68px Arial, sans-serif";
+    ctx.fillText("Want to video chat", 92, 246);
+    ctx.fillText("with me?", 92, 322);
+    ctx.fillStyle = "#a79eaa";
+    ctx.font = "28px Arial, sans-serif";
+    ctx.fillText("点击下方对应区域，直接打开聊天工具加好友", 92, 388);
+
+    let y = 520;
+    const hotspots = [];
+    if (links.whatsappUrl) {
+      drawSupportPanel(ctx, {
+        y,
+        label: "WhatsApp",
+        tag: "WA",
+        subtitle: "Open WhatsApp and tap Send",
+        target: `wa.me/${links.whatsappNumber}`,
+        color: "#25d366",
+        iconBackground: "#123328"
+      });
+      hotspots.push({
+        channel: "whatsapp",
+        x: 7.778,
+        y: Math.round((y / 1600) * 100 * 1000) / 1000,
+        width: 84.444,
+        height: 21.25
+      });
+      y += 390;
+    }
+    if (links.telegramUrl) {
+      drawSupportPanel(ctx, {
+        y,
+        label: "Telegram",
+        tag: "TG",
+        subtitle: "Open Telegram and tap Start",
+        target: `t.me/${links.telegramTarget}`,
+        color: "#2aabee",
+        iconBackground: "#102c3d"
+      });
+      hotspots.push({
+        channel: "telegram",
+        x: 7.778,
+        y: Math.round((y / 1600) * 100 * 1000) / 1000,
+        width: 84.444,
+        height: 21.25
+      });
+    }
+    if (!hotspots.length) {
+      ctx.fillStyle = "#a79eaa";
+      ctx.font = "28px Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Channels are being set up. Please try again later.", 540, 850);
+      ctx.textAlign = "left";
+    }
+
+    ctx.fillStyle = "#7f7585";
+    ctx.font = "24px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("如果无法跳转，请确认手机上已安装对应应用", 540, 1492);
+    ctx.textAlign = "left";
+
+    canvas.toBlob(blob => {
+      if (blob) resolve({ blob, hotspots });
+      else reject(new Error("生成图片失败"));
+    }, "image/png");
+  });
+}
+
+async function generateSupportImage() {
+  setChannelError("supportImageError", "");
+  const inputLinks = supportLinksFromInputs();
+  if (!inputLinks.whatsappUrl && !inputLinks.telegramUrl) {
+    setChannelError("supportImageError", "请先填写 WhatsApp 号码或 Telegram 用户名");
+    return;
+  }
+  const button = $("#supportImageGenerateBtn");
+  button.disabled = true;
+  button.textContent = "生成中…";
+  try {
+    const saved = await api("/api/admin/support-links", {
+      method: "POST",
+      body: {
+        whatsappNumber: inputLinks.whatsappNumber,
+        telegramTarget: inputLinks.telegramTarget
+      }
+    });
+    const links = saved.support || {};
+    $("#supportWhatsappInput").value = links.whatsappNumber || "";
+    $("#supportTelegramInput").value = links.telegramTarget || "";
+    renderSupportLinksPreview(links);
+    const generated = await generateSupportPoster(links);
+    setSupportImagePreview(generated.blob, generated.hotspots);
+    state.supportImage = { ...(state.supportImage || {}), stale: false, updatedAt: "" };
+    renderSupportImageState();
+    showToast("账号已保存，跳转图已生成；确认热区后点击保存", "success");
+  } catch (err) {
+    setChannelError("supportImageError", err.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "生成默认跳转图";
+  }
+}
+
+async function handleSupportImageFile(file) {
+  if (!file) return;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    setChannelError("supportImageError", "只支持 PNG、JPEG 或 WebP 图片");
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    setChannelError("supportImageError", "图片不能超过 10MB");
+    return;
+  }
+  setChannelError("supportImageError", "");
+  setSupportImagePreview(file, []);
+  state.supportImage = { ...(state.supportImage || {}), stale: false, updatedAt: "" };
+  renderSupportImageState();
+  showToast("图片已载入，请在图片上框选点击区域", "success");
+}
+
+function setSupportHotspotMode(channel) {
+  if (!state.supportImagePreviewUrl) {
+    showToast("请先生成或上传图片，再框选热区", "error");
+    return;
+  }
+  state.supportHotspotMode = state.supportHotspotMode === channel ? null : channel;
+  renderSupportImageState();
+  $("#supportImageHotspotHint").textContent = state.supportHotspotMode
+    ? "在图片上按住拖动，框选可点击区域"
+    : (state.supportImageHotspots.length ? `已设置 ${state.supportImageHotspots.length} 个热区` : "未设置热区");
+}
+
+function supportStagePoint(event) {
+  const stage = $("#supportImageStage");
+  const rect = stage.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)),
+    y: Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100))
+  };
+}
+
+function startSupportHotspotDrag(event) {
+  if (!state.supportHotspotMode || !state.supportImagePreviewUrl) return;
+  event.preventDefault();
+  const stage = $("#supportImageStage");
+  const point = supportStagePoint(event);
+  state.supportHotspotDrag = {
+    channel: state.supportHotspotMode,
+    startX: point.x,
+    startY: point.y,
+    currentX: point.x,
+    currentY: point.y
+  };
+  try { stage.setPointerCapture(event.pointerId); } catch {}
+  renderSupportImageHotspots();
+}
+
+function moveSupportHotspotDrag(event) {
+  if (!state.supportHotspotDrag) return;
+  event.preventDefault();
+  const point = supportStagePoint(event);
+  state.supportHotspotDrag.currentX = point.x;
+  state.supportHotspotDrag.currentY = point.y;
+  renderSupportImageHotspots();
+}
+
+function endSupportHotspotDrag(event) {
+  const drag = state.supportHotspotDrag;
+  if (!drag) return;
+  event.preventDefault();
+  const stage = $("#supportImageStage");
+  try { stage.releasePointerCapture(event.pointerId); } catch {}
+  state.supportHotspotDrag = null;
+  const x = Math.min(drag.startX, drag.currentX);
+  const y = Math.min(drag.startY, drag.currentY);
+  const width = Math.abs(drag.currentX - drag.startX);
+  const height = Math.abs(drag.currentY - drag.startY);
+  if (width < 2 || height < 2) {
+    renderSupportImageHotspots();
+    showToast("框选区域太小，请重新拖动", "error");
+    return;
+  }
+  state.supportImageHotspots = state.supportImageHotspots
+    .filter(item => item.channel !== drag.channel)
+    .concat({
+      channel: drag.channel,
+      x: Math.round(x * 1000) / 1000,
+      y: Math.round(y * 1000) / 1000,
+      width: Math.round(width * 1000) / 1000,
+      height: Math.round(height * 1000) / 1000
+    });
+  state.supportHotspotMode = null;
+  renderSupportImageState();
+  showToast(`${drag.channel === "whatsapp" ? "WhatsApp" : "Telegram"} 热区已设置`, "success");
+}
+
+async function saveSupportImage() {
+  if (!state.supportImageBlob) {
+    setChannelError("supportImageError", "请先生成或上传图片");
+    return;
+  }
+  if (!state.supportImageHotspots.length) {
+    setChannelError("supportImageError", "请至少框选一个可点击区域");
+    return;
+  }
+  const button = $("#supportImageSaveBtn");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  setChannelError("supportImageError", "");
+  try {
+    const response = await fetch("/api/admin/support-image", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": state.supportImageBlob.type || "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(state.supportImageHotspots))
+      },
+      body: state.supportImageBlob
+    });
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text.slice(0, 200) }; }
+    if (!response.ok) {
+      if (response.status === 401 && state.me) handleSessionExpired();
+      throw new ApiError(data.error || `保存失败（${response.status}）`, response.status);
+    }
+    state.supportImage = data.image || {};
+    state.supportImageDirty = false;
+    renderSupportImageState();
+    showToast("客户跳转图已保存，客户页立即生效", "success");
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+  } finally {
+    button.disabled = !state.supportImagePreviewUrl || !state.supportImageHotspots.length;
+    button.textContent = "保存跳转图";
+  }
+}
+
+async function clearSupportImage() {
+  if (!window.confirm("确定清除客户跳转图片？清除后客户页会恢复默认海报。")) return;
+  const button = $("#supportImageClearBtn");
+  button.disabled = true;
+  setChannelError("supportImageError", "");
+  try {
+    const data = await api("/api/admin/support-image", { method: "DELETE" });
+    state.supportImage = data.image || {};
+    resetSupportImageEditor();
+    showToast("客户跳转图片已清除", "success");
+  } catch (error) {
+    setChannelError("supportImageError", error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function downloadSupportImage() {
+  if (!state.supportImagePreviewUrl) return;
+  const extension = state.supportImageBlob?.type === "image/jpeg" ? "jpg" : "png";
+  const link = document.createElement("a");
+  link.href = state.supportImagePreviewUrl;
+  link.download = `customer-jump.${extension}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 async function openChannelsModal() {
@@ -2991,7 +3484,7 @@ async function openChannelsModal() {
   setChannelError("whatsappWebError", "");
   setChannelError("translateError", "");
   setChannelError("aiError", "");
-  await Promise.all([loadChannelSettings(), loadSupportLinks()]);
+  await Promise.all([loadChannelSettings(), loadSupportLinks(), loadSupportImage()]);
 }
 
 async function saveTelegramToken(event) {
@@ -3640,6 +4133,8 @@ const AUDIT_LABELS = {
   "message.deleted": "删除消息",
   "conversation.deleted": "删除会话",
   "support.links_updated": "修改客户页跳转账号",
+  "support.image_updated": "生成客户跳转图片",
+  "support.image_cleared": "清除客户跳转图片",
   "telegram.token_updated": "修改 Telegram 渠道",
   "telegram.token_cleared": "清除 Telegram 渠道",
   "telegram.token_tested": "测试 Telegram Token",
@@ -4691,6 +5186,25 @@ function bindEvents() {
 
   $("#supportLinksForm").addEventListener("submit", saveSupportLinks);
   $("#supportLinksPreviewBtn").addEventListener("click", () => window.open("/go", "_blank", "noopener"));
+  $("#supportImageGenerateBtn").addEventListener("click", generateSupportImage);
+  $("#supportImageUploadBtn").addEventListener("click", () => $("#supportImageFile").click());
+  $("#supportImageFile").addEventListener("change", event => {
+    const file = event.target.files?.[0] || null;
+    event.target.value = "";
+    void handleSupportImageFile(file);
+  });
+  $("#supportImageDownloadBtn").addEventListener("click", downloadSupportImage);
+  $("#supportImageSaveBtn").addEventListener("click", saveSupportImage);
+  $("#supportImageClearBtn").addEventListener("click", clearSupportImage);
+  $("#supportImagePreviewBtn").addEventListener("click", () => window.open("/go", "_blank", "noopener"));
+  $$("[data-hotspot-channel]").forEach(button => {
+    button.addEventListener("click", () => setSupportHotspotMode(button.dataset.hotspotChannel));
+  });
+  const supportImageStage = $("#supportImageStage");
+  supportImageStage.addEventListener("pointerdown", startSupportHotspotDrag);
+  supportImageStage.addEventListener("pointermove", moveSupportHotspotDrag);
+  supportImageStage.addEventListener("pointerup", endSupportHotspotDrag);
+  supportImageStage.addEventListener("pointercancel", endSupportHotspotDrag);
   $("#telegramForm").addEventListener("submit", saveTelegramToken);
   $("#telegramClearBtn").addEventListener("click", clearTelegramToken);
   $("#whatsappForm").addEventListener("submit", saveWhatsAppCredentials);
