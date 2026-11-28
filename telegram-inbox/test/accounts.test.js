@@ -376,10 +376,11 @@ test("legacy WhatsApp Web session is imported into the admin account pool", () =
     assert.equal(account.label, "WhatsApp 主号");
     assert.equal(account.session_path, sessionPath);
     const conversation = db.prepare(
-      "SELECT account_id FROM conversations WHERE telegram_chat_id = 'waweb:legacy'"
+      "SELECT account_id, telegram_chat_id FROM conversations WHERE id = 1"
     ).get();
     assert.equal(conversation.account_id, accountId);
-    assert.equal(migrateLegacyWhatsAppAccount(db, config), 0);
+    assert.equal(conversation.telegram_chat_id, `waweb:${accountId}:legacy`);
+    assert.equal(migrateLegacyWhatsAppAccount(db, config), accountId);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c, 1);
   } finally {
     db.close();

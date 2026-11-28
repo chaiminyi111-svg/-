@@ -305,12 +305,42 @@ function migrateAccountOwnersToAdmin(db) {
   return Number(result.changes || 0);
 }
 
+function normalizeLegacyWhatsAppConversations(db, accountId) {
+  const prefix = `waweb:${accountId}:`;
+  const rows = db.prepare(
+    `SELECT id, telegram_chat_id FROM conversations
+     WHERE channel = 'whatsapp_web' AND (account_id IS NULL OR account_id = ?)`
+  ).all(accountId);
+  const clash = db.prepare(
+    "SELECT 1 AS found FROM conversations WHERE telegram_chat_id = ? AND id <> ?"
+  );
+  const update = db.prepare(
+    "UPDATE conversations SET account_id = ?, telegram_chat_id = ? WHERE id = ?"
+  );
+  for (const row of rows) {
+    const key = String(row.telegram_chat_id || "");
+    let next = key;
+    if (key.startsWith("waweb:") && !key.startsWith(prefix)) {
+      const candidate = prefix + key.slice("waweb:".length);
+      next = clash.get(candidate, row.id) ? key : candidate;
+    }
+    update.run(accountId, next, row.id);
+  }
+}
+
 function migrateLegacyWhatsAppAccount(db, config) {
   if (!config?.whatsappWebEnabled || config?.personalAccountsEnabled === false) return 0;
+  const sessionPath = path.resolve(config.whatsappWebSessionPath || path.join(config.dataDir, "whatsapp-web"));
+  const existing = db.prepare(
+    "SELECT id FROM channel_accounts WHERE channel = 'whatsapp_web' AND session_path = ?"
+  ).get(sessionPath);
+  if (existing) {
+    normalizeLegacyWhatsAppConversations(db, existing.id);
+    return Number(existing.id);
+  }
+
   const accounts = Number(db.prepare("SELECT COUNT(*) AS c FROM channel_accounts").get().c);
   if (accounts > 0) return 0;
-
-  const sessionPath = path.resolve(config.whatsappWebSessionPath || path.join(config.dataDir, "whatsapp-web"));
   if (!fs.existsSync(path.join(sessionPath, "creds.json"))) return 0;
 
   const admin = db.prepare(
@@ -324,9 +354,7 @@ function migrateLegacyWhatsAppAccount(db, config) {
      VALUES ('whatsapp_web', ?, 'WhatsApp 主号', ?, ?, ?)`
   ).run(admin.id, sessionPath, now, now);
   const accountId = Number(result.lastInsertRowid);
-  db.prepare(
-    "UPDATE conversations SET account_id = ? WHERE channel = 'whatsapp_web' AND account_id IS NULL"
-  ).run(accountId);
+  normalizeLegacyWhatsAppConversations(db, accountId);
   return accountId;
 }
 
