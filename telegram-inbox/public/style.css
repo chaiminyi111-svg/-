@@ -3881,3 +3881,39 @@ body.image-viewer-open { overflow: hidden; }
   .accounts-layout { grid-template-columns: 1fr; }
   #accountsList { max-height: none; }
 }
+
+/* ---------- Batch bot import ---------- */
+.batch-bot-form textarea {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: var(--ui-modal-soft, #fff);
+  color: var(--ui-modal-ink, var(--ink));
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.batch-result {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: var(--ui-modal-soft, #fff);
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 11px;
+  line-height: 1.6;
+}
+.batch-result.is-success {
+  border-color: #b9dfc7;
+  color: #2f6b45;
+  background: #f4fbf6;
+}
+.batch-result.has-error {
+  border-color: #f0c4c0;
+  color: #a33a32;
+  background: #fff7f6;
+}

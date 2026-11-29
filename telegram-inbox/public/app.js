@@ -5076,6 +5076,87 @@ async function adminAddAccount(event) {
   }
 }
 
+async function adminBatchAddBots(event) {
+  event.preventDefault();
+  const message = $("#adminBatchBotMessage");
+  const submit = event.target.querySelector('button[type="submit"]');
+  const raw = $("#adminBatchBotTokens").value;
+  const entries = [];
+  const seen = new Set();
+  for (const [index, line] of raw.split(/\r?\n/).entries()) {
+    const text = line.trim();
+    if (!text || text.startsWith("#")) continue;
+    const match = text.match(/^(\S+)(?:\s+(.+))?$/);
+    if (!match) continue;
+    const token = match[1];
+    const label = (match[2] || "").trim();
+    if (seen.has(token)) {
+      entries.push({ line: index + 1, token, label, error: "Token 重复" });
+      continue;
+    }
+    seen.add(token);
+    entries.push({ line: index + 1, token, label });
+  }
+  if (!entries.length) {
+    message.textContent = "请先粘贴至少一个 Bot Token，每行一个。";
+    message.className = "batch-result has-error";
+    message.hidden = false;
+    return;
+  }
+  if (entries.length > 20) {
+    message.textContent = `一次最多添加 20 个，当前有 ${entries.length} 个，请分几次添加。`;
+    message.className = "batch-result has-error";
+    message.hidden = false;
+    return;
+  }
+
+  submit.disabled = true;
+  message.hidden = false;
+  message.className = "batch-result";
+  const results = [];
+  let added = 0;
+  let failed = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    message.textContent = `正在添加 ${i + 1}/${entries.length}…\n${results.join("\n")}`;
+    if (entry.error) {
+      entry.failed = true;
+      results.push(`第 ${entry.line} 行：${entry.error}`);
+      failed += 1;
+      continue;
+    }
+    try {
+      const data = await api("/api/accounts", {
+        method: "POST",
+        body: { channel: "telegram_bot", label: entry.label, token: entry.token }
+      });
+      added += 1;
+      try {
+        await api(`/api/accounts/${data.account.id}/reconnect`, { method: "POST", body: {} });
+        results.push(`第 ${entry.line} 行：已添加并启动（${data.account.label}）`);
+      } catch (error) {
+        results.push(`第 ${entry.line} 行：已添加，但启动失败：${error.message}`);
+      }
+    } catch (error) {
+      entry.failed = true;
+      failed += 1;
+      results.push(`第 ${entry.line} 行：${error.message}`);
+    }
+  }
+  message.textContent = `完成：已添加 ${added} 个，失败 ${failed} 个。\n${results.join("\n")}`;
+  message.className = "batch-result" + (failed ? " has-error" : " is-success");
+  submit.disabled = false;
+  if (failed) {
+    $("#adminBatchBotTokens").value = entries
+      .filter(entry => entry.failed)
+      .map(entry => `${entry.token}${entry.label ? " " + entry.label : ""}`)
+      .join("\n");
+  } else {
+    event.target.reset();
+  }
+  await loadAdminChannels();
+}
+
 async function adminAccountAction(action, accountId) {
   if (!accountId) return;
   const confirmText = action === "relogin"
@@ -5675,6 +5756,7 @@ function bindEvents() {
   });
   $("#adminDiagRefresh").addEventListener("click", loadAdminChannels);
   $("#adminAddAccountForm").addEventListener("submit", adminAddAccount);
+  $("#adminBatchBotForm").addEventListener("submit", adminBatchAddBots);
   $("#adminNewAccountChannel").addEventListener("change", toggleAdminAccountToken);
   toggleAdminAccountToken();
   $("#adminAccountConversations").addEventListener("change", event => {

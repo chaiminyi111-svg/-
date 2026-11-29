@@ -1205,6 +1205,16 @@
           </div>
 
           <div class="admin-block">
+            <h4>批量添加 Telegram Bot</h4>
+            <p class="channel-note">每行一个 BotFather Token。可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
+            <form id="adminBatchBotForm" class="admin-form batch-bot-form">
+              <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
+              <button class="primary" type="submit">批量添加并启动</button>
+              <div id="adminBatchBotMessage" class="batch-result" hidden></div>
+            </form>
+          </div>
+
+          <div class="admin-block">
             <h4>账号列表</h4>
             <div id="adminDiagnosticAccounts" class="admin-account-list"></div>
           </div>
