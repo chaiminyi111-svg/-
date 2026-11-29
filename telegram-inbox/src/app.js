@@ -410,6 +410,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     broadcaster,
     sendReply: sendConversationReply
   });
+  app.locals.tickets = tickets;
 
   function ticketErrorResponse(res, error) {
     const status = error?.code === "NOT_FOUND" ? 404
@@ -773,6 +774,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       maxActive: Number(body.maxActive) || 0
     });
     audit(db, req.user.id, "assignment.settings_updated", "settings", "assignment", JSON.stringify(settings));
+    res.json({ assignment: settings });
+  });
+
+  app.get("/api/admin/ticket-assignment", requireAdmin, (req, res) => {
+    res.json({ assignment: tickets.assignmentSettings() });
+  });
+
+  app.post("/api/admin/ticket-assignment", requireAdmin, (req, res) => {
+    const settings = tickets.saveAssignmentSettings(req.body || {});
+    audit(db, req.user.id, "ticket_assignment.settings_updated", "settings", "ticket_assignment", JSON.stringify(settings));
     res.json({ assignment: settings });
   });
 
@@ -1524,6 +1535,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
+  app.post("/api/tickets/batch-assign", requireAdmin, (req, res) => {
+    try {
+      const result = tickets.batchAssign(req.user, req.body?.ticketIds, req.body?.assigneeId ?? null);
+      res.json(result);
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
   app.post("/api/tickets", requireAuth, asyncRoute(async (req, res) => {
     try {
       const ticket = tickets.create(req.user, req.body || {});
@@ -1548,6 +1568,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!id) return jsonError(res, 404, "工单不存在");
     try {
       res.json({ ticket: tickets.update(req.user, id, req.body || {}) });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.post("/api/tickets/:id/claim", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "工单不存在");
+    try {
+      res.json({ ticket: tickets.claim(req.user, id) });
     } catch (error) {
       return ticketErrorResponse(res, error);
     }

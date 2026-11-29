@@ -390,6 +390,34 @@
         </form>
         <p class="channel-note">上限填 0 表示不限制。自动分配只会选择已启用、角色为客服的成员，已关闭会话不占用名额。</p>
       </div>
+
+      <div class="team-auto">
+        <div class="section-label">工单自动派单</div>
+        <form id="ticketAssignmentForm" class="assignment-form ticket-assignment-form">
+          <label class="checkline">
+            <input id="ticketAutoAssignEnabled" type="checkbox">
+            新工单自动分配
+          </label>
+          <label>
+            分配策略
+            <select id="ticketAutoAssignStrategy">
+              <option value="least_open">当前未结工单最少</option>
+              <option value="round_robin">轮询</option>
+            </select>
+          </label>
+          <label>
+            每人未结工单上限
+            <input id="ticketAutoAssignMax" type="number" min="0" max="999" step="1" value="0">
+          </label>
+          <button class="primary" type="submit" id="ticketAssignmentSaveBtn">保存工单派单</button>
+          <label class="checkline ticket-escalate">
+            <input id="ticketEscalateOverdue" type="checkbox">
+            SLA 超时未处理自动转给管理员
+          </label>
+          <div id="ticketAssignmentError" class="form-error" hidden></div>
+        </form>
+        <p class="channel-note">工单自动分配只选择已启用的客服账号；上限填 0 表示不限制。已升级过的工单不会重复升级，客服重新打开后才会重新计算。</p>
+      </div>
     </div>
   </div>
 
@@ -1236,7 +1264,22 @@
             <input id="ticketSearch" type="search" placeholder="搜索编号、标题、客户…" autocomplete="off">
           </div>
           <div id="ticketFilterChips" class="ticket-filter-chips"></div>
-          <div class="ticket-list-meta"><span id="ticketListCount"></span><span>按 SLA 紧急度排序</span></div>
+          <div class="ticket-list-meta">
+            <span id="ticketListCount"></span>
+            <span class="ticket-list-meta-right">
+              <label id="ticketSelectAllWrap" class="ticket-select-all" hidden>
+                <input id="ticketSelectAll" type="checkbox">
+                全选
+              </label>
+              <span>按 SLA 紧急度排序</span>
+            </span>
+          </div>
+          <div id="ticketBulkBar" class="ticket-bulk-bar" hidden>
+            <span id="ticketSelectedCount">0 个已选</span>
+            <select id="ticketBulkAssignee" aria-label="批量负责人"></select>
+            <button id="ticketBulkAssign" class="primary" type="button">批量派单</button>
+            <button id="ticketBulkClear" class="ghost" type="button">取消</button>
+          </div>
           <div id="ticketList" class="ticket-items"></div>
         </section>
         <section id="ticketDetail" class="tickets-detail">

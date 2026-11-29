@@ -1996,6 +1996,7 @@ textarea {
 .assignment-form .form-error {
   grid-column: 1 / -1;
 }
+.ticket-assignment-form .ticket-escalate { grid-column: span 2; }
 
 @media (max-width: 700px) {
   .assignment-form { grid-template-columns: 1fr; }
@@ -3571,7 +3572,56 @@ body.image-viewer-open { overflow: hidden; }
   color: var(--ui-modal-muted);
   font-size: 9.5px;
 }
+.ticket-list-meta-right { display: inline-flex; align-items: center; gap: 8px; }
+.ticket-select-all { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-modal-muted); font-weight: 700; cursor: pointer; }
+.ticket-select-all[hidden], .ticket-bulk-bar[hidden] { display: none !important; }
+.ticket-select-all input, .ticket-check { accent-color: var(--ui-accent); cursor: pointer; }
+.ticket-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 5px 8px 3px;
+  padding: 7px 8px;
+  border: 1px solid var(--ui-accent-line);
+  border-radius: 8px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-modal-ink);
+  font-size: 10px;
+}
+.ticket-bulk-bar > span { margin-right: auto; font-weight: 700; white-space: nowrap; }
+.ticket-bulk-bar select {
+  min-width: 0;
+  max-width: 120px;
+  border: 1px solid var(--ui-input-border);
+  background: var(--ui-input);
+  color: var(--ui-input-text);
+  border-radius: 6px;
+  padding: 4px 5px;
+  font-size: 10px;
+}
+.ticket-bulk-bar .primary, .ticket-bulk-bar .ghost { padding: 5px 7px; font-size: 9.5px; white-space: nowrap; }
 .ticket-items { overflow: auto; min-height: 0; padding: 3px 8px 12px; }
+.ticket-item { position: relative; }
+.ticket-item.ticket-selectable { padding-left: 33px; }
+.ticket-check {
+  position: absolute;
+  left: 9px;
+  top: 16px;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--ui-input-border);
+  border-radius: 4px;
+  background: var(--ui-input);
+  color: transparent;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+}
+.ticket-check::after { content: "✓"; }
+.ticket-check.checked { background: var(--ui-accent); border-color: var(--ui-accent); color: #1e1408; }
 .ticket-item {
   width: 100%;
   border: 1px solid transparent;

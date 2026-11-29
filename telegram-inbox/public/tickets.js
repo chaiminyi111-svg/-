@@ -74,6 +74,9 @@ function ticketEventText(event) {
   if (event.type === "status") return `状态：${from} → ${to}`;
   if (event.type === "priority") return `优先级：${ticketPriorityLabel(event.fromValue)} → ${ticketPriorityLabel(event.toValue)}`;
   if (event.type === "assignee") return event.toValue ? "负责人已更新" : "工单已取消分配";
+  if (event.type === "auto_assigned") return event.body || "系统自动派单";
+  if (event.type === "claimed") return event.body || "客服领取工单";
+  if (event.type === "escalated") return event.body || "SLA 超时自动升级";
   if (event.type === "category") return `分类：${ticketCategoryLabel(event.fromValue)} → ${ticketCategoryLabel(event.toValue)}`;
   if (event.type === "title") return "标题已更新";
   if (event.type === "description") return "客户问题描述已更新";
@@ -91,11 +94,14 @@ function ticketEventIcon(event) {
   if (event.type === "reply") return "↗";
   if (event.type === "note") return "✎";
   if (event.type === "created") return "+";
+  if (event.type === "auto_assigned") return "⇄";
+  if (event.type === "claimed") return "✓";
+  if (event.type === "escalated") return "!";
   if (event.type === "status") return "→";
   return "•";
 }
 
-function ticketAssigneeOptions(selectedId) {
+function ticketAssigneeOptions(selectedId, { allowAuto = false } = {}) {
   const current = selectedId === null || selectedId === undefined ? "" : String(selectedId);
   const people = state.me?.role === "admin"
     ? state.tickets.assignees
@@ -103,6 +109,9 @@ function ticketAssigneeOptions(selectedId) {
   const options = [];
   if (state.me?.role === "admin" || current === "") {
     options.push(`<option value=""${current === "" ? " selected" : ""}>未分配</option>`);
+  }
+  if (allowAuto && state.me?.role === "admin") {
+    options.push(`<option value="auto"${current === "auto" ? " selected" : ""}>自动分配（按设置）</option>`);
   }
   for (const person of people) {
     options.push(`<option value="${person.id}"${String(person.id) === current ? " selected" : ""}>${escapeHtml(person.displayName || person.username)}</option>`);
@@ -161,6 +170,8 @@ async function loadTickets(options = {}) {
     state.tickets.items = data.items || [];
     state.tickets.total = data.total || 0;
     state.tickets.counts = data.counts || state.tickets.counts;
+    const visibleIds = new Set(state.tickets.items.map(item => item.id));
+    state.tickets.selectedIds = state.tickets.selectedIds.filter(id => visibleIds.has(id));
     if (data.filters) state.tickets.filters = { ...state.tickets.filters, ...data.filters };
     renderTicketViews();
     renderTicketCategories();
@@ -273,22 +284,30 @@ function renderTicketList() {
   if (!list) return;
   list.replaceChildren();
   $("#ticketListCount").textContent = `${state.tickets.total || state.tickets.items.length} 个工单`;
+  const selectable = state.me?.role === "admin";
+  $("#ticketSelectAllWrap").hidden = !selectable || !state.tickets.items.length;
   if (!state.tickets.items.length) {
     const empty = document.createElement("div");
     empty.className = "ticket-empty";
     empty.innerHTML = "<strong>没有工单</strong><span>切换视图或新建一个工单。</span>";
     list.appendChild(empty);
+    renderTicketBulkBar();
     return;
   }
   for (const ticket of state.tickets.items) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "ticket-item" + (ticket.id === state.tickets.activeId ? " active" : "");
+    if (selectable) button.classList.add("ticket-selectable");
     const sla = ticketSlaDisplay(ticket);
     const assignee = ticket.assigneeName
       ? `<span class="ticket-mini-avatar">${escapeHtml(ticket.assigneeName.slice(0, 1))}</span><span>${escapeHtml(ticket.assigneeName)}</span>`
       : `<span class="ticket-unassigned">未分配</span>`;
-    button.innerHTML = `
+    const selected = state.tickets.selectedIds.includes(ticket.id);
+    const check = selectable
+      ? `<span class="ticket-check ${selected ? "checked" : ""}" role="checkbox" tabindex="0" aria-checked="${selected}" aria-label="选择 ${escapeHtml(ticket.ticketNo)}"></span>`
+      : "";
+    button.innerHTML = `${check}
       <div class="ticket-item-top">
         <span class="ticket-item-no">${escapeHtml(ticket.ticketNo)}</span>
         <span class="ticket-pill ticket-priority-${ticket.priority}">${ticketPriorityLabel(ticket.priority)}</span>
@@ -304,8 +323,96 @@ function renderTicketList() {
         <span>${escapeHtml(conversationTime(ticket.updatedAt))}</span>
         <span class="ticket-item-assignee">${assignee}</span>
       </div>`;
+    if (selectable) {
+      const checkEl = button.querySelector(".ticket-check");
+      const toggle = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleTicketSelection(ticket.id, !state.tickets.selectedIds.includes(ticket.id));
+      };
+      checkEl.addEventListener("click", toggle);
+      checkEl.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") toggle(event);
+      });
+    }
     button.addEventListener("click", () => loadTicket(ticket.id));
     list.appendChild(button);
+  }
+  renderTicketBulkBar();
+}
+
+function toggleTicketSelection(ticketId, checked) {
+  const selected = new Set(state.tickets.selectedIds);
+  if (checked) selected.add(ticketId);
+  else selected.delete(ticketId);
+  state.tickets.selectedIds = [...selected];
+  renderTicketBulkBar();
+}
+
+function renderTicketBulkBar() {
+  const bar = $("#ticketBulkBar");
+  const select = $("#ticketBulkAssignee");
+  const selectAll = $("#ticketSelectAll");
+  if (!bar || !select || !selectAll) return;
+  const admin = state.me?.role === "admin";
+  if (!admin) {
+    state.tickets.selectedIds = [];
+    bar.hidden = true;
+    $("#ticketSelectAllWrap").hidden = true;
+    return;
+  }
+  const selected = state.tickets.selectedIds;
+  const items = state.tickets.items || [];
+  bar.hidden = selected.length === 0;
+  $("#ticketSelectedCount").textContent = `${selected.length} 个已选`;
+  selectAll.checked = Boolean(items.length) && selected.length === items.length;
+  selectAll.indeterminate = selected.length > 0 && selected.length < items.length;
+  $("#ticketSelectAllWrap").hidden = !items.length;
+  $("#ticketBulkAssign").disabled = selected.length === 0;
+
+  const previous = select.value;
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "选择客服";
+  select.appendChild(placeholder);
+  for (const person of state.tickets.assignees || []) {
+    const option = document.createElement("option");
+    option.value = String(person.id);
+    option.textContent = person.role === "admin"
+      ? `${person.displayName || person.username}（管理员）`
+      : (person.displayName || person.username);
+    select.appendChild(option);
+  }
+  select.value = [...select.options].some(option => option.value === previous) ? previous : "";
+}
+
+async function batchAssignTickets() {
+  const ids = state.tickets.selectedIds.slice();
+  const assigneeId = $("#ticketBulkAssignee")?.value || "";
+  if (!ids.length) return;
+  if (!assigneeId) {
+    showToast("先选择要派给哪位客服", "error");
+    return;
+  }
+  const person = (state.tickets.assignees || []).find(item => String(item.id) === String(assigneeId));
+  const button = $("#ticketBulkAssign");
+  if (button) button.disabled = true;
+  try {
+    const result = await api("/api/tickets/batch-assign", {
+      method: "POST",
+      body: { ticketIds: ids, assigneeId: Number(assigneeId) }
+    });
+    state.tickets.selectedIds = [];
+    await loadTickets({ silent: true });
+    if (state.tickets.activeId) await loadTicket(state.tickets.activeId);
+    await loadTicketSummary();
+    renderTicketList();
+    showToast(`已批量派单 ${result.updated || 0} 个工单${person ? `给 ${person.displayName || person.username}` : ""}`, "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
@@ -330,6 +437,9 @@ async function loadTicket(id) {
 async function openTickets(options = {}) {
   if (!state.me || state.me.role === "viewer") return;
   $("#ticketsModal").hidden = false;
+  if (state.me.role === "admin" && !state.ticketAssignment) {
+    await loadTicketAssignmentSettings();
+  }
   await loadTicketAssignees();
   await Promise.all([loadTickets({ silent: true }), loadTicketSummary()]);
   const mobile = window.matchMedia("(max-width: 820px)").matches;
@@ -391,6 +501,7 @@ function renderTicketDetail() {
           <h2 class="ticket-detail-title">${escapeHtml(ticket.title)}</h2>
           <div class="ticket-detail-actions">
             ${ticket.conversationId ? '<button class="ghost" data-ticket-action="conversation" type="button">打开会话</button>' : ""}
+            ${!ticket.assigneeId && !terminal ? '<button class="primary" data-ticket-action="claim" type="button">领取工单</button>' : ""}
             ${terminal ? '<button class="ghost" data-ticket-action="reopen" type="button">重新打开</button>' : '<button class="primary" data-ticket-action="resolve" type="button">标记解决</button>'}
             ${state.me.role === "admin" ? '<button class="ghost danger" data-ticket-action="delete" type="button">删除</button>' : ""}
           </div>
@@ -470,6 +581,18 @@ async function handleTicketAction(action) {
     return;
   }
   if (action === "conversation") return openTicketConversation(ticket.conversationId);
+  if (action === "claim") {
+    try {
+      await api(`/api/tickets/${ticket.id}/claim`, { method: "POST", body: {} });
+      await loadTicket(ticket.id);
+      await loadTickets({ silent: true });
+      await Promise.all([loadTicketSummary(), loadConversations({ silent: true })]);
+      showToast("工单已领取", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+    return;
+  }
   if (action === "resolve") return patchTicket({ status: "resolved" });
   if (action === "reopen") return patchTicket({ status: "in_progress" });
   if (action === "delete") {
@@ -573,7 +696,9 @@ async function openTicketCreate(conversation = null) {
     $("#ticketCreateSubtitle").textContent = "把需要跟进的问题记录成工单。";
   }
   $("#ticketCreateAssigneeWrap").hidden = state.me.role !== "admin";
-  $("#ticketCreateAssignee").innerHTML = ticketAssigneeOptions(conversation?.assigneeId || state.me.id);
+  const autoAssign = state.me.role === "admin" && Boolean(state.ticketAssignment?.enabled);
+  const defaultAssignee = autoAssign ? "auto" : (conversation?.assigneeId || state.me.id);
+  $("#ticketCreateAssignee").innerHTML = ticketAssigneeOptions(defaultAssignee, { allowAuto: true });
   $("#ticketCreateModal").hidden = false;
   setTimeout(() => titleInput.focus(), 30);
 }
@@ -589,7 +714,10 @@ async function submitTicketCreate(event) {
     priority: $("#ticketCreatePriority").value,
     category: $("#ticketCreateCategory").value
   };
-  if (state.me.role === "admin") payload.assigneeId = $("#ticketCreateAssignee").value || null;
+  if (state.me.role === "admin") {
+    const assignee = $("#ticketCreateAssignee").value;
+    if (assignee !== "auto") payload.assigneeId = assignee ? Number(assignee) : null;
+  }
   try {
     const data = conversationId
       ? await api(`/api/conversations/${conversationId}/tickets`, { method: "POST", body: payload })

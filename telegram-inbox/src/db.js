@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   first_responded_at TEXT,
   resolved_at TEXT,
   closed_at TEXT,
+  escalated_at TEXT,
   tags_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -227,6 +228,7 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "detected_language", "TEXT");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
+  ensureColumn(db, "tickets", "escalated_at", "TEXT");
   ensureColumn(db, "messages", "language", "TEXT");
   ensureColumn(db, "messages", "translated_body", "TEXT");
   ensureColumn(db, "messages", "translation_language", "TEXT");

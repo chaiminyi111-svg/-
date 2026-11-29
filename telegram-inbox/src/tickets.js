@@ -1,5 +1,5 @@
 const { nowIso, parseTags, messagePreview } = require("./util");
-const { audit, withTransaction } = require("./db");
+const { audit, withTransaction, getSetting, setSetting } = require("./db");
 
 const STATUSES = ["new", "in_progress", "waiting_customer", "resolved", "closed"];
 const OPEN_STATUSES = ["new", "in_progress", "waiting_customer"];
@@ -12,6 +12,45 @@ const SLA = {
   p2: { firstResponseMinutes: 240, resolutionMinutes: 1440 },
   p3: { firstResponseMinutes: 480, resolutionMinutes: 4320 }
 };
+
+const TICKET_ASSIGNMENT_KEY = "ticket_assignment_settings";
+const TICKET_ASSIGNMENT_STRATEGIES = ["round_robin", "least_open"];
+
+function readTicketAssignmentSettings(db) {
+  const defaults = {
+    enabled: false,
+    strategy: "least_open",
+    maxOpen: 0,
+    escalateOverdue: false
+  };
+  const raw = getSetting(db, TICKET_ASSIGNMENT_KEY, null);
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: parsed.enabled === undefined ? defaults.enabled : Boolean(parsed.enabled),
+      strategy: TICKET_ASSIGNMENT_STRATEGIES.includes(parsed.strategy)
+        ? parsed.strategy : defaults.strategy,
+      maxOpen: Math.min(Math.max(Number(parsed.maxOpen) || 0, 0), 999),
+      escalateOverdue: parsed.escalateOverdue === undefined
+        ? defaults.escalateOverdue : Boolean(parsed.escalateOverdue)
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveTicketAssignmentSettings(db, input = {}) {
+  const next = {
+    enabled: Boolean(input.enabled),
+    strategy: TICKET_ASSIGNMENT_STRATEGIES.includes(input.strategy)
+      ? input.strategy : "least_open",
+    maxOpen: Math.min(Math.max(Number(input.maxOpen) || 0, 0), 999),
+    escalateOverdue: Boolean(input.escalateOverdue)
+  };
+  setSetting(db, TICKET_ASSIGNMENT_KEY, JSON.stringify(next));
+  return next;
+}
 
 class TicketError extends Error {
   constructor(message, code = "INVALID_INPUT") {
@@ -102,6 +141,7 @@ function toTicket(row) {
     firstRespondedAt: row.first_responded_at || null,
     resolvedAt: row.resolved_at || null,
     closedAt: row.closed_at || null,
+    escalatedAt: row.escalated_at || null,
     tags: parseTags(row.tags_json),
     overdue: firstResponseOverdue || resolutionOverdue,
     firstResponseOverdue,
@@ -191,6 +231,59 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   function normalizeTags(value) {
     if (!Array.isArray(value)) return [];
     return parseTags(value).slice(0, 8);
+  }
+  function chooseAutoAssignee() {
+    const settings = readTicketAssignmentSettings(db);
+    if (!settings.enabled) return null;
+    const open = OPEN_STATUSES.map(status => `'${status}'`).join(", ");
+    const agents = db.prepare(
+      `SELECT u.id, u.display_name,
+              (SELECT COUNT(*) FROM tickets t
+               WHERE t.assignee_id = u.id AND t.status IN (${open})) AS open_count
+       FROM users u
+       WHERE u.active = 1 AND u.role = 'agent'
+       ORDER BY u.id ASC`
+    ).all().map(row => ({
+      id: Number(row.id),
+      displayName: row.display_name,
+      openCount: Number(row.open_count || 0)
+    }));
+    const eligible = agents.filter(agent => !settings.maxOpen || agent.openCount < settings.maxOpen);
+    if (!eligible.length) return null;
+
+    let chosen;
+    if (settings.strategy === "round_robin") {
+      const cursor = Number(getSetting(db, "ticket_assign_cursor", "0")) || 0;
+      chosen = eligible[cursor % eligible.length];
+      setSetting(db, "ticket_assign_cursor", String((cursor + 1) % eligible.length));
+    } else {
+      chosen = eligible.sort((a, b) => a.openCount - b.openCount || a.id - b.id)[0];
+    }
+    return { id: chosen.id, displayName: chosen.displayName };
+  }
+
+  function assignmentSettings() {
+    return readTicketAssignmentSettings(db);
+  }
+
+  function saveAssignmentSettings(input = {}) {
+    return saveTicketAssignmentSettings(db, input);
+  }
+
+  function addEvent(ticketId, actorId, type, fromValue, toValue, body, createdAt) {
+    db.prepare(
+      `INSERT INTO ticket_events
+         (ticket_id, actor_id, type, from_value, to_value, body, visibility, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'system', ?)`
+    ).run(
+      ticketId,
+      actorId || null,
+      type,
+      fromValue === null || fromValue === undefined ? null : String(fromValue),
+      toValue === null || toValue === undefined ? null : String(toValue),
+      body || null,
+      createdAt
+    );
   }
 
   function scopedWhere(user, alias = "t") {
@@ -344,8 +437,10 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const priority = normalizePriority(input.priority);
     const category = normalizeCategory(input.category);
     const tags = normalizeTags(input.tags);
+    const autoRequested = input.assigneeId === "auto";
+    const hasAssigneeInput = Object.prototype.hasOwnProperty.call(input, "assigneeId") && !autoRequested;
     let assigneeId = null;
-    if (input.assigneeId !== undefined && input.assigneeId !== null && input.assigneeId !== "") {
+    if (hasAssigneeInput && input.assigneeId !== null && input.assigneeId !== "") {
       assigneeId = validateAssignee(input.assigneeId);
       if (user.role !== "admin" && assigneeId !== user.id) {
         throw new TicketError("客服只能把工单分配给自己", "FORBIDDEN");
@@ -353,6 +448,12 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     }
     if (!assigneeId && conversation?.assignee_id) assigneeId = conversation.assignee_id;
     if (!assigneeId && user.role === "agent") assigneeId = user.id;
+
+    let autoAssignee = null;
+    if (!assigneeId && !hasAssigneeInput) {
+      autoAssignee = chooseAutoAssignee();
+      if (autoAssignee) assigneeId = autoAssignee.id;
+    }
 
     const requestedName = String(input.requesterName || "").trim().slice(0, 120);
     const requestedHandle = String(input.requesterHandle || "").trim().slice(0, 120);
@@ -389,6 +490,17 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
         `INSERT INTO ticket_events (ticket_id, actor_id, type, body, visibility, created_at)
          VALUES (?, ?, 'created', ?, 'system', ?)`
       ).run(ticketId, user.id, "创建工单", now);
+      if (autoAssignee) {
+        addEvent(
+          ticketId,
+          null,
+          "auto_assigned",
+          null,
+          autoAssignee.id,
+          `自动派单给 ${autoAssignee.displayName}`,
+          now
+        );
+      }
     });
 
     const row = ticketRow(ticketId);
@@ -436,7 +548,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
             params.push(now);
           }
         } else {
-          sets.push("resolved_at = NULL", "closed_at = NULL");
+          sets.push("resolved_at = NULL", "closed_at = NULL", "escalated_at = NULL");
         }
       }
     }
@@ -590,6 +702,116 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     return { ok: true, ticketId: id };
   }
 
+  function claim(user, id) {
+    if (!user || !["admin", "agent"].includes(user.role)) {
+      throw new TicketError("没有权限领取工单", "FORBIDDEN");
+    }
+    const row = requireTicket(user, id, { edit: true });
+    if (row.assignee_id === user.id) return toTicket(row);
+    if (row.assignee_id) {
+      throw new TicketError("工单已被其他客服领取", "CONFLICT");
+    }
+    const now = nowIso();
+    const result = db.prepare(
+      "UPDATE tickets SET assignee_id = ?, updated_at = ? WHERE id = ? AND assignee_id IS NULL"
+    ).run(user.id, now, id);
+    if (!Number(result.changes)) {
+      throw new TicketError("工单已被其他客服领取", "CONFLICT");
+    }
+    addEvent(id, user.id, "claimed", null, user.id, "客服领取工单", now);
+    const ticket = toTicket(ticketRow(id));
+    audit(db, user.id, "ticket.claimed", "ticket", id, JSON.stringify({ ticketNo: ticket.ticketNo }));
+    emit({ type: "ticket.updated", ticket, assigneeId: ticket.assigneeId, previousAssigneeId: null });
+    return ticket;
+  }
+
+  function batchAssign(user, ticketIds, assigneeId) {
+    if (!user || user.role !== "admin") {
+      throw new TicketError("只有管理员可以批量派单", "FORBIDDEN");
+    }
+    if (!Array.isArray(ticketIds) || !ticketIds.length) {
+      throw new TicketError("请选择要派单的工单");
+    }
+    const ids = [...new Set(ticketIds.map(id => Number.parseInt(id, 10)))]
+      .filter(id => Number.isFinite(id) && id > 0)
+      .slice(0, 100);
+    if (!ids.length) throw new TicketError("请选择要派单的工单");
+    const targetId = assigneeId === null || assigneeId === undefined || assigneeId === ""
+      ? null : validateAssignee(assigneeId);
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = db.prepare(`SELECT * FROM tickets WHERE id IN (${placeholders})`).all(...ids);
+    const now = nowIso();
+    const changed = [];
+    withTransaction(db, () => {
+      const update = db.prepare("UPDATE tickets SET assignee_id = ?, updated_at = ? WHERE id = ?");
+      for (const row of rows) {
+        if (row.assignee_id === targetId) continue;
+        update.run(targetId, now, row.id);
+        addEvent(row.id, user.id, "assignee", row.assignee_id, targetId, "管理员批量派单", now);
+        changed.push(row.id);
+      }
+    });
+    for (const id of changed) {
+      const ticket = toTicket(ticketRow(id));
+      emit({ type: "ticket.updated", ticket, assigneeId: ticket.assigneeId, previousAssigneeId: null });
+    }
+    audit(db, user.id, "ticket.batch_assigned", "ticket", null, JSON.stringify({
+      assigneeId: targetId,
+      ticketIds: changed
+    }));
+    return { updated: changed.length, ticketIds: changed };
+  }
+
+  function escalateOverdue() {
+    const settings = readTicketAssignmentSettings(db);
+    if (!settings.escalateOverdue) return { count: 0, ticketIds: [] };
+    const admin = db.prepare(
+      "SELECT id, display_name FROM users WHERE role = 'admin' AND active = 1 ORDER BY id ASC LIMIT 1"
+    ).get();
+    if (!admin) return { count: 0, ticketIds: [] };
+    const now = nowIso();
+    const rows = db.prepare(
+      `SELECT t.*
+       FROM tickets t
+       LEFT JOIN users a ON a.id = t.assignee_id
+       WHERE t.status IN ('new', 'in_progress')
+         AND (t.assignee_id IS NULL OR a.role <> 'admin')
+         AND t.escalated_at IS NULL
+         AND ((t.first_responded_at IS NULL AND t.first_response_due_at IS NOT NULL AND t.first_response_due_at < ?)
+           OR (t.resolution_due_at IS NOT NULL AND t.resolution_due_at < ?))`
+    ).all(now, now);
+    const changed = [];
+    withTransaction(db, () => {
+      const update = db.prepare(
+        "UPDATE tickets SET assignee_id = ?, escalated_at = ?, updated_at = ? WHERE id = ? AND escalated_at IS NULL"
+      );
+      for (const row of rows) {
+        if (!Number(update.run(admin.id, now, now, row.id).changes)) continue;
+        addEvent(
+          row.id,
+          null,
+          "escalated",
+          row.assignee_id,
+          admin.id,
+          `SLA 超时，自动升级给 ${admin.display_name || "管理员"}`,
+          now
+        );
+        changed.push(row.id);
+      }
+    });
+    if (changed.length) {
+      audit(db, null, "ticket.escalated", "ticket", null, JSON.stringify({
+        assigneeId: admin.id,
+        ticketIds: changed
+      }));
+    }
+    for (const id of changed) {
+      const ticket = toTicket(ticketRow(id));
+      emit({ type: "ticket.updated", ticket, assigneeId: ticket.assigneeId, previousAssigneeId: null });
+    }
+    return { count: changed.length, ticketIds: changed };
+  }
+
   function assignees(user) {
     if (!user || !["admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限查看负责人列表", "FORBIDDEN");
@@ -671,7 +893,12 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     update,
     addComment,
     remove,
+    claim,
+    batchAssign,
+    escalateOverdue,
     assignees,
+    assignmentSettings,
+    saveAssignmentSettings,
     listForConversation,
     stats,
     counts: countsFor

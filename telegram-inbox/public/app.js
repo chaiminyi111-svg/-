@@ -150,6 +150,7 @@ const state = {
   supportHotspotDrag: null,
   supportImageDirty: false,
   shareCards: [],
+  ticketAssignment: null,
   tickets: {
     items: [],
     total: 0,
@@ -159,6 +160,7 @@ const state = {
     active: null,
     events: [],
     assignees: [],
+    selectedIds: [],
     filters: { view: "mine", status: "all", priority: "all", category: "all", q: "" },
     composerMode: "reply",
     loading: false,
@@ -4091,7 +4093,8 @@ async function openTeamModal() {
   $("#teamModal").hidden = false;
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
-  await Promise.all([loadTeamUsers(), loadAssignmentSettings()]);
+  setChannelError("ticketAssignmentError", "");
+  await Promise.all([loadTeamUsers(), loadAssignmentSettings(), loadTicketAssignmentSettings()]);
 }
 
 async function loadAssignmentSettings() {
@@ -4108,6 +4111,51 @@ function renderAssignmentSettings(settings) {
   $("#autoAssignEnabled").checked = Boolean(state.assignment.enabled);
   $("#autoAssignStrategy").value = state.assignment.strategy || "least_active";
   $("#autoAssignMax").value = Number(state.assignment.maxActive || 0);
+}
+
+async function loadTicketAssignmentSettings() {
+  try {
+    const data = await api("/api/admin/ticket-assignment");
+    state.ticketAssignment = data.assignment;
+    renderTicketAssignmentSettings(data.assignment);
+  } catch (error) {
+    setChannelError("ticketAssignmentError", error.message);
+  }
+}
+
+function renderTicketAssignmentSettings(settings) {
+  const value = settings || {};
+  $("#ticketAutoAssignEnabled").checked = Boolean(value.enabled);
+  $("#ticketAutoAssignStrategy").value = value.strategy || "least_open";
+  $("#ticketAutoAssignMax").value = Number(value.maxOpen || 0);
+  $("#ticketEscalateOverdue").checked = Boolean(value.escalateOverdue);
+}
+
+async function saveTicketAssignmentSettings(event) {
+  event.preventDefault();
+  const button = $("#ticketAssignmentSaveBtn");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  setChannelError("ticketAssignmentError", "");
+  try {
+    const data = await api("/api/admin/ticket-assignment", {
+      method: "POST",
+      body: {
+        enabled: $("#ticketAutoAssignEnabled").checked,
+        strategy: $("#ticketAutoAssignStrategy").value,
+        maxOpen: Number($("#ticketAutoAssignMax").value) || 0,
+        escalateOverdue: $("#ticketEscalateOverdue").checked
+      }
+    });
+    state.ticketAssignment = data.assignment;
+    renderTicketAssignmentSettings(data.assignment);
+    showToast("工单派单设置已保存", "success");
+  } catch (error) {
+    setChannelError("ticketAssignmentError", error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "保存工单派单";
+  }
 }
 
 async function saveAssignmentSettings(event) {
@@ -5371,6 +5419,17 @@ function bindEvents() {
     clearTimeout(state.tickets.searchTimer);
     state.tickets.searchTimer = setTimeout(() => loadTickets({ selectFirst: !state.tickets.activeId }), 260);
   });
+  $("#ticketSelectAll").addEventListener("change", event => {
+    state.tickets.selectedIds = event.target.checked
+      ? state.tickets.items.map(ticket => ticket.id)
+      : [];
+    renderTicketList();
+  });
+  $("#ticketBulkAssign").addEventListener("click", batchAssignTickets);
+  $("#ticketBulkClear").addEventListener("click", () => {
+    state.tickets.selectedIds = [];
+    renderTicketList();
+  });
   $("#ticketCreateClose").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
   $("#ticketCreateCancel").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
   $("#ticketCreateForm").addEventListener("submit", submitTicketCreate);
@@ -5454,6 +5513,7 @@ function bindEvents() {
 
   $("#teamBtn").addEventListener("click", openTeamModal);
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
+  $("#ticketAssignmentForm").addEventListener("submit", saveTicketAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
 
   $("#createUserForm").addEventListener("submit", async event => {

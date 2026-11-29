@@ -276,3 +276,199 @@ test("ticket API authenticates, creates and lists tickets", async t => {
   assert.equal(viewerList.response.status, 403);
   assert.ok(viewerList.data.error);
 });
+
+test("ticket assignment supports round-robin, least-open and capacity", () => {
+  const fixture = createFixture();
+  const { db, admin, agent, agentB } = fixture;
+  try {
+    const tickets = createTicketsService({
+      db,
+      config: {},
+      logger: createLogger("error"),
+      sendReply: async () => ({})
+    });
+
+    tickets.saveAssignmentSettings({
+      enabled: true,
+      strategy: "round_robin",
+      maxOpen: 0,
+      escalateOverdue: false
+    });
+    const first = tickets.create(admin, { title: "轮询 1" });
+    const second = tickets.create(admin, { title: "轮询 2" });
+    assert.equal(first.assigneeId, agent.id);
+    assert.equal(second.assigneeId, agentB.id);
+    assert.ok(tickets.get(admin, first.id).events.some(event => event.type === "auto_assigned"));
+
+    tickets.saveAssignmentSettings({
+      enabled: true,
+      strategy: "least_open",
+      maxOpen: 0,
+      escalateOverdue: false
+    });
+    tickets.create(admin, { title: "手动给 A", assigneeId: agent.id });
+    const balanced = tickets.create(admin, { title: "按负载分配" });
+    assert.equal(balanced.assigneeId, agentB.id);
+
+    tickets.saveAssignmentSettings({
+      enabled: true,
+      strategy: "least_open",
+      maxOpen: 1,
+      escalateOverdue: false
+    });
+    const capped = tickets.create(admin, { title: "超过上限" });
+    assert.equal(capped.assigneeId, null);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("tickets can be claimed and batch assigned with permissions", () => {
+  const fixture = createFixture();
+  const { db, admin, agent, agentB } = fixture;
+  try {
+    const tickets = createTicketsService({
+      db,
+      config: {},
+      logger: createLogger("error"),
+      sendReply: async () => ({})
+    });
+
+    const first = tickets.create(admin, { title: "待领取 1" });
+    const second = tickets.create(admin, { title: "待领取 2" });
+    assert.equal(first.assigneeId, null);
+    assert.equal(second.assigneeId, null);
+
+    const claimed = tickets.claim(agent, first.id);
+    assert.equal(claimed.assigneeId, agent.id);
+    assert.ok(tickets.get(agent, first.id).events.some(event => event.type === "claimed"));
+    assert.throws(() => tickets.claim(agentB, first.id), error => error.code === "FORBIDDEN");
+
+    const result = tickets.batchAssign(admin, [second.id], agentB.id);
+    assert.equal(result.updated, 1);
+    assert.equal(tickets.get(agentB, second.id).ticket.assigneeId, agentB.id);
+    assert.throws(() => tickets.batchAssign(agent, [second.id], agent.id), error => error.code === "FORBIDDEN");
+    assert.throws(() => tickets.batchAssign(admin, [], agent.id), error => error.code === "INVALID_INPUT");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("overdue tickets escalate to an admin once and reset when reopened", () => {
+  const fixture = createFixture();
+  const { db, admin, agent } = fixture;
+  try {
+    const tickets = createTicketsService({
+      db,
+      config: {},
+      logger: createLogger("error"),
+      sendReply: async () => ({})
+    });
+    const past = "2020-01-01T00:00:00.000Z";
+    const ticket = tickets.create(admin, { title: "超时工单", assigneeId: agent.id });
+    db.prepare(
+      "UPDATE tickets SET first_response_due_at = ?, resolution_due_at = ? WHERE id = ?"
+    ).run(past, past, ticket.id);
+
+    assert.deepEqual(tickets.escalateOverdue(), { count: 0, ticketIds: [] });
+    tickets.saveAssignmentSettings({
+      enabled: false,
+      strategy: "least_open",
+      maxOpen: 0,
+      escalateOverdue: true
+    });
+    assert.deepEqual(tickets.escalateOverdue(), { count: 1, ticketIds: [ticket.id] });
+    const escalated = tickets.get(admin, ticket.id);
+    assert.equal(escalated.ticket.assigneeId, admin.id);
+    assert.ok(escalated.ticket.escalatedAt);
+    assert.ok(escalated.events.some(event => event.type === "escalated"));
+    assert.deepEqual(tickets.escalateOverdue(), { count: 0, ticketIds: [] });
+
+    tickets.update(admin, ticket.id, { status: "resolved" });
+    tickets.update(admin, ticket.id, { status: "in_progress", assigneeId: agent.id });
+    assert.equal(tickets.get(admin, ticket.id).ticket.escalatedAt, null);
+    db.prepare("UPDATE tickets SET first_response_due_at = ?, resolution_due_at = ? WHERE id = ?")
+      .run(past, past, ticket.id);
+    assert.equal(tickets.escalateOverdue().count, 1);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("ticket assignment settings API is admin-only", async t => {
+  const fixture = createFixture();
+  const { config, db } = fixture;
+  const logger = createLogger("error");
+  const broadcaster = createBroadcaster(logger);
+  const app = createApp({ db, config, broadcaster, logger });
+  const server = await new Promise(resolve => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = async (pathname, options = {}) => {
+    const response = await fetch(base + pathname, {
+      method: options.method || "GET",
+      headers: {
+        ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+        ...(options.cookie ? { cookie: options.cookie } : {})
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body)
+    });
+    const text = await response.text();
+    return { response, data: text ? JSON.parse(text) : {} };
+  };
+  const login = async (username, password) => {
+    const { response } = await request("/api/auth/login", { method: "POST", body: { username, password } });
+    assert.equal(response.status, 200);
+    return response.headers.getSetCookie()[0].split(";")[0];
+  };
+  t.after(async () => {
+    broadcaster.close();
+    await new Promise(resolve => server.close(resolve));
+    fixture.cleanup();
+  });
+
+  const adminCookie = await login("admin", "admin-pass");
+  const agentCookie = await login("agent-a", "agent-pass");
+
+  const denied = await request("/api/admin/ticket-assignment", { cookie: agentCookie });
+  assert.equal(denied.response.status, 403);
+
+  const saved = await request("/api/admin/ticket-assignment", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { enabled: true, strategy: "round_robin", maxOpen: 3, escalateOverdue: true }
+  });
+  assert.equal(saved.response.status, 200);
+  assert.deepEqual(saved.data.assignment, {
+    enabled: true,
+    strategy: "round_robin",
+    maxOpen: 3,
+    escalateOverdue: true
+  });
+
+  const loaded = await request("/api/admin/ticket-assignment", { cookie: adminCookie });
+  assert.deepEqual(loaded.data.assignment, saved.data.assignment);
+
+  const created = await request("/api/tickets", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { title: "自动派单接口测试", priority: "p2", assigneeId: "auto" }
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  assert.ok(created.data.ticket.assigneeId);
+
+  const claimTicket = await request("/api/tickets", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { title: "领取接口测试", assigneeId: null }
+  });
+  assert.equal(claimTicket.data.ticket.assigneeId, null);
+  const claimed = await request(`/api/tickets/${claimTicket.data.ticket.id}/claim`, {
+    method: "POST",
+    cookie: agentCookie,
+    body: {}
+  });
+  assert.equal(claimed.response.status, 200, JSON.stringify(claimed.data));
+  assert.equal(claimed.data.ticket.assigneeId, fixture.agent.id);
+});
