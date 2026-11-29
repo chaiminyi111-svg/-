@@ -3917,3 +3917,53 @@ body.image-viewer-open { overflow: hidden; }
   color: #a33a32;
   background: #fff7f6;
 }
+
+/* ---------- Viewer share cards ---------- */
+.viewer-share-section {
+  padding: 16px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 14px;
+  background: var(--ui-modal-soft, #fff);
+  box-shadow: 0 10px 28px rgba(23, 48, 73, .05);
+}
+.viewer-share-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.viewer-share-head h2 {
+  margin: 0;
+  color: var(--ui-modal-ink, var(--ink));
+  font-size: 17px;
+  letter-spacing: -.2px;
+}
+.viewer-share-head p {
+  margin: 5px 0 0;
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 12px;
+  line-height: 1.6;
+}
+.viewer-share-head .ghost { flex: 0 0 auto; font-size: 11px; padding: 7px 11px; }
+.viewer-share-card-list {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 10px;
+}
+.viewer-share-card-list .share-card-item {
+  padding: 12px;
+  border-color: var(--ui-modal-line, var(--line));
+  background: var(--ui-modal-soft, var(--soft));
+}
+.viewer-share-card-list .share-card-thumb {
+  width: 82px;
+  height: 104px;
+}
+.viewer-share-card-list .share-card-info strong { font-size: 13px; }
+.viewer-share-card-list .share-card-info small { font-size: 11px; }
+.viewer-share-card-list .share-card-actions button { font-size: 11px; min-height: 32px; }
+.viewer-share-card-list .share-card-empty { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .viewer-share-head { flex-direction: column; gap: 10px; }
+  .viewer-share-card-list { grid-template-columns: 1fr; }
+}

@@ -1240,6 +1240,59 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(viewerAsAssignee.response.status, 400);
   });
 
+  await t.test("viewer can read share cards but cannot manage them", async () => {
+    const anon = await apiRequest(base, "/api/share-cards");
+    assert.equal(anon.response.status, 401);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const created = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    const createdData = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdData));
+    const card = createdData.card;
+
+    const list = await apiRequest(base, "/api/share-cards", { cookie: viewerCookie });
+    assert.equal(list.response.status, 200);
+    assert.equal(list.data.cards.some(entry => entry.id === card.id), true);
+
+    const qr = await apiRequest(base, `/api/share-cards/${card.id}/qr`, { cookie: viewerCookie });
+    assert.equal(qr.response.status, 200);
+    assert.match(qr.data.qrDataUrl, /^data:image\/png;base64,/);
+
+    const createDenied = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: viewerCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    assert.equal(createDenied.status, 403);
+
+    const deleteDenied = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: viewerCookie
+    });
+    assert.equal(deleteDenied.response.status, 403);
+
+    const cleanup = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleanup.response.status, 200);
+  });
+
   await t.test("deactivating an agent releases assigned conversations", async () => {
     const assign = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",

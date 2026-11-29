@@ -150,6 +150,7 @@ const state = {
   supportHotspotDrag: null,
   supportImageDirty: false,
   shareCards: [],
+  viewerShareCards: [],
   ticketAssignment: null,
   tickets: {
     items: [],
@@ -276,7 +277,7 @@ async function boot() {
 async function enterInbox() {
   if (state.me.role === "viewer") {
     showViewer();
-    await loadViewerStats();
+    await Promise.all([loadViewerStats(), loadViewerShareCards()]);
     return;
   }
   showInbox();
@@ -399,6 +400,7 @@ function showLogin() {
   state.editingCannedId = null;
   state.customerTags = [];
   state.customerDirty = false;
+  state.viewerShareCards = [];
   $("#chatPanel").hidden = true;
   $("#chatEmpty").hidden = false;
   renderAiSuggestion();
@@ -3434,23 +3436,39 @@ async function loadShareCards() {
   }
 }
 
+async function loadViewerShareCards() {
+  try {
+    const data = await api("/api/share-cards");
+    state.viewerShareCards = Array.isArray(data.cards) ? data.cards : [];
+    renderViewerShareCards();
+  } catch (error) {
+    const list = $("#viewerShareCardList");
+    if (list) {
+      list.replaceChildren();
+      const empty = document.createElement("div");
+      empty.className = "share-card-empty";
+      empty.textContent = `读取分享卡失败：${error.message}`;
+      list.appendChild(empty);
+    }
+  }
+}
+
 function shareCardUrl(card) {
   return `${window.location.origin}${card.sharePath}`;
 }
 
-function renderShareCards() {
-  const list = $("#shareCardList");
+function renderShareCardItems(list, cards, { canManage = true, emptyText = "还没有分享卡。保存账号后点上方按钮生成。" } = {}) {
   if (!list) return;
   list.replaceChildren();
-  if (!state.shareCards.length) {
+  if (!cards.length) {
     const empty = document.createElement("div");
     empty.className = "share-card-empty";
-    empty.textContent = "还没有分享卡。保存账号后点上方按钮生成。";
+    empty.textContent = emptyText;
     list.appendChild(empty);
     return;
   }
 
-  for (const card of state.shareCards) {
+  for (const card of cards) {
     const item = document.createElement("div");
     item.className = "share-card-item";
     item.dataset.shareId = String(card.id);
@@ -3476,9 +3494,9 @@ function renderShareCards() {
     const actionDefinitions = [
       ["copy", "复制链接"],
       ["preview", "预览"],
-      ["qr", "二维码"],
-      ["delete", "删除"]
+      ["qr", "二维码"]
     ];
+    if (canManage) actionDefinitions.push(["delete", "删除"]);
     for (const [action, text] of actionDefinitions) {
       const button = document.createElement("button");
       button.type = "button";
@@ -3496,6 +3514,17 @@ function renderShareCards() {
     item.append(thumb, info, actions, qr);
     list.appendChild(item);
   }
+}
+
+function renderShareCards() {
+  renderShareCardItems($("#shareCardList"), state.shareCards);
+}
+
+function renderViewerShareCards() {
+  renderShareCardItems($("#viewerShareCardList"), state.viewerShareCards, {
+    canManage: false,
+    emptyText: "管理员还没有生成分享卡。"
+  });
 }
 
 async function createShareCardFromAdmin(channel) {
@@ -3555,7 +3584,8 @@ async function handleShareCardAction(event) {
   const button = event.target.closest("[data-share-action]");
   if (!button) return;
   const item = button.closest("[data-share-id]");
-  const card = state.shareCards.find(entry => String(entry.id) === item?.dataset.shareId);
+  const card = [...state.shareCards, ...state.viewerShareCards]
+    .find(entry => String(entry.id) === item?.dataset.shareId);
   if (!card) return;
   const action = button.dataset.shareAction;
 
@@ -3574,17 +3604,19 @@ async function handleShareCardAction(event) {
       return;
     }
     try {
-      const data = await api(`/api/admin/share-cards/${card.id}/qr`);
+      const data = await api(`/api/share-cards/${card.id}/qr`);
       if (image) {
         image.src = data.qrDataUrl;
         image.hidden = false;
       }
     } catch (error) {
-      setChannelError("shareCardError", error.message);
+      if (state.me?.role === "viewer") showToast(error.message, "error");
+      else setChannelError("shareCardError", error.message);
     }
     return;
   }
   if (action === "delete") {
+    if (state.me?.role !== "admin") return;
     if (!window.confirm(`确定删除分享卡 ${card.code}？删除后链接会立即失效。`)) return;
     try {
       await api(`/api/admin/share-cards/${card.id}`, { method: "DELETE" });
@@ -5452,7 +5484,9 @@ function bindEvents() {
 
   $("#logoutBtn").addEventListener("click", logout);
   $("#viewerLogoutBtn").addEventListener("click", logout);
-  $("#viewerRefresh").addEventListener("click", loadViewerStats);
+  $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
+  $("#viewerShareRefresh").addEventListener("click", loadViewerShareCards);
+  $("#viewerShareCardList").addEventListener("click", handleShareCardAction);
   $("#viewerRange").addEventListener("change", loadViewerStats);
   $("#viewerPasswordBtn").addEventListener("click", () => {
     $("#passwordModal").hidden = false;

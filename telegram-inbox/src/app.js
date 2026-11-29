@@ -474,12 +474,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/auth/password",
     "/api/stats",
     "/api/stats/team-daily",
-    "/api/stats/export.csv"
+    "/api/stats/export.csv",
+    "/api/share-cards"
   ]);
   app.use((req, res, next) => {
     if (req.user?.role !== "viewer") return next();
     if (!req.path.startsWith("/api/")) return next();
     if (viewerAllowedPaths.has(req.path)) return next();
+    if (/^\/api\/share-cards\/\d+\/qr$/.test(req.path)) return next();
     return jsonError(res, 403, "统计员账号只能查看统计数据");
   });
 
@@ -902,6 +904,20 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.get("/api/admin/share-cards", requireAdmin, (req, res) => {
     res.json({ cards: listShareCards(db) });
   });
+
+  app.get("/api/share-cards", requireAuth, (req, res) => {
+    res.json({ cards: listShareCards(db) });
+  });
+
+  app.get("/api/share-cards/:id/qr", requireAuth, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    const row = id ? getShareCardById(db, id) : null;
+    if (!row) return jsonError(res, 404, "分享卡不存在");
+    const card = publicCard(row);
+    const shareUrl = `${requestOrigin(req, config)}${card.sharePath}`;
+    const qrDataUrl = await shareCardQrDataUrl(shareUrl);
+    res.json({ shareUrl, qrDataUrl });
+  }));
 
   app.post(
     "/api/admin/share-cards",
