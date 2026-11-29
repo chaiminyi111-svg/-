@@ -58,6 +58,7 @@
         <button id="ticketsBtn" class="ghost ticket-topbar-btn" type="button" hidden>工单<span id="ticketsBadge" class="ticket-badge" hidden>0</span></button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
         <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
+        <button id="accountsBtn" class="ghost" type="button" hidden title="飞机号 / WS 号账号池">账号池</button>
         <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
         <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
         <button id="passwordBtn" class="ghost" type="button">修改密码</button>
@@ -530,7 +531,7 @@
       <header class="modal-head">
         <div>
           <h3 id="channelsTitle">管理员渠道设置</h3>
-          <p>配置 Telegram、WhatsApp 凭据。个人号请在「管理 → 渠道账号」中添加。保存后立即生效，无需重启。</p>
+          <p>配置 Telegram、WhatsApp 凭据。个人号请在顶栏「账号池」中添加。保存后立即生效，无需重启。</p>
         </div>
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -998,6 +999,46 @@
         <button class="primary" type="submit">保存新密码</button>
         <div id="passwordError" class="form-error" hidden></div>
       </form>
+    </div>
+  </div>
+
+  <div id="accountsModal" class="modal" hidden>
+    <div class="modal-card accounts-card" role="dialog" aria-modal="true" aria-labelledby="accountsTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="accountsTitle">飞机号 / WS 号账号池</h3>
+          <p>管理员集中挂载多个 Telegram 个人号（飞机号）和 WhatsApp 个人号（WS）。添加后用手机扫码登录。</p>
+        </div>
+        <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <div class="accounts-layout">
+        <section class="accounts-add">
+          <div class="section-label">挂新账号</div>
+          <form id="accountsAddForm" class="admin-form">
+            <label>账号类型
+              <select id="accountsNewChannel">
+                <option value="telegram_user">Telegram 个人号（飞机号）</option>
+                <option value="whatsapp_web">WhatsApp 个人号（WS）</option>
+              </select>
+            </label>
+            <label>账号名称
+              <input id="accountsNewLabel" maxlength="60" placeholder="例如：飞机号 1 / WS 客服 1">
+            </label>
+            <button class="primary" type="submit">添加并生成二维码</button>
+            <div id="accountsAddMessage" class="form-error" hidden></div>
+          </form>
+          <p class="channel-note">这里只管理个人号。Telegram Bot 仍在「管理 → 渠道账号」添加。二维码只显示在当前管理员页面。</p>
+        </section>
+
+        <section class="accounts-list-wrap">
+          <div class="accounts-list-head">
+            <div class="section-label">已挂账号</div>
+            <button id="accountsRefresh" class="ghost" type="button">刷新</button>
+          </div>
+          <div id="accountsList" class="accounts-list admin-account-list"></div>
+        </section>
+      </div>
     </div>
   </div>
 

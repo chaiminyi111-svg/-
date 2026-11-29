@@ -3822,3 +3822,62 @@ body.image-viewer-open { overflow: hidden; }
   .ticket-detail-head { padding: 12px 14px 10px; }
   .ticket-thread { padding: 12px 14px 0; }
 }
+
+/* ---------- Account pool window ---------- */
+.accounts-card {
+  width: min(980px, 100%);
+  font-size: 15px;
+}
+.accounts-card .modal-head h3 { font-size: 21px; }
+.accounts-card .modal-head p { font-size: 14px; line-height: 1.65; }
+.accounts-layout {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 18px;
+}
+.accounts-add {
+  align-self: start;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--ui-modal-soft, #fff);
+}
+.accounts-add .admin-form { gap: 12px; }
+.accounts-add .admin-form label { font-size: 14px; }
+.accounts-add .admin-form input,
+.accounts-add .admin-form select {
+  font-size: 14px;
+  padding: 10px 11px;
+}
+.accounts-add .primary { font-size: 14px; padding: 10px 12px; }
+.accounts-add .channel-note { font-size: 13px; line-height: 1.65; margin-top: 12px; }
+.accounts-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+.accounts-list-head .ghost { font-size: 13px; padding: 7px 11px; }
+.accounts-card .section-label { font-size: 13px; }
+#accountsList {
+  max-height: 62vh;
+  gap: 12px;
+}
+#accountsList .admin-account-item {
+  padding: 14px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#accountsList .admin-account-item strong { font-size: 17px; }
+#accountsList .admin-account-item .mini-button { font-size: 13px; padding: 7px 10px; }
+#accountsList .qr-wrap p { font-size: 13px; }
+#accountsList .admin-actions { gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+#accountsList .account-password label { font-size: 13px; }
+#accountsList .account-password input { font-size: 14px; }
+#accountsList .channel-actions .primary { font-size: 13px; padding: 7px 10px; }
+#accountsList .admin-empty { font-size: 13px; }
+@media (max-width: 760px) {
+  .accounts-layout { grid-template-columns: 1fr; }
+  #accountsList { max-height: none; }
+}

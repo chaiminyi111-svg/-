@@ -324,6 +324,7 @@ function showInbox() {
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
   $("#channelsBtn").hidden = state.me.role !== "admin";
+  $("#accountsBtn").hidden = state.me.role !== "admin";
   $("#teamBtn").hidden = state.me.role !== "admin";
   $("#adminBtn").hidden = state.me.role !== "admin";
   $("#ticketsBtn").hidden = state.me.role === "viewer";
@@ -378,6 +379,7 @@ function showLogin() {
   $("#viewerView").hidden = true;
   $("#loginView").hidden = false;
   $("#channelsModal").hidden = true;
+  $("#accountsModal").hidden = true;
   state.mode = "shared";
   $("#teamModal").hidden = true;
   $("#adminModal").hidden = true;
@@ -4269,11 +4271,13 @@ async function updateTeamUser(id, payload) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
       $("#channelsBtn").hidden = state.me.role !== "admin";
+      $("#accountsBtn").hidden = state.me.role !== "admin";
       $("#teamBtn").hidden = state.me.role !== "admin";
       $("#adminBtn").hidden = state.me.role !== "admin";
       $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
+        $("#accountsModal").hidden = true;
         $("#teamModal").hidden = true;
         $("#adminModal").hidden = true;
       }
@@ -4403,6 +4407,33 @@ function openAdminModal(tab = "overview") {
   if (state.me?.role !== "admin") return;
   $("#adminModal").hidden = false;
   switchAdminTab(tab);
+}
+
+function openAccountsModal() {
+  if (state.me?.role !== "admin") return;
+  $("#accountsModal").hidden = false;
+  const message = $("#accountsAddMessage");
+  if (message) message.hidden = true;
+  loadAdminChannels();
+}
+
+async function accountPoolAddAccount(event) {
+  event.preventDefault();
+  const message = $("#accountsAddMessage");
+  message.hidden = true;
+  const channel = $("#accountsNewChannel").value;
+  const label = $("#accountsNewLabel").value.trim();
+  try {
+    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "" } });
+    await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
+    event.target.reset();
+    showToast("账号已添加，请用手机扫码登录", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    message.textContent = error.message;
+    message.hidden = false;
+    await loadAdminChannels();
+  }
 }
 
 function switchAdminTab(tab) {
@@ -4858,6 +4889,75 @@ function agentOptions(selectedId) {
   return options.join("");
 }
 
+function renderAccountCards(container, accounts, overview, emptyText) {
+  if (!container) return;
+  container.replaceChildren();
+  if (!accounts.length) {
+    const empty = document.createElement("p");
+    empty.className = "admin-empty";
+    empty.textContent = emptyText;
+    container.appendChild(empty);
+    return;
+  }
+  for (const account of accounts) {
+    const stats = overview.find(item => item.id === account.id) || {};
+    const row = document.createElement("div");
+    row.className = "admin-account-item";
+    const title = document.createElement("strong");
+    const channelName = account.channel === "whatsapp_web"
+      ? "WhatsApp 个人号"
+      : account.channel === "telegram_bot" ? "Telegram Bot" : "Telegram 个人号";
+    title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
+    const status = document.createElement("div");
+    const identity = account.displayName || account.externalId || "";
+    status.textContent = `${identity ? identity + " · " : ""}${accountStatusLabel(account)} · ${stats.conversationCount || 0} 个客户${stats.unassignedCount ? `（${stats.unassignedCount} 待分配）` : ""}`;
+    if (account.status?.error) {
+      const error = document.createElement("div");
+      error.className = "admin-warning";
+      error.textContent = account.status.error;
+      status.appendChild(error);
+    }
+    row.append(title, status);
+    if (account.status?.qr) {
+      const qr = document.createElement("div");
+      qr.className = "qr-wrap";
+      qr.innerHTML = `<img src="${account.status.qr}" alt="登录二维码" width="240" height="240"><p>用手机 ${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} 扫码登录。</p>`;
+      row.appendChild(qr);
+    }
+    if (account.status?.passwordRequired) {
+      const form = document.createElement("form");
+      form.className = "channel-form account-password";
+      form.dataset.adminPasswordForm = String(account.id);
+      form.innerHTML = `<label>两步验证密码${account.status.passwordHint ? `（提示：${escapeHtml(account.status.passwordHint)}）` : ""}
+        <input type="password" name="password" autocomplete="current-password" required></label>
+        <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
+      row.appendChild(form);
+    }
+    const actions = document.createElement("div");
+    actions.className = "admin-actions";
+    const addAction = (label, action, danger = false) => {
+      const button = document.createElement("button");
+      button.className = "mini-button" + (danger ? " danger" : "");
+      button.textContent = label;
+      button.dataset.adminAccountAction = action;
+      button.dataset.accountId = String(account.id);
+      actions.appendChild(button);
+    };
+    if (account.channel === "telegram_bot") {
+      addAction(account.status?.running ? "重连" : "启动", "reconnect");
+    } else {
+      if (!account.status?.running) {
+        addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
+      }
+      addAction("重连", "reconnect");
+    }
+    if (account.status?.running) addAction("断开", "logout", true);
+    addAction("删除", "remove", true);
+    row.appendChild(actions);
+    container.appendChild(row);
+  }
+}
+
 function renderAdminDiagnostics() {
   const data = state.admin.diagnostics;
   const box = $("#adminDiagnostics");
@@ -4888,74 +4988,20 @@ function renderAdminDiagnostics() {
     </div>
   `).join("");
 
-  const accountBox = $("#adminDiagnosticAccounts");
-  if (accountBox) {
-    accountBox.replaceChildren();
-    const accounts = data.accounts || [];
-    const overview = data.accountOverview || [];
-    if (!accounts.length) {
-      const empty = document.createElement("p");
-      empty.className = "admin-empty";
-      empty.textContent = "还没有渠道账号。用上面的表单添加 Telegram Bot、Telegram 飞机号或 WhatsApp 账号。";
-      accountBox.appendChild(empty);
-    }
-    for (const account of accounts) {
-      const stats = overview.find(item => item.id === account.id) || {};
-      const row = document.createElement("div");
-      row.className = "admin-account-item";
-      const title = document.createElement("strong");
-      const channelName = account.channel === "whatsapp_web"
-        ? "WhatsApp"
-        : account.channel === "telegram_bot" ? "Telegram Bot" : "Telegram";
-      title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
-      const status = document.createElement("div");
-      status.textContent = `${account.displayName || account.externalId || ""} · ${accountStatusLabel(account)} · ${stats.conversationCount || 0} 个客户${stats.unassignedCount ? `（${stats.unassignedCount} 待分配）` : ""}`;
-      if (account.status?.error) {
-        const error = document.createElement("div");
-        error.className = "admin-warning";
-        error.textContent = account.status.error;
-        status.appendChild(error);
-      }
-      row.append(title, status);
-      if (account.status?.qr) {
-        const qr = document.createElement("div");
-        qr.className = "qr-wrap";
-        qr.innerHTML = `<img src="${account.status.qr}" alt="登录二维码" width="240" height="240"><p>用手机 ${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} 扫码登录。</p>`;
-        row.appendChild(qr);
-      }
-      if (account.status?.passwordRequired) {
-        const form = document.createElement("form");
-        form.className = "channel-form account-password";
-        form.dataset.adminPasswordForm = String(account.id);
-        form.innerHTML = `<label>两步验证密码${account.status.passwordHint ? `（提示：${escapeHtml(account.status.passwordHint)}）` : ""}
-          <input type="password" name="password" autocomplete="current-password" required></label>
-          <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
-        row.appendChild(form);
-      }
-      const actions = document.createElement("div");
-      actions.className = "admin-actions";
-      const addAction = (label, action, danger = false) => {
-        const button = document.createElement("button");
-        button.className = "mini-button" + (danger ? " danger" : "");
-        button.textContent = label;
-        button.dataset.adminAccountAction = action;
-        button.dataset.accountId = String(account.id);
-        actions.appendChild(button);
-      };
-      if (account.channel === "telegram_bot") {
-        addAction(account.status?.running ? "重连" : "启动", "reconnect");
-      } else {
-        if (!account.status?.running) {
-          addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
-        }
-        addAction("重连", "reconnect");
-      }
-      if (account.status?.running) addAction("断开", "logout", true);
-      addAction("删除", "remove", true);
-      row.appendChild(actions);
-      accountBox.appendChild(row);
-    }
-  }
+  const accounts = data.accounts || [];
+  const overview = data.accountOverview || [];
+  renderAccountCards(
+    $("#adminDiagnosticAccounts"),
+    accounts,
+    overview,
+    "还没有渠道账号。用上面的表单添加 Telegram Bot、Telegram 飞机号或 WhatsApp 账号。"
+  );
+  renderAccountCards(
+    $("#accountsList"),
+    accounts.filter(account => account.channel !== "telegram_bot"),
+    overview,
+    "还没有飞机号 / WS 号。用左侧表单添加一个账号。"
+  );
 
   const convBox = $("#adminAccountConversations");
   if (convBox) {
@@ -5552,6 +5598,22 @@ function bindEvents() {
   });
 
   $("#teamBtn").addEventListener("click", openTeamModal);
+  $("#accountsBtn").addEventListener("click", openAccountsModal);
+  $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
+  $("#accountsRefresh").addEventListener("click", loadAdminChannels);
+  $("#accountsAddForm").addEventListener("submit", accountPoolAddAccount);
+  $("#accountsList").addEventListener("click", event => {
+    const button = event.target.closest("[data-admin-account-action]");
+    if (!button) return;
+    adminAccountAction(button.dataset.adminAccountAction, Number(button.dataset.accountId));
+  });
+  $("#accountsList").addEventListener("submit", event => {
+    const form = event.target.closest("[data-admin-password-form]");
+    if (!form) return;
+    event.preventDefault();
+    const password = form.querySelector('input[name="password"]')?.value || "";
+    adminSubmitAccountPassword(Number(form.dataset.adminPasswordForm), password);
+  });
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
   $("#ticketAssignmentForm").addEventListener("submit", saveTicketAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
