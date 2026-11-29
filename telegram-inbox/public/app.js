@@ -4249,7 +4249,14 @@ function renderTeamUsers() {
     reset.textContent = "重置密码";
     reset.addEventListener("click", () => resetUserPassword(user));
 
-    controls.append(aiPermission, role, toggle, reset);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "mini-button danger";
+    remove.textContent = "删除";
+    remove.disabled = user.id === state.me.id;
+    remove.addEventListener("click", () => deleteUserAccount(user));
+
+    controls.append(aiPermission, role, toggle, reset, remove);
     row.append(avatar, info, controls);
     list.appendChild(row);
   }
@@ -4313,6 +4320,7 @@ const AUDIT_LABELS = {
   "user.updated": "修改员工",
   "user.password_reset": "重置员工密码",
   "user.force_logout": "强制下线",
+  "user.deleted": "删除员工账号",
   "account.created": "添加渠道账号",
   "account.login_started": "开始渠道账号登录",
   "account.relogin_started": "重新生成渠道账号二维码",
@@ -4555,7 +4563,13 @@ function renderAdminUsers() {
     logout.dataset.adminUserAction = "logout";
     logout.dataset.userId = String(user.id);
     logout.disabled = user.id === state.me?.id;
-    actions.append(reset, toggle, logout);
+    const remove = document.createElement("button");
+    remove.className = "mini-button danger";
+    remove.textContent = "删除";
+    remove.dataset.adminUserAction = "delete";
+    remove.dataset.userId = String(user.id);
+    remove.disabled = user.id === state.me?.id;
+    actions.append(reset, toggle, logout, remove);
 
     row.append(nameCell, role, status, activeConversations, accounts, totp, actions);
     tbody.appendChild(row);
@@ -4595,6 +4609,32 @@ async function adminUserAction(action, userId) {
     } catch (error) {
       showToast(error.message, "error");
     }
+    return;
+  }
+  if (action === "delete") await deleteUserAccount(user);
+}
+
+async function deleteUserAccount(user) {
+  if (!user || user.id === state.me?.id) return;
+  const confirmed = window.confirm(
+    `确定删除 ${user.displayName}（@${user.username}）？\n\n` +
+    "删除后该账号立即失效，无法恢复。\n" +
+    "其接待中的会话和工单会变成未分配。\n" +
+    "如果名下还有渠道账号，需要先到「管理 → 渠道账号」处理。"
+  );
+  if (!confirmed) return;
+  try {
+    const result = await api(`/api/users/${user.id}`, { method: "DELETE" });
+    const details = [];
+    if (result.unassignedConversations) details.push(`释放 ${result.unassignedConversations} 个会话`);
+    if (result.unassignedTickets) details.push(`释放 ${result.unassignedTickets} 个工单`);
+    showToast(`已删除 @${user.username}${details.length ? "，" + details.join("，") : ""}`, "success");
+    await Promise.all([loadAdminUsers(), loadTeamUsers()]);
+    state.tickets.assignees = [];
+    if (state.tickets.activeId) await loadTicketAssignees();
+    await loadConversations({ silent: true });
+  } catch (error) {
+    showToast(error.message, "error");
   }
 }
 

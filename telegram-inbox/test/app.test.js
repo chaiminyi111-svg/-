@@ -1340,6 +1340,101 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(demote.response.status, 400);
   });
 
+  await t.test("admin can delete an employee account and release assignments", async () => {
+    const me = await apiRequest(base, "/api/auth/me", { cookie: adminCookie });
+    const selfDelete = await apiRequest(base, `/api/users/${me.data.user.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(selfDelete.response.status, 400);
+
+    const created = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "delete-me", displayName: "待删除客服", password: "delete-pass-1", role: "agent" }
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const userId = created.data.user.id;
+    const userCookie = await login(base, "delete-me", "delete-pass-1");
+
+    const forbidden = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: agent1Cookie
+    });
+    assert.equal(forbidden.response.status, 403);
+
+    const assigned = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { assigneeId: userId }
+    });
+    assert.equal(assigned.response.status, 200);
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO tickets (ticket_no, title, assignee_id, created_at, updated_at)
+       VALUES ('TK-DELETE-1', '待删除客服的工单', ?, ?, ?)`
+    ).run(userId, now, now);
+
+    const deleted = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
+    assert.equal(deleted.data.unassignedConversations, 1);
+    assert.equal(deleted.data.unassignedTickets, 1);
+
+    const conversation = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      cookie: adminCookie
+    });
+    assert.equal(conversation.response.status, 200);
+    assert.equal(conversation.data.conversation.assigneeId, null);
+
+    const loginAfterDelete = await apiRequest(base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "delete-me", password: "delete-pass-1" }
+    });
+    assert.equal(loginAfterDelete.response.status, 401);
+
+    const users = await apiRequest(base, "/api/users?includeInactive=1", { cookie: adminCookie });
+    assert.equal(users.data.users.some(user => user.id === userId), false);
+    const staleSession = await apiRequest(base, "/api/auth/me", { cookie: userCookie });
+    assert.equal(staleSession.response.status, 401);
+    assert.equal(
+      db.prepare("SELECT assignee_id FROM tickets WHERE ticket_no = 'TK-DELETE-1'").get().assignee_id,
+      null
+    );
+  });
+
+  await t.test("deleting an employee with channel accounts is blocked", async () => {
+    const created = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "account-holder", displayName: "带账号客服", password: "account-pass-1", role: "agent" }
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const userId = created.data.user.id;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, label, session_path, created_at, updated_at)
+       VALUES ('telegram_user', ?, '旧个人号', ?, ?, ?)`
+    ).run(userId, path.join(tempDir, "legacy-account"), now, now);
+
+    const blocked = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(blocked.response.status, 409);
+
+    db.prepare("DELETE FROM channel_accounts WHERE owner_id = ?").run(userId);
+    const deleted = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
+  });
+
   await t.test("admin can configure and clear Telegram token without exposing it", async () => {
     const forbidden = await apiRequest(base, "/api/admin/telegram", {
       cookie: agent1Cookie

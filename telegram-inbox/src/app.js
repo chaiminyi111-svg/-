@@ -17,7 +17,7 @@ const {
   verifyPassword,
   hashPassword
 } = require("./auth");
-const { audit } = require("./db");
+const { audit, withTransaction } = require("./db");
 const { readSupportLinks, buildSupportLinks, saveSupportLinks } = require("./support-links");
 const {
   MAX_BYTES: MAX_SUPPORT_IMAGE_BYTES,
@@ -748,6 +748,48 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     destroyUserSessions(db, id, target.id === req.user.id ? req.session?.tokenHash || null : null);
     audit(db, req.user.id, "user.password_reset", "user", id);
     res.json({ ok: true });
+  });
+
+  app.delete("/api/users/:id", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    const target = id ? getUserById(id) : null;
+    if (!target) return jsonError(res, 404, "用户不存在");
+    if (target.id === req.user.id) return jsonError(res, 400, "不能删除当前登录账号");
+    if (target.role === "admin" && target.active) {
+      const activeAdmins = Number(
+        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1").get().c
+      );
+      if (activeAdmins <= 1) return jsonError(res, 400, "至少保留一个启用的管理员");
+    }
+    const accountCount = Number(
+      db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE owner_id = ?").get(id).c
+    );
+    if (accountCount > 0) {
+      return jsonError(res, 409, "该员工名下还有渠道账号，请先在「管理 → 渠道账号」删除或迁移账号");
+    }
+
+    const now = nowIso();
+    let unassignedConversations = 0;
+    let unassignedTickets = 0;
+    withTransaction(db, () => {
+      unassignedConversations = Number(
+        db.prepare("UPDATE conversations SET assignee_id = NULL, assigned_at = NULL, updated_at = ? WHERE assignee_id = ?")
+          .run(now, id).changes
+      );
+      unassignedTickets = Number(
+        db.prepare("UPDATE tickets SET assignee_id = NULL, updated_at = ? WHERE assignee_id = ?")
+          .run(now, id).changes
+      );
+      destroyUserSessions(db, id);
+      db.prepare("DELETE FROM users WHERE id = ?").run(id);
+    });
+    audit(db, req.user.id, "user.deleted", "user", id, JSON.stringify({
+      username: target.username,
+      displayName: target.display_name,
+      unassignedConversations,
+      unassignedTickets
+    }));
+    res.json({ ok: true, id, unassignedConversations, unassignedTickets });
   });
 
   app.post("/api/users/:id/logout", requireAdmin, (req, res) => {
