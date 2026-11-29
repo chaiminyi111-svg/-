@@ -5329,9 +5329,6 @@ function bindEvents() {
   });
   $("#cannedBtn").addEventListener("click", openCannedModal);
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
-  $("#cannedModal").addEventListener("click", event => {
-    if (event.target === $("#cannedModal")) $("#cannedModal").hidden = true;
-  });
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
 
@@ -5359,16 +5356,10 @@ function bindEvents() {
   $("#statsClose").addEventListener("click", () => { $("#statsModal").hidden = true; });
   $("#statsExport").addEventListener("click", exportStatsCsv);
   $("#viewerExport").addEventListener("click", exportStatsCsv);
-  $("#statsModal").addEventListener("click", event => {
-    if (event.target === $("#statsModal")) $("#statsModal").hidden = true;
-  });
   $("#statsRange").addEventListener("change", loadStats);
 
   $("#ticketsBtn").addEventListener("click", () => openTickets());
   $("#ticketsClose").addEventListener("click", () => { $("#ticketsModal").hidden = true; });
-  $("#ticketsModal").addEventListener("click", event => {
-    if (event.target === $("#ticketsModal")) $("#ticketsModal").hidden = true;
-  });
   $("#ticketNewBtn").addEventListener("click", () => openTicketCreate(null));
   $("#conversationTicketBtn").addEventListener("click", () => {
     const id = Number($("#conversationTicketBtn").dataset.ticketId || 0);
@@ -5382,9 +5373,6 @@ function bindEvents() {
   });
   $("#ticketCreateClose").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
   $("#ticketCreateCancel").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
-  $("#ticketCreateModal").addEventListener("click", event => {
-    if (event.target === $("#ticketCreateModal")) $("#ticketCreateModal").hidden = true;
-  });
   $("#ticketCreateForm").addEventListener("submit", submitTicketCreate);
 
   $("#appearanceBtn").addEventListener("click", openAppearanceModal);
@@ -5396,20 +5384,11 @@ function bindEvents() {
     openAppearanceModal();
   });
   $("#appearanceClose").addEventListener("click", () => { $("#appearanceModal").hidden = true; });
-  $("#appearanceModal").addEventListener("click", event => {
-    if (event.target === $("#appearanceModal")) $("#appearanceModal").hidden = true;
-  });
 
   $("#channelsBtn").addEventListener("click", openChannelsModal);
   $("#channelsClose").addEventListener("click", () => {
     stopWhatsAppWebPolling();
     $("#channelsModal").hidden = true;
-  });
-  $("#channelsModal").addEventListener("click", event => {
-    if (event.target === $("#channelsModal")) {
-      stopWhatsAppWebPolling();
-      $("#channelsModal").hidden = true;
-    }
   });
   $("#aiForm").addEventListener("submit", saveAiSettings);
   $("#aiPreset").addEventListener("change", applyAiPreset);
@@ -5419,9 +5398,6 @@ function bindEvents() {
 
   $("#aiBtn").addEventListener("click", openAiModal);
   $("#aiClose").addEventListener("click", () => { $("#aiModal").hidden = true; });
-  $("#aiModal").addEventListener("click", event => {
-    if (event.target === $("#aiModal")) $("#aiModal").hidden = true;
-  });
   $("#aiPrefsForm").addEventListener("submit", saveAiUserPreferences);
   $("#aiUserEnabled").addEventListener("change", () => {
     const data = state.aiPrefs || state.ai || {};
@@ -5479,9 +5455,6 @@ function bindEvents() {
   $("#teamBtn").addEventListener("click", openTeamModal);
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
-  $("#teamModal").addEventListener("click", event => {
-    if (event.target === $("#teamModal")) $("#teamModal").hidden = true;
-  });
 
   $("#createUserForm").addEventListener("submit", async event => {
     event.preventDefault();
@@ -5509,9 +5482,6 @@ function bindEvents() {
 
   $("#adminBtn").addEventListener("click", () => openAdminModal());
   $("#adminClose").addEventListener("click", () => { $("#adminModal").hidden = true; });
-  $("#adminModal").addEventListener("click", event => {
-    if (event.target === $("#adminModal")) $("#adminModal").hidden = true;
-  });
   $$(".admin-tab").forEach(tab => {
     tab.addEventListener("click", () => switchAdminTab(tab.dataset.adminTab));
   });
@@ -5623,9 +5593,6 @@ function bindEvents() {
     $("#passwordForm").reset();
   });
   $("#passwordClose").addEventListener("click", () => { $("#passwordModal").hidden = true; });
-  $("#passwordModal").addEventListener("click", event => {
-    if (event.target === $("#passwordModal")) $("#passwordModal").hidden = true;
-  });
 
   $("#passwordForm").addEventListener("submit", async event => {
     event.preventDefault();
