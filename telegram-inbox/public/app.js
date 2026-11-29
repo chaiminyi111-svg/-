@@ -150,6 +150,20 @@ const state = {
   supportHotspotDrag: null,
   supportImageDirty: false,
   shareCards: [],
+  tickets: {
+    items: [],
+    total: 0,
+    counts: {},
+    summary: null,
+    activeId: null,
+    active: null,
+    events: [],
+    assignees: [],
+    filters: { view: "mine", status: "all", priority: "all", category: "all", q: "" },
+    composerMode: "reply",
+    loading: false,
+    searchTimer: null
+  },
   eventSource: null,
   sseConnected: false,
   fallbackTimer: null,
@@ -269,7 +283,8 @@ async function enterInbox() {
     loadTranslateConfig(),
     loadAiPreferences(),
     loadConversations(),
-    loadSidebarStats()
+    loadSidebarStats(),
+    loadTicketSummary()
   ]);
   connectRealtime();
   startFallbackPolling();
@@ -309,6 +324,7 @@ function showInbox() {
   $("#channelsBtn").hidden = state.me.role !== "admin";
   $("#teamBtn").hidden = state.me.role !== "admin";
   $("#adminBtn").hidden = state.me.role !== "admin";
+  $("#ticketsBtn").hidden = state.me.role === "viewer";
   $("#passwordBtn").hidden = state.me.role === "admin";
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
@@ -342,6 +358,17 @@ function showLogin() {
   state.filters = { scope: "all", status: "open", q: "" };
   state.aiSuggestion = null;
   state.aiPrefs = null;
+  clearTimeout(state.tickets.searchTimer);
+  state.tickets.items = [];
+  state.tickets.total = 0;
+  state.tickets.counts = {};
+  state.tickets.summary = null;
+  state.tickets.activeId = null;
+  state.tickets.active = null;
+  state.tickets.events = [];
+  state.tickets.assignees = [];
+  state.tickets.filters = { view: "mine", status: "all", priority: "all", category: "all", q: "" };
+  state.tickets.composerMode = "reply";
   state.sending = false;
   state.uploading = false;
   document.body.classList.remove("mobile-chat-open");
@@ -564,6 +591,14 @@ function renderConversationList() {
     status.className = "status-chip " + conversation.status;
     status.textContent = statusLabel(conversation.status);
     meta.appendChild(status);
+
+    if (conversation.openTicketCount) {
+      const ticketChip = document.createElement("span");
+      ticketChip.className = "ticket-chat-chip";
+      ticketChip.textContent = conversation.latestTicketNo || "工单";
+      ticketChip.title = `${conversation.openTicketCount} 个未关闭工单`;
+      meta.appendChild(ticketChip);
+    }
 
     const tags = Array.isArray(conversation.tags) ? conversation.tags : [];
     for (const tag of tags.slice(0, 2)) {
@@ -1109,6 +1144,15 @@ function renderChatHeader() {
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
   $("#deleteConversationBtn").hidden = state.me?.role !== "admin";
+  const ticketBtn = $("#conversationTicketBtn");
+  if (ticketBtn) {
+    ticketBtn.hidden = state.me?.role === "viewer";
+    ticketBtn.dataset.ticketId = conversation.latestTicketId ? String(conversation.latestTicketId) : "";
+    ticketBtn.textContent = conversation.latestTicketId
+      ? `工单 ${conversation.latestTicketNo || ""}`.trim()
+      : "建工单";
+    ticketBtn.title = conversation.latestTicketId ? "打开关联工单" : "从当前会话创建工单";
+  }
 
   $("#statusSelect").value = conversation.status;
   renderAssigneeOptions(conversation);
@@ -1375,6 +1419,7 @@ function startFallbackPolling() {
   state.fallbackTimer = setInterval(() => {
     if (state.sseConnected) return;
     loadConversations({ silent: true });
+    loadTicketSummary();
     if (state.activeId) refreshActiveThread();
   }, 10000);
 }
@@ -1386,6 +1431,23 @@ function stopFallbackPolling() {
 
 function handleRealtime(event) {
   if (!event || !event.type) return;
+
+  if (event.type.startsWith("ticket.")) {
+    loadTicketSummary();
+    loadConversations({ silent: true });
+    if (!$("#ticketsModal").hidden) {
+      loadTickets({ silent: true });
+      if (event.type === "ticket.removed" && state.tickets.activeId === event.ticketId) {
+        state.tickets.activeId = null;
+        state.tickets.active = null;
+        state.tickets.events = [];
+        renderTicketDetail();
+      } else if (event.ticket?.id === state.tickets.activeId) {
+        loadTicket(event.ticket.id);
+      }
+    }
+    return;
+  }
 
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
@@ -4154,11 +4216,13 @@ async function updateTeamUser(id, payload) {
       $("#channelsBtn").hidden = state.me.role !== "admin";
       $("#teamBtn").hidden = state.me.role !== "admin";
       $("#adminBtn").hidden = state.me.role !== "admin";
+      $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
         $("#teamModal").hidden = true;
         $("#adminModal").hidden = true;
       }
+      if (state.me.role === "viewer") $("#ticketsModal").hidden = true;
       if (state.me.role === "viewer") {
         showToast("成员已更新", "success");
         await enterInbox();
@@ -5299,6 +5363,29 @@ function bindEvents() {
     if (event.target === $("#statsModal")) $("#statsModal").hidden = true;
   });
   $("#statsRange").addEventListener("change", loadStats);
+
+  $("#ticketsBtn").addEventListener("click", () => openTickets());
+  $("#ticketsClose").addEventListener("click", () => { $("#ticketsModal").hidden = true; });
+  $("#ticketsModal").addEventListener("click", event => {
+    if (event.target === $("#ticketsModal")) $("#ticketsModal").hidden = true;
+  });
+  $("#ticketNewBtn").addEventListener("click", () => openTicketCreate(null));
+  $("#conversationTicketBtn").addEventListener("click", () => {
+    const id = Number($("#conversationTicketBtn").dataset.ticketId || 0);
+    if (id) openTickets({ ticketId: id });
+    else if (state.active) openTicketCreate(state.active);
+  });
+  $("#ticketSearch").addEventListener("input", event => {
+    state.tickets.filters.q = event.target.value.trim();
+    clearTimeout(state.tickets.searchTimer);
+    state.tickets.searchTimer = setTimeout(() => loadTickets({ selectFirst: !state.tickets.activeId }), 260);
+  });
+  $("#ticketCreateClose").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
+  $("#ticketCreateCancel").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
+  $("#ticketCreateModal").addEventListener("click", event => {
+    if (event.target === $("#ticketCreateModal")) $("#ticketCreateModal").hidden = true;
+  });
+  $("#ticketCreateForm").addEventListener("submit", submitTicketCreate);
 
   $("#appearanceBtn").addEventListener("click", openAppearanceModal);
   $("#viewerAppearanceBtn").addEventListener("click", openAppearanceModal);

@@ -22,6 +22,7 @@
 - 出站附件：支持发送图片和文件（最大 20MB），附件说明作为 caption
 - 快捷回复：团队共享常用话术，一键插入输入框
 - 客户资料：给会话打标签、记录内部备注，支持按标签/备注搜索
+- 工单（公单）：会话一键建单，支持工单池、分配、优先级、分类、SLA 超时提醒、状态流转；回复客户会同步到关联会话，内部备注仅团队可见，顶部实时显示未结工单数
 - 入站媒体（Telegram）：图片、文件、语音、音频、视频、贴纸展示与下载代理
 - 统计看板：最近 7/14/30 天会话、消息趋势、客服工作量、平均首响、平均解决时长、SLA 超时，支持导出 CSV
 - 团队管理：管理员创建客服、调整角色、停用/启用、重置密码
@@ -61,6 +62,7 @@ telegram-inbox/
 │   ├── translate.js       # Google Cloud Translation 识别与翻译
 │   ├── ai.js              # OpenAI 兼容 AI 自动回复、建议与模式
 │   ├── assignment.js      # 新会话自动分配
+│   ├── tickets.js         # 工单（公单）领域逻辑、SLA 与评论同步
 │   └── util.js
 ├── scripts/
 │   ├── backup.js          # SQLite 一致性备份
@@ -69,6 +71,7 @@ telegram-inbox/
 ├── deploy/                # 阿里云/Ubuntu 一键部署、Nginx、systemd、备份
 ├── test/app.test.js       # 使用 mock Telegram / WhatsApp 的端到端 API 测试
 ├── test/accounts.test.js  # 渠道账号池、共享收件箱与发送路由测试
+├── test/tickets.test.js   # 工单权限、评论同步与 API 测试
 ├── Dockerfile
 ├── docker-compose.yml
 └── .env.example

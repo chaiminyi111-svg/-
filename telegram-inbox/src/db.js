@@ -145,6 +145,57 @@ CREATE TABLE IF NOT EXISTS share_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_share_cards_created ON share_cards(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_no TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new'
+    CHECK (status IN ('new', 'in_progress', 'waiting_customer', 'resolved', 'closed')),
+  priority TEXT NOT NULL DEFAULT 'p2'
+    CHECK (priority IN ('p0', 'p1', 'p2', 'p3')),
+  category TEXT NOT NULL DEFAULT 'general',
+  requester_name TEXT NOT NULL DEFAULT '',
+  requester_handle TEXT,
+  conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
+  account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL,
+  assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  first_response_due_at TEXT,
+  resolution_due_at TEXT,
+  first_responded_at TEXT,
+  resolved_at TEXT,
+  closed_at TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_conversation ON tickets(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_priority ON tickets(priority);
+CREATE INDEX IF NOT EXISTS idx_tickets_due ON tickets(resolution_due_at);
+
+CREATE TABLE IF NOT EXISTS ticket_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  type TEXT NOT NULL,
+  from_value TEXT,
+  to_value TEXT,
+  body TEXT,
+  visibility TEXT NOT NULL DEFAULT 'internal'
+    CHECK (visibility IN ('internal', 'customer', 'system')),
+  message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON ticket_events(ticket_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS ticket_sequences (
+  day TEXT PRIMARY KEY,
+  next INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

@@ -55,6 +55,7 @@
         <span id="currentUser" class="current-user"></span>
         <button id="appearanceBtn" class="ghost" type="button" title="切换界面风格">外观</button>
         <button id="statsBtn" class="ghost" type="button">数据</button>
+        <button id="ticketsBtn" class="ghost ticket-topbar-btn" type="button" hidden>工单<span id="ticketsBadge" class="ticket-badge" hidden>0</span></button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
         <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
         <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
@@ -142,6 +143,7 @@
               </div>
             </div>
             <div class="chat-actions">
+              <button id="conversationTicketBtn" class="ghost" type="button" hidden>建工单</button>
               <button id="customerBtn" class="ghost" type="button">资料</button>
               <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
               <label class="select-label">
@@ -1210,6 +1212,71 @@
     </div>
   </div>
 
+  <div id="ticketsModal" class="modal ticket-modal" hidden>
+    <div class="modal-card tickets-card" role="dialog" aria-modal="true" aria-labelledby="ticketsTitle">
+      <header class="tickets-head">
+        <div>
+          <h3 id="ticketsTitle">工单</h3>
+          <p>账号池客户问题统一跟进，回复会同步到关联会话。</p>
+        </div>
+        <div class="tickets-head-actions">
+          <button id="ticketNewBtn" class="primary" type="button">+ 新建工单</button>
+          <button id="ticketsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="tickets-layout">
+        <aside class="tickets-rail">
+          <div id="ticketViews" class="ticket-views"></div>
+          <div class="ticket-rail-label">分类</div>
+          <div id="ticketCategories" class="ticket-categories"></div>
+          <div id="ticketSlaSummary" class="ticket-sla-summary"></div>
+        </aside>
+        <section class="tickets-list-pane">
+          <div class="ticket-search">
+            <input id="ticketSearch" type="search" placeholder="搜索编号、标题、客户…" autocomplete="off">
+          </div>
+          <div id="ticketFilterChips" class="ticket-filter-chips"></div>
+          <div class="ticket-list-meta"><span id="ticketListCount"></span><span>按 SLA 紧急度排序</span></div>
+          <div id="ticketList" class="ticket-items"></div>
+        </section>
+        <section id="ticketDetail" class="tickets-detail">
+          <div class="ticket-empty">
+            <strong>选择左侧工单</strong>
+            <span>查看客户问题、处理记录和关联会话。</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="ticketCreateModal" class="modal ticket-create-modal" hidden>
+    <div class="modal-card ticket-create-card" role="dialog" aria-modal="true" aria-labelledby="ticketCreateTitleText">
+      <header class="modal-head">
+        <div>
+          <h3 id="ticketCreateTitleText">新建工单</h3>
+          <p id="ticketCreateSubtitle">把需要跟进的问题记录成工单。</p>
+        </div>
+        <button id="ticketCreateClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <form id="ticketCreateForm" class="ticket-create-form">
+        <label>标题<input id="ticketCreateTitle" maxlength="160" placeholder="例如：客户付款成功但未开通会员" required></label>
+        <label>客户问题<textarea id="ticketCreateDescription" maxlength="5000" placeholder="描述客户遇到的问题、已尝试的处理方式…"></textarea></label>
+        <div class="ticket-form-row">
+          <label>优先级<select id="ticketCreatePriority"><option value="p2">P2 普通</option><option value="p1">P1 高</option><option value="p0">P0 紧急</option><option value="p3">P3 低</option></select></label>
+          <label>分类<select id="ticketCreateCategory"><option value="general">其他</option><option value="consult">咨询</option><option value="bug">故障</option><option value="billing">退款 / 售后</option><option value="complaint">投诉</option><option value="feature">功能请求</option></select></label>
+        </div>
+        <label id="ticketCreateAssigneeWrap">负责人<select id="ticketCreateAssignee"></select></label>
+        <div id="ticketCreateContext" class="ticket-create-context" hidden></div>
+        <input id="ticketCreateConversationId" type="hidden">
+        <div id="ticketCreateError" class="form-error" hidden></div>
+        <div class="ticket-create-actions">
+          <button id="ticketCreateCancel" class="ghost" type="button">取消</button>
+          <button class="primary" type="submit">创建工单</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="imageViewer" class="image-viewer" role="dialog" aria-modal="true" aria-label="图片预览" hidden>
     <div class="image-viewer-bar">
       <span id="imageViewerTitle">图片预览</span>
@@ -1222,5 +1289,6 @@
   </div>
 
   <script src="/app.js"></script>
+  <script src="/tickets.js"></script>
 </body>
 </html>

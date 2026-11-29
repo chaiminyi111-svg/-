@@ -38,6 +38,7 @@ const {
   shareCardQrDataUrl
 } = require("./share-cards");
 const { createAdminService } = require("./admin");
+const { createTicketsService, TicketError } = require("./tickets");
 const {
   generateTotpSecret,
   verifyTotp,
@@ -373,6 +374,51 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return conversation;
     }
     return null;
+  }
+
+  function channelServiceFor(conversation) {
+    const channel = conversation.channel || "telegram";
+    if (conversation.account_id) return accounts;
+    if (channel === "whatsapp") return whatsapp;
+    if (channel === "whatsapp_web") return whatsappWeb;
+    if (channel === "telegram_user") return accounts;
+    return telegram;
+  }
+
+  function channelNotConfiguredMessage(channel) {
+    if (channel === "whatsapp") return "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息";
+    if (channel === "whatsapp_web") return "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查";
+    return "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息";
+  }
+
+  async function sendConversationReply(conversation, text, user, options = {}) {
+    const channel = conversation.channel || "telegram";
+    const service = channelServiceFor(conversation);
+    if (!service) {
+      throw Object.assign(new Error("渠道账号服务未启动，暂时无法发送消息"), { code: "NOT_CONFIGURED" });
+    }
+    if (!conversation.account_id && !service.configured) {
+      throw Object.assign(new Error(channelNotConfiguredMessage(channel)), { code: "NOT_CONFIGURED" });
+    }
+    return service.sendReply(conversation, text, user, options);
+  }
+
+  const tickets = createTicketsService({
+    db,
+    config,
+    logger,
+    broadcaster,
+    sendReply: sendConversationReply
+  });
+
+  function ticketErrorResponse(res, error) {
+    const status = error?.code === "NOT_FOUND" ? 404
+      : error?.code === "FORBIDDEN" ? 403
+        : error?.code === "CONFLICT" ? 409
+          : error?.code === "NOT_CONFIGURED" ? 503
+            : error?.code === "INVALID_INPUT" ? 400
+              : 502;
+    return jsonError(res, status, error?.message || "工单操作失败");
   }
 
   app.use((req, res, next) => {
@@ -1454,6 +1500,107 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
+  app.get("/api/tickets", requireAuth, (req, res) => {
+    try {
+      res.json(tickets.list(req.user, req.query));
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.get("/api/tickets/assignees", requireAuth, (req, res) => {
+    try {
+      res.json({ assignees: tickets.assignees(req.user) });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.get("/api/tickets/stats", requireAuth, (req, res) => {
+    try {
+      res.json({ stats: tickets.stats(req.user) });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.post("/api/tickets", requireAuth, asyncRoute(async (req, res) => {
+    try {
+      const ticket = tickets.create(req.user, req.body || {});
+      res.status(201).json({ ticket });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  }));
+
+  app.get("/api/tickets/:id", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "工单不存在");
+    try {
+      res.json(tickets.get(req.user, id));
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.patch("/api/tickets/:id", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "工单不存在");
+    try {
+      res.json({ ticket: tickets.update(req.user, id, req.body || {}) });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.delete("/api/tickets/:id", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "工单不存在");
+    try {
+      res.json(tickets.remove(req.user, id));
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.post("/api/tickets/:id/comments", requireAuth, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "工单不存在");
+    try {
+      const result = await tickets.addComment(req.user, id, req.body || {});
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof TicketError) return ticketErrorResponse(res, error);
+      logger?.warn("工单评论发送失败", error.message);
+      const status = error.code === "NOT_CONFIGURED" ? 503
+        : error.code === "INVALID_INPUT" ? 400 : 502;
+      return jsonError(res, status, error.message || "发送评论失败");
+    }
+  }));
+
+  app.get("/api/conversations/:id/tickets", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    const conversation = accessibleConversation(req, id);
+    if (!conversation) return jsonError(res, 404, "会话不存在");
+    try {
+      res.json({ tickets: tickets.listForConversation(req.user, id) });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  });
+
+  app.post("/api/conversations/:id/tickets", requireAuth, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    const conversation = accessibleConversation(req, id);
+    if (!conversation) return jsonError(res, 404, "会话不存在");
+    try {
+      const ticket = tickets.create(req.user, { ...(req.body || {}), conversationId: id });
+      res.status(201).json({ ticket });
+    } catch (error) {
+      return ticketErrorResponse(res, error);
+    }
+  }));
+
   app.get("/api/conversations", requireAuth, (req, res) => {
     const mode = req.query.mode === "personal" ? "personal" : "shared";
     const result = listConversations(db, {
@@ -1559,24 +1706,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
     const channel = conversation.channel || "telegram";
     const targetLanguage = String(req.body?.targetLanguage || "auto").slice(0, 20);
-    const service = conversation.account_id
-      ? accounts
-      : channel === "whatsapp" ? whatsapp
-        : channel === "whatsapp_web" ? whatsappWeb
-          : telegram;
-    if (!service) {
-      return jsonError(res, 503, "渠道账号服务未启动，暂时无法发送消息");
-    }
-    if (!conversation.account_id && !service.configured) {
-      return jsonError(res, 503, channel === "whatsapp"
-        ? "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息"
-        : channel === "whatsapp_web"
-          ? "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查"
-          : "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息");
-    }
 
     try {
-      const result = await service.sendReply(conversation, text, req.user, { targetLanguage });
+      const result = await sendConversationReply(conversation, text, req.user, { targetLanguage });
       audit(db, req.user.id, "message.sent", "conversation", id, JSON.stringify({
         channel,
         length: text.length,
