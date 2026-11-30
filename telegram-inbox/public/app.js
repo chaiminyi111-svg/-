@@ -281,6 +281,7 @@ async function enterInbox() {
     return;
   }
   showInbox();
+  updateNotificationButton();
   if (state.me.role === "admin") await loadUsers();
   await Promise.all([
     loadTranslateConfig(),
@@ -1435,6 +1436,57 @@ function stopFallbackPolling() {
   state.fallbackTimer = null;
 }
 
+function updateNotificationButton() {
+  const button = $("#notificationsBtn");
+  if (!button) return;
+  if (!("Notification" in window)) {
+    button.hidden = true;
+    return;
+  }
+  const granted = Notification.permission === "granted";
+  button.textContent = granted ? "通知已开" : "通知";
+  button.title = granted ? "桌面通知已开启" : "开启桌面通知";
+  button.classList.toggle("notify-on", granted);
+}
+
+async function requestNotificationPermission() {
+  if (!("Notification" in window)) {
+    showToast("当前环境不支持桌面通知", "error");
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    updateNotificationButton();
+    if (permission === "granted") showToast("桌面通知已开启", "success");
+    else showToast("桌面通知未开启，请在系统设置中允许通知", "error");
+  } catch (error) {
+    showToast(`开启桌面通知失败：${error.message}`, "error");
+  }
+}
+
+function notifyIncomingMessage(event) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  if (!document.hidden && document.hasFocus()) return;
+  const message = event.message;
+  const conversation = event.conversation
+    || state.conversations.find(item => item.id === message?.conversationId);
+  if (!conversation) return;
+  const text = String(message?.body || "").trim() || "收到一条新消息";
+  const body = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+  const notification = new Notification(conversation.title || "新客户消息", {
+    body,
+    icon: "/agent-icon.png",
+    tag: `conversation-${conversation.id}`,
+    renotify: true
+  });
+  notification.onclick = () => {
+    window.ailisDesktop?.showWindow?.();
+    window.focus();
+    selectConversation(conversation.id);
+    notification.close();
+  };
+}
+
 function handleRealtime(event) {
   if (!event || !event.type) return;
 
@@ -1508,6 +1560,9 @@ function handleRealtime(event) {
   }
 
   if (event.type === "message.created" || event.type === "message.updated") {
+    if (event.type === "message.created" && event.message?.direction === "in") {
+      notifyIncomingMessage(event);
+    }
     if (event.message && state.activeId === event.conversation?.id) {
       const nearBottom = isNearBottom();
       upsertMessage(event.message);
@@ -5483,6 +5538,7 @@ function bindEvents() {
   });
 
   $("#logoutBtn").addEventListener("click", logout);
+  $("#notificationsBtn").addEventListener("click", requestNotificationPermission);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
   $("#viewerShareRefresh").addEventListener("click", loadViewerShareCards);

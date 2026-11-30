@@ -3968,3 +3968,8 @@ body.image-viewer-open { overflow: hidden; }
   .viewer-share-head { flex-direction: column; gap: 10px; }
   .viewer-share-card-list { grid-template-columns: 1fr; }
 }
+
+#notificationsBtn.notify-on {
+  color: #1b9c62;
+  border-color: rgba(27, 156, 98, .42);
+}

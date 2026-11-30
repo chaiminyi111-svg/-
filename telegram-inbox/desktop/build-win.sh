@@ -11,7 +11,7 @@ import hashlib, json, zipfile
 
 root = Path.cwd().parent
 src = root / "desktop" / "dist" / "AILIS客服端-win32-x64"
-out = root / "public" / "downloads" / "ailis-agent-win-x64-1.0.0.zip"
+out = root / "public" / "downloads" / "ailis-agent-win-x64-1.1.0.zip"
 out.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for path in sorted(src.rglob("*")):
@@ -19,7 +19,7 @@ with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
             archive.write(path, Path("AILIS客服端") / path.relative_to(src))
     archive.write(root / "desktop" / "README.txt", Path("AILIS客服端") / "使用说明.txt")
 meta = {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "platform": "windows-x64",
     "file": out.name,
     "size": out.stat().st_size,
