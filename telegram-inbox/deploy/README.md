@@ -49,6 +49,19 @@ ssh root@你的公网IP
 cd /opt/telegram-inbox
 ```
 
+## 更新已部署的实例
+
+代码更新后，把新代码放到服务器（例如解压到 `/tmp/telegram-inbox`），执行：
+
+```bash
+cd /opt/-/telegram-inbox
+sudo SOURCE_DIR=/tmp/telegram-inbox bash deploy/update.sh
+```
+
+脚本会先备份 `data/inbox.db`（走 `sqlite3 .backup`，没有 sqlite3 就打包 tar，保留最近 10 份），
+再同步代码（不覆盖 `data/`、`.env`、`node_modules/`），`npm install --omit=dev`，重启 systemd 服务，
+最后轮询 `/api/health` 确认 200。数据库结构升级（多账号、账号归属迁移）由服务启动时自动完成。
+
 ## 三、一键配置
 
 ```bash
