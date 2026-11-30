@@ -282,6 +282,7 @@ async function enterInbox() {
   }
   showInbox();
   updateNotificationButton();
+  updateSoundButton();
   if (state.me.role === "admin") await loadUsers();
   await Promise.all([
     loadTranslateConfig(),
@@ -1436,6 +1437,55 @@ function stopFallbackPolling() {
   state.fallbackTimer = null;
 }
 
+const SOUND_PREF_KEY = "ailis.notificationSound";
+let notificationAudio = null;
+
+function notificationSoundEnabled() {
+  try {
+    return localStorage.getItem(SOUND_PREF_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function updateSoundButton() {
+  const button = $("#soundBtn");
+  if (!button) return;
+  const enabled = notificationSoundEnabled();
+  button.textContent = enabled ? "声音" : "静音";
+  button.title = enabled ? "新消息提示音已开启" : "新消息提示音已关闭";
+  button.classList.toggle("notify-on", enabled);
+}
+
+function playNotificationSound() {
+  if (!notificationSoundEnabled()) return;
+  try {
+    if (!notificationAudio) {
+      notificationAudio = new Audio("/notification.wav");
+      notificationAudio.preload = "auto";
+      notificationAudio.volume = 0.7;
+    }
+    notificationAudio.currentTime = 0;
+    notificationAudio.play().catch(() => {});
+  } catch {}
+}
+
+function toggleNotificationSound() {
+  const enabled = !notificationSoundEnabled();
+  try {
+    localStorage.setItem(SOUND_PREF_KEY, enabled ? "on" : "off");
+  } catch {}
+  updateSoundButton();
+  if (enabled) playNotificationSound();
+  showToast(enabled ? "新消息提示音已开启" : "新消息提示音已关闭", "success");
+}
+
+function flashTaskbar() {
+  try {
+    window.ailisDesktop?.flashFrame?.();
+  } catch {}
+}
+
 function updateNotificationButton() {
   const button = $("#notificationsBtn");
   if (!button) return;
@@ -1462,6 +1512,17 @@ async function requestNotificationPermission() {
   } catch (error) {
     showToast(`开启桌面通知失败：${error.message}`, "error");
   }
+}
+
+function alertIncomingMessage(event) {
+  const focused = !document.hidden && document.hasFocus();
+  const active = state.activeId === event.message?.conversationId;
+  if (focused && active) return;
+  if (!focused) {
+    flashTaskbar();
+    notifyIncomingMessage(event);
+  }
+  playNotificationSound();
 }
 
 function notifyIncomingMessage(event) {
@@ -1561,7 +1622,7 @@ function handleRealtime(event) {
 
   if (event.type === "message.created" || event.type === "message.updated") {
     if (event.type === "message.created" && event.message?.direction === "in") {
-      notifyIncomingMessage(event);
+      alertIncomingMessage(event);
     }
     if (event.message && state.activeId === event.conversation?.id) {
       const nearBottom = isNearBottom();
@@ -5539,6 +5600,7 @@ function bindEvents() {
 
   $("#logoutBtn").addEventListener("click", logout);
   $("#notificationsBtn").addEventListener("click", requestNotificationPermission);
+  $("#soundBtn").addEventListener("click", toggleNotificationSound);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
   $("#viewerShareRefresh").addEventListener("click", loadViewerShareCards);

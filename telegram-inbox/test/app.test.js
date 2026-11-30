@@ -661,6 +661,13 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.match(await response.text(), /下载 Windows 版/);
   });
 
+  await t.test("notification sound is public", async () => {
+    const response = await fetch(base + "/notification.wav");
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") || "", /audio/);
+    assert.ok((await response.arrayBuffer()).byteLength > 1000);
+  });
+
   await t.test("admin can generate and share one-tap channel cards", async () => {
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",

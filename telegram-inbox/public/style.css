@@ -3969,7 +3969,8 @@ body.image-viewer-open { overflow: hidden; }
   .viewer-share-card-list { grid-template-columns: 1fr; }
 }
 
-#notificationsBtn.notify-on {
+#notificationsBtn.notify-on,
+#soundBtn.notify-on {
   color: #1b9c62;
   border-color: rgba(27, 156, 98, .42);
 }

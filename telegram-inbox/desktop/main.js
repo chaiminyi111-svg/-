@@ -106,6 +106,10 @@ function createWindow() {
     }
   });
 
+  win.on("focus", () => {
+    if (process.platform === "win32") win.flashFrame(false);
+  });
+
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -321,6 +325,11 @@ if (!gotLock) {
     app.setAppUserModelId("cc.cd.ailis.agent");
     Menu.setApplicationMenu(null);
     ipcMain.on("ailis:show-window", showWindow);
+    ipcMain.on("ailis:flash-frame", () => {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
+        mainWindow.flashFrame(true);
+      }
+    });
 
     const appSession = session.fromPartition(PARTITION);
     appSession.setPermissionRequestHandler((_contents, permission, callback) => {
