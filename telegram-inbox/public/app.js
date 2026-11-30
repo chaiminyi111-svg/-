@@ -281,7 +281,7 @@ async function enterInbox() {
     return;
   }
   showInbox();
-  updateNotificationButton();
+  ensureNotificationPermission();
   updateSoundButton();
   if (state.me.role === "admin") await loadUsers();
   await Promise.all([
@@ -1553,32 +1553,12 @@ function flashTaskbar() {
   } catch {}
 }
 
-function updateNotificationButton() {
-  const button = $("#notificationsBtn");
-  if (!button) return;
-  if (!("Notification" in window)) {
-    button.hidden = true;
-    return;
-  }
-  const granted = Notification.permission === "granted";
-  button.textContent = granted ? "通知已开" : "通知";
-  button.title = granted ? "桌面通知已开启" : "开启桌面通知";
-  button.classList.toggle("notify-on", granted);
-}
-
-async function requestNotificationPermission() {
-  if (!("Notification" in window)) {
-    showToast("当前环境不支持桌面通知", "error");
-    return;
-  }
+async function ensureNotificationPermission() {
+  if (!("Notification" in window)) return;
+  if (Notification.permission !== "default") return;
   try {
-    const permission = await Notification.requestPermission();
-    updateNotificationButton();
-    if (permission === "granted") showToast("桌面通知已开启", "success");
-    else showToast("桌面通知未开启，请在系统设置中允许通知", "error");
-  } catch (error) {
-    showToast(`开启桌面通知失败：${error.message}`, "error");
-  }
+    await Notification.requestPermission();
+  } catch {}
 }
 
 function alertIncomingMessage(event) {
@@ -5666,7 +5646,9 @@ function bindEvents() {
   });
 
   $("#logoutBtn").addEventListener("click", logout);
-  $("#notificationsBtn").addEventListener("click", requestNotificationPermission);
+  document.addEventListener("pointerdown", () => {
+    if (state.me) ensureNotificationPermission();
+  }, { capture: true });
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
