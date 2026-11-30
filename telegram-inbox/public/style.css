@@ -324,6 +324,25 @@ textarea {
 .personal-status { color: var(--muted); font-size: 11px; }
 .personal-status.on { color: var(--green); font-weight: 700; }
 
+.personal-account-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+}
+
+.personal-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.personal-account-head strong { font-size: 13px; }
+
 .personal-password {
   margin-top: 0;
   padding-top: 10px;
@@ -366,6 +385,16 @@ textarea {
 }
 
 .search-box { padding: 0 16px 10px; }
+
+.account-filter { padding: 0 16px 10px; }
+.account-filter select {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 10px;
+  border-color: transparent;
+  background: #f1f6fa;
+}
 
 .search-box input {
   background: #f1f6fa;
@@ -1725,11 +1754,15 @@ textarea {
   align-items: center;
   justify-content: center;
   height: 16px;
+  max-width: 92px;
   padding: 0 4px;
   border-radius: 4px;
   font-size: 8px;
   font-weight: 800;
   letter-spacing: .2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .channel-chip.telegram { background: #e8f4fb; color: #167fa8; }
 .channel-chip.whatsapp { background: #e8f8ef; color: #128c4a; }

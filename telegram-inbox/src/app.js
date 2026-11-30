@@ -31,6 +31,7 @@ const {
   getConversationById,
   listConversations,
   getConversationCounts,
+  applyAccountFilter,
   listMessages,
   getMessageById,
   softDeleteMessage,
@@ -999,13 +1000,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       : error?.code === "NOT_CONFIGURED" ? 503
         : error?.code === "INVALID_INPUT" ? 400
           : error?.code === "CONFLICT" ? 409
-            : 502;
+            : error?.code === "FORBIDDEN" ? 403
+              : error?.code === "NOT_SUPPORTED" ? 400
+                : 502;
     return jsonError(res, status, error?.message || "个人号操作失败");
   }
 
-  app.get("/api/accounts", requireAuth, (req, res) => {
+  app.get("/api/accounts", requireAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
-    const all = req.query.all === "1" && req.user.role === "admin";
     res.json({
       enabled: accounts.enabled,
       channels: [
@@ -1020,13 +1022,19 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           label: "Telegram",
           available: accounts.channelAvailable("telegram_user"),
           hint: accounts.channelHint("telegram_user")
+        },
+        {
+          channel: "snapchat",
+          label: "Snapchat",
+          available: accounts.channelAvailable("snapchat"),
+          hint: accounts.channelHint("snapchat")
         }
       ],
-      accounts: accounts.list(req.user, { all })
+      accounts: accounts.list(req.user)
     });
   });
 
-  app.get("/api/accounts/:id", requireAuth, (req, res) => {
+  app.get("/api/accounts/:id", requireAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     const account = id ? accounts.get(req.user, id) : null;
@@ -1034,7 +1042,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ account });
   });
 
-  app.post("/api/accounts", requireAuth, (req, res) => {
+  app.post("/api/accounts", requireAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     try {
       const row = accounts.ensureAccount(
@@ -1050,7 +1058,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
-  app.post("/api/accounts/:id/login", requireAuth, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/login", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1063,7 +1071,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/password", requireAuth, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/password", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1076,7 +1084,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/logout", requireAuth, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/logout", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1089,7 +1097,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/relogin", requireAuth, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/relogin", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1103,7 +1111,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/reconnect", requireAuth, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/reconnect", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1116,7 +1124,24 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.delete("/api/accounts/:id", requireAuth, asyncRoute(async (req, res) => {
+  app.patch("/api/accounts/:id", requireAdmin, (req, res) => {
+    if (!accounts) return jsonError(res, 503, "个人号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "个人号账号不存在");
+    const body = req.body || {};
+    if (!Object.prototype.hasOwnProperty.call(body, "label")) {
+      return jsonError(res, 400, "没有需要更新的字段");
+    }
+    try {
+      const account = accounts.rename(req.user, id, body.label);
+      audit(db, req.user.id, "account.renamed", "channel_account", id, account.label);
+      res.json({ account });
+    } catch (error) {
+      return accountErrorResponse(res, error);
+    }
+  });
+
+  app.delete("/api/accounts/:id", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "个人号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "个人号账号不存在");
@@ -1130,34 +1155,30 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.get("/api/conversations", requireAuth, (req, res) => {
-    const mode = req.query.mode === "personal" ? "personal" : "shared";
+    const accountId = parseId(req.query.accountId) || null;
     const result = listConversations(db, {
       scope: req.query.scope,
       status: req.query.status,
       q: req.query.q,
-      mode,
+      accountId,
       userId: req.user.id,
       isAdmin: req.user.role === "admin",
       limit: req.query.limit,
       offset: req.query.offset
     });
     const counts = getConversationCounts(db, {
-      mode,
+      accountId,
       userId: req.user.id,
       isAdmin: req.user.role === "admin"
     });
-    const mineWhere = ["assignee_id = ?"];
+    const mineWhere = ["c.assignee_id = ?"];
     const mineParams = [req.user.id];
-    if (mode === "personal") {
-      mineWhere.push("account_id IS NOT NULL");
-    } else {
-      mineWhere.push("account_id IS NULL");
-    }
+    applyAccountFilter(mineWhere, mineParams, { accountId });
     counts.mine = Number(
-      db.prepare(`SELECT COUNT(*) AS c FROM conversations WHERE ${mineWhere.join(" AND ")}`)
+      db.prepare(`SELECT COUNT(*) AS c FROM conversations c WHERE ${mineWhere.join(" AND ")}`)
         .get(...mineParams).c
     );
-    res.json({ ...result, counts, mode });
+    res.json({ ...result, counts });
   });
 
   app.get("/api/conversations/:id", requireAuth, (req, res) => {

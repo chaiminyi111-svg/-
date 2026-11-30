@@ -1,15 +1,16 @@
-# 聚合客服台（Telegram + WhatsApp）
+# 聚合客服台（Telegram + WhatsApp + Snapchat）
 
 一个可私有化部署的多渠道客服工作台，适合小团队集中接收 Telegram / WhatsApp 消息、分配客服、跟进客户并统一回复。
 
-这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API 和 WhatsApp 个人号（Web 扫码）三个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
+这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API、WhatsApp 个人号（Web 扫码）和 Snapchat 个人号（网页版自动化）四个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
 
 ## 已实现功能
 
 - Telegram Bot 长轮询收消息，无需公网 webhook
 - WhatsApp Cloud API webhook 收消息，支持文本回复；出站消息展示已发送/已送达/已读回执
 - WhatsApp 个人号（WhatsApp Web / Baileys，实验渠道）：管理员扫码登录，收私聊文本并回复，session 保存在本地
-- 双模式收件箱：**共用收件箱（B 模式）**保留原来的多渠道共享；**个人号模式（A 模式）**让每个员工绑定自己的 WhatsApp / Telegram 个人号，一人一个账号，消息只进入本人收件箱，顶栏可随时切换两种模式
+- Snapchat 个人号（Playwright 驱动网页版，实验渠道）：命令行完成网页登录后，轮询私聊文本并回复；无官方聊天 API，存在封号风险
+- 管理员渠道账号池：个人号统一由管理员挂载，同一渠道可挂多个号（多个 Telegram 飞机号 / WhatsApp 号 / Snapchat 号），客户消息进入同一个共用收件箱，按号分配客服，回复自动从收到消息的那个号发出；员工不能绑定或登录个人号
 - 消息回执：出站消息下方显示单勾（已发送）和双勾（已送达/对方已读）；Telegram Bot API 不提供已读回执，WhatsApp 支持
 - 界面风格：顶栏「外观」提供 6 套主题（夕阳橙默认、熔岩红、森林绿、夜樱粉、深海蓝、暖纸白），保存在当前浏览器
 - 统一收件箱：私聊、群聊、未读计数、已读/未读状态、手动标记未读、消息预览、渠道标识
@@ -57,6 +58,7 @@ telegram-inbox/
 │   ├── whatsapp.js        # WhatsApp Cloud API webhook、文本收发
 │   ├── whatsapp-web.js    # WhatsApp 个人号（Baileys）扫码、私聊收发
 │   ├── telegram-user.js   # Telegram 个人号（MTProto）扫码、私聊收发
+│   ├── snapchat.js        # Snapchat 个人号（Playwright 网页版）轮询、私聊收发
 │   ├── accounts.js        # 多员工个人号账号绑定、登录与消息路由
 │   ├── translate.js       # Google Cloud Translation 识别与翻译
 │   ├── ai.js              # OpenAI 兼容 AI 自动回复、建议与模式
@@ -64,11 +66,13 @@ telegram-inbox/
 │   └── util.js
 ├── scripts/
 │   ├── backup.js          # SQLite 一致性备份
-│   └── check-telegram.js  # 校验真实 Bot Token
+│   ├── check-telegram.js  # 校验真实 Bot Token
+│   └── snapchat-login.js  # Snapchat 网页版交互式登录
 ├── public/                # 中文工作台前端
 ├── deploy/                # 阿里云/Ubuntu 一键部署、Nginx、systemd、备份
 ├── test/app.test.js       # 使用 mock Telegram / WhatsApp 的端到端 API 测试
 ├── test/accounts.test.js  # 个人号账号、模式过滤与发送路由测试
+├── test/snapchat.test.js  # Snapchat 渠道与数据库迁移测试
 ├── Dockerfile
 ├── docker-compose.yml
 └── .env.example
@@ -174,14 +178,64 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
 - 连接断开后会自动重连；登录失效（被手机端退出）需要重新扫码。
 - 当前未实现消息历史同步，只接收服务在线期间的新消息。
 
-## 双模式：共用收件箱（B 模式）与个人号模式（A 模式）
+## 配置 Snapchat 个人号（实验）
 
-两种模式并存，顶栏的「共用收件箱 / 个人号模式」开关可以随时切换，原有功能不受影响。
+Snapchat 没有公开的聊天 API，这个渠道用 Playwright 驱动网页版 `web.snapchat.com`，属于非官方接入，**违反 Snapchat 服务条款，存在封号风险**，默认关闭，只建议用测试号。
 
-- **共用收件箱（B 模式）**：Telegram Bot、WhatsApp Cloud API 和旧的 WhatsApp 个人号仍然进入同一个共享收件箱，由管理员分配给客服。
-- **个人号模式（A 模式）**：每个员工在「我的个人号」中绑定自己的 WhatsApp / Telegram 个人号。一个员工在每个渠道只能绑定一个账号；客户消息只进入该员工自己的收件箱，管理员可以在个人号模式中查看全部员工的个人号会话。
+1. 安装依赖（不写入 `package.json`，避免影响主流程）：
 
-启用方式：
+   ```bash
+   npm i playwright
+   npx playwright install --with-deps chromium
+   ```
+
+   使用 Docker 时需要在镜像里额外安装 Chromium 及系统依赖，例如在 `Dockerfile` 的 `npm ci` 之后加一行 `RUN npm i playwright && npx playwright install --with-deps chromium`。
+
+2. 在 `.env` 中启用并重启：
+
+   ```dotenv
+   SNAPCHAT_ENABLED=true
+   SNAPCHAT_HEADLESS=true
+   SNAPCHAT_POLL_INTERVAL_MS=5000
+   ```
+
+3. 管理员在「渠道账号」里点 Snapchat 的「+ 添加一个号」，记下账号 ID（也可查 `channel_accounts` 表），然后去服务器执行登录命令；同一个渠道可以重复添加多个号，各自一个 session 目录。
+4. 在**有图形界面的机器**上（服务器可用 `xvfb-run`）执行登录脚本：
+
+   ```bash
+   npm run snapchat:login -- --account <账号ID>
+   ```
+
+   浏览器打开后手动完成 Snapchat 登录，进入聊天界面后回终端按回车，登录状态会写入该账号的 profile 目录。
+5. 回到收件箱点「重连」，服务会以 headless 模式启动浏览器并开始轮询新消息。
+
+注意：
+
+- 登录状态保存在 `ACCOUNTS_DIR/snapchat/<员工>-<随机ID>`，等同于账号凭证，按密钥处理。
+- 只处理私聊文本；消息去重优先用页面上的 `data-message-id`，取不到时用「方向 + 时间 + 内容」哈希兜底。
+- 页面结构变化会导致抓不到消息，可用 `SNAPCHAT_SELECTORS`（JSON）覆盖选择器，或调整 `src/snapchat.js` 顶部的 `DEFAULT_SELECTORS`。
+- 只读取会话里当前可见的消息，不保证完整历史；首次连接会把当前可见的最近消息导入，之后轮询增量。
+
+## 管理员渠道账号池：一台台子挂多个号
+
+所有个人号（Telegram 飞机号、WhatsApp 个人号、Snapchat）都由**管理员统一挂载**，员工不再绑定和登录自己的号。手机号/账号统一在管理员手里，员工只负责接待。
+
+- **同一个渠道可以挂多个号**：渠道账号面板里每个渠道都有「+ 添加一个号」，例如 3 个 Telegram 飞机号、2 个 WhatsApp 号同时在线，各自独立 session 目录。
+- **消息全部进入共用收件箱**：客户消息默认显示为「未分配」，管理员在列表里按需分配客服，也可以开启自动分配。
+- **管理员可直观看到哪个号进客户**：账号面板每个号显示「进客户 / 待处理 / 未分配」数量；会话列表的渠道标签显示具体来源号（如 `TG·客服 1 号`）；列表上方可按账号筛选。
+- **回复自动从收到消息的那个号发出**：会话绑定 `account_id`，员工回复时自动走该号的登录态。
+- **权限**：添加账号、扫码登录、重连、退出登录、删除账号都只允许管理员（`/api/accounts*` 全部 `requireAdmin`）；员工访问返回 403，界面上没有「渠道账号」入口。
+- **员工只能看到分配给自己的会话**，「全部 / 未分配」范围和管理员面板只对管理员开放。
+
+### 从旧版「员工个人号」升级
+
+服务启动时自动迁移：`channel_accounts.owner_id` 统一改为管理员，`shared` 置为 1，员工的登录 session 目录不变，历史会话的 `account_id` 保留，因此升级后不会丢消息。迁移是幂等的，不会重复改动。
+
+注意：
+
+- 账号的登录 session 在服务器上，管理员退出登录会中断整个团队在该渠道的收发；建议使用长期在线的号。
+- 有会话记录的账号不能删除（接口返回 409），只能先退出登录。
+- 一个人可用的渠道数量不受限制，但每个号都要单独扫码登录一次；同一个手机号重复登录会把前一个 session 顶掉。
 
 ```dotenv
 PERSONAL_ACCOUNTS_ENABLED=true
@@ -197,16 +251,16 @@ TELEGRAM_USER_API_ID=123456
 TELEGRAM_USER_API_HASH=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-使用步骤：
+使用步骤（只有管理员能操作）：
 
-1. 员工登录后切换到「个人号模式」，点击「我的个人号」。
-2. WhatsApp：点击「绑定并扫码」，用手机 WhatsApp 扫描二维码。
-3. Telegram：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后在页面点击「绑定并扫码」；如果账号开启了两步验证，页面会要求输入密码。
-4. 绑定成功后客户消息会出现在「个人号模式」；在会话里回复即可通过该员工的个人号发出。
+1. 管理员登录后点击顶栏「渠道账号」。
+2. WhatsApp：在该渠道点「+ 添加一个号」再点「扫码登录」，用手机 WhatsApp 扫描二维码。
+3. Telegram：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后「+ 添加一个号」再扫码登录；开启两步验证的账号会要求输入密码。同一个渠道可以重复添加，挂多个飞机号。
+4. 登录成功后，该号的客户消息进入共用收件箱并显示来源号；管理员分配给客服，员工回复由该号发出。
 
 注意：
 
-- 个人号 session 保存在 `ACCOUNTS_DIR/<渠道>/<员工>-<随机ID>`，等同于登录凭证；目录权限为 `700`、文件为 `600`，不要提交到 Git 或打包分享。
+- 个人号 session 保存在 `ACCOUNTS_DIR/<渠道>/<随机ID>`，等同于登录凭证；目录权限为 `700`、文件为 `600`，不要提交到 Git 或打包分享。
 - 管理员可以在会话顶部「删除会话」删除任意会话，包括个人号会话；删除只会移除工作台里的会话和消息，不会删除客户手机上的聊天记录。删除个人号账号前仍建议先处理或删除相关会话。
 - Telegram 个人号使用 MTProto，首次登录需要在服务器上能访问 Telegram；二维码和两步验证密码只通过当前登录会话返回。
 
@@ -330,7 +384,7 @@ TRUST_PROXY=true
 
 ## Snapchat 引流落地页
 
-如果客户主要在 Snapchat，但 Snapchat 没有开放私信 API，可以把 Snapchat 当作引流入口：
+如果客户主要在 Snapchat，而你又不想用实验性的个人号渠道（非官方、有封号风险），可以把 Snapchat 当作引流入口：
 
 1. 用管理员登录工作台，打开「渠道 → 客户页跳转」，填写 WhatsApp 号码和 Telegram 用户名。保存后立即生效，不需要重启。
    - 也可以先在 `.env` 配置默认值，再在「渠道」页面覆盖：
@@ -368,12 +422,18 @@ TRUST_PROXY=true
 | `WHATSAPP_API_BASE` | `https://graph.facebook.com/v20.0` | Meta Graph API 地址 |
 | `WHATSAPP_WEB_ENABLED` | `false` | 是否启用 WhatsApp 个人号（实验渠道） |
 | `WHATSAPP_WEB_SESSION_PATH` | `$DATA_DIR/whatsapp-web` | WhatsApp 个人号 session 目录，等同于登录凭证 |
-| `PERSONAL_ACCOUNTS_ENABLED` | `true` | 是否启用个人号模式（A 模式） |
+| `PERSONAL_ACCOUNTS_ENABLED` | `true` | 是否启用管理员渠道账号池（个人号） |
 | `ACCOUNTS_DIR` | `$DATA_DIR/accounts` | 多员工个人号 session 根目录，每个账号使用独立子目录 |
 | `TELEGRAM_USER_ENABLED` | `false` | 是否启用 Telegram 个人号（MTProto 扫码） |
 | `TELEGRAM_USER_API_ID` | 空 | 在 my.telegram.org 创建应用后获得的 api_id |
 | `TELEGRAM_USER_API_HASH` | 空 | 对应的 api_hash |
 | `TELEGRAM_USER_SESSION_PATH` | `$DATA_DIR/telegram-user` | 旧版单账号 CLI 登录 session 路径 |
+| `SNAPCHAT_ENABLED` | `false` | 是否启用 Snapchat 个人号（Playwright 驱动网页版，实验渠道） |
+| `SNAPCHAT_HEADLESS` | `true` | 浏览器是否无头运行；首次登录请用 `npm run snapchat:login` |
+| `SNAPCHAT_POLL_INTERVAL_MS` | `5000` | 轮询新消息间隔（毫秒，最小 2000） |
+| `SNAPCHAT_SESSION_PATH` | `$DATA_DIR/snapchat` | 旧版单账号 profile 路径；多员工模式使用 `ACCOUNTS_DIR` |
+| `SNAPCHAT_BROWSER_EXECUTABLE` | 空 | 指定 Chromium 可执行文件 |
+| `SNAPCHAT_SELECTORS` | 空 | 覆盖网页版 DOM 选择器的 JSON，页面改版时使用 |
 | `GOOGLE_TRANSLATE_API_KEY` | 空 | Google Cloud Translation API Key；也可在「渠道」页面保存 |
 | `GOOGLE_TRANSLATE_API_BASE` | `https://translation.googleapis.com` | Google 翻译 API 地址 |
 | `TRANSLATE_PROVIDER` | `google` | `google`（官方 API，需要 Key）/ `google-web` / `google-web-main` / `google-chrome` / `mymemory`（无需 Key） |
@@ -457,7 +517,7 @@ sqlite3 data/inbox.db ".backup 'data/inbox-backup.db'"
 - WhatsApp 个人号（实验）只处理私聊文本；群聊/状态广播会被忽略，非官方接入有封号风险，且不保证长期可用。
 - 出站附件上限 20MB；Telegram Bot API 下载文件通常也限制在 20MB 内。
 - 统计看板是基础版，暂未计算平均首响、满意度等指标。
-- Snapchat 没有公开的双向客服消息 API（Marketing API 主要面向广告，Snap Kit 面向登录/分享），因此暂不能像 Telegram/WhatsApp 一样直接接入；如果你指的是其他平台，请确认名称。
+- Snapchat 个人号（实验）通过 Playwright 驱动 `web.snapchat.com` 实现；Snapchat 没有公开的双向客服消息 API（Marketing API 面向广告，Snap Kit 面向登录/分享），该渠道违反服务条款、可能因页面改版失效，只建议测试号使用。
 - SQLite 适合单实例小团队；多实例部署需要换 PostgreSQL 并处理 SSE 广播。
 - 没有多租户计费；当前是单团队工作台。
 
@@ -467,7 +527,7 @@ sqlite3 data/inbox.db ".backup 'data/inbox-backup.db'"
 npm test
 ```
 
-测试会启动 mock Telegram API、mock WhatsApp API、mock Google 翻译 API 和 mock OpenAI 兼容接口，覆盖登录、收消息、分配权限、客服会话可见范围、SSE 推送过滤、文本回复、出站图片/文件、媒体代理、WhatsApp webhook 验签与回复、WhatsApp 个人号扫码/私聊收发/退出（使用假 socket）、管理员渠道凭据保存/清除、Google 翻译识别与出站翻译、多免费翻译通道切换、AI 权限与自动回复/建议/仅首次模式、已读/未读与 WhatsApp 回执、自动分配与接待上限、SLA 统计、CSV 导出、快捷回复、客户标签/备注、搜索、CSRF、角色校验和最后管理员保护，不需要真实平台凭据。
+测试会启动 mock Telegram API、mock WhatsApp API、mock Google 翻译 API 和 mock OpenAI 兼容接口，覆盖登录、收消息、分配权限、客服会话可见范围、SSE 推送过滤、文本回复、出站图片/文件、媒体代理、WhatsApp webhook 验签与回复、WhatsApp 个人号扫码/私聊收发/退出（使用假 socket）、管理员渠道凭据保存/清除、Google 翻译识别与出站翻译、多免费翻译通道切换、AI 权限与自动回复/建议/仅首次模式、已读/未读与 WhatsApp 回执、自动分配与接待上限、SLA 统计、CSV 导出、快捷回复、客户标签/备注、搜索、CSRF、角色校验和最后管理员保护，以及 Snapchat 渠道的入站去重、出站回复、账号绑定与数据库迁移（使用假浏览器），不需要真实平台凭据。
 
 ## 后续路线
 

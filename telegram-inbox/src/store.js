@@ -17,6 +17,7 @@ const CONVERSATION_SELECT = `
          a.label AS account_label,
          a.owner_id AS account_owner_id,
          a.display_name AS account_display_name,
+         a.shared AS account_shared,
          ao.display_name AS account_owner_name
   FROM conversations c
   LEFT JOIN users u ON u.id = c.assignee_id
@@ -36,16 +37,11 @@ function getConversationByChatId(db, chatId) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.telegram_chat_id = ?`).get(String(chatId));
 }
 
-function applyModeFilter(where, params, options) {
-  const mode = options.mode === "personal" ? "personal" : options.mode === "shared" ? "shared" : "all";
-  if (mode === "shared") {
-    where.push("c.account_id IS NULL");
-  } else if (mode === "personal") {
-    where.push("c.account_id IS NOT NULL");
-    if (options.isAdmin === false) {
-      where.push("c.account_id IN (SELECT id FROM channel_accounts WHERE owner_id = ?)");
-      params.push(options.userId);
-    }
+function applyAccountFilter(where, params, options) {
+  const accountId = Number(options.accountId);
+  if (Number.isInteger(accountId) && accountId > 0) {
+    where.push("c.account_id = ?");
+    params.push(accountId);
   }
 }
 
@@ -57,7 +53,7 @@ function listConversations(db, options) {
   const where = [];
   const params = [];
 
-  applyModeFilter(where, params, options);
+  applyAccountFilter(where, params, options);
 
   if (options.isAdmin === false) {
     where.push("c.assignee_id = ?");
@@ -106,7 +102,7 @@ function listConversations(db, options) {
 function getConversationCounts(db, options = {}) {
   const where = [];
   const params = [];
-  applyModeFilter(where, params, options);
+  applyAccountFilter(where, params, options);
   if (options.isAdmin === false) {
     where.push("assignee_id = ?");
     params.push(options.userId);
@@ -751,6 +747,7 @@ function getConversationMessagesForExport(db, conversationId) {
 module.exports = {
   CONVERSATION_SELECT,
   escapeLike,
+  applyAccountFilter,
   getConversationById,
   getConversationByChatId,
   listConversations,

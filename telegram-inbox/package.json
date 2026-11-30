@@ -13,6 +13,7 @@
     "test": "node --test",
     "reset-password": "node scripts/reset-password.js",
     "check:telegram": "node scripts/check-telegram.js",
+    "snapchat:login": "node scripts/snapchat-login.js",
     "backup": "node scripts/backup.js"
   },
   "dependencies": {

@@ -107,6 +107,8 @@ function createTelegramUserService({
   const apiHash = String(config.telegramUserApiHash || "").trim();
   const accountId = account?.id || null;
   const ownerId = account?.owner_id ?? account?.ownerId ?? null;
+  // 团队共享账号的会话进入共用收件箱，由管理员或自动分配决定归属
+  const shared = Boolean(account?.shared);
   const sessionPath = account?.session_path || account?.sessionPath || config.telegramUserSessionPath;
   const scopeLabel = account?.label ? `Telegram 个人号（${account.label}）` : "Telegram 个人号";
 
@@ -230,8 +232,8 @@ function createTelegramUserService({
           accountId,
           title,
           username,
-          ownerId,
-          ownerId ? now : null,
+          shared ? null : ownerId,
+          shared || !ownerId ? null : now,
           createdAt,
           messagePreview(content.body),
           now,
@@ -240,7 +242,7 @@ function createTelegramUserService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        if (shared || !accountId) autoAssignConversation(db, conversation.id, config);
         created = true;
       } else {
         db.prepare(

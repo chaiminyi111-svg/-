@@ -3,9 +3,16 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { createWhatsAppWebService, readCreds } = require("./whatsapp-web");
 const { createTelegramUserService, sessionExists } = require("./telegram-user");
+const { createSnapchatService } = require("./snapchat");
 const { nowIso } = require("./util");
 
-const CHANNELS = new Set(["whatsapp_web", "telegram_user"]);
+const CHANNELS = new Set(["whatsapp_web", "telegram_user", "snapchat"]);
+
+const CHANNEL_LABELS = {
+  whatsapp_web: "WhatsApp",
+  telegram_user: "Telegram",
+  snapchat: "Snapchat"
+};
 
 class AccountError extends Error {
   constructor(message, code = "ACCOUNT_ERROR") {
@@ -16,10 +23,19 @@ class AccountError extends Error {
 }
 
 function channelLabel(channel) {
-  return channel === "whatsapp_web" ? "WhatsApp" : channel === "telegram_user" ? "Telegram" : channel;
+  return CHANNEL_LABELS[channel] || channel;
 }
 
-function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory }) {
+function playwrightAvailable() {
+  try {
+    require.resolve("playwright");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory, snapchatFactory }) {
   const services = new Map();
   const accountsDir = config.accountsDir || path.join(config.dataDir || config.root, "accounts");
 
@@ -27,10 +43,20 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return config.personalAccountsEnabled !== false;
   }
 
+  function defaultLabel(channel) {
+    const count = Number(
+      db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE channel = ?").get(channel).c
+    );
+    return `${channelLabel(channel)} ${count + 1} 号`;
+  }
+
   function channelAvailable(channel) {
     if (channel === "whatsapp_web") return Boolean(config.whatsappWebEnabled);
     if (channel === "telegram_user") {
       return Boolean(config.telegramUserEnabled && Number(config.telegramUserApiId) > 0 && config.telegramUserApiHash);
+    }
+    if (channel === "snapchat") {
+      return Boolean(config.snapchatEnabled) && Boolean(snapchatFactory || playwrightAvailable());
     }
     return false;
   }
@@ -42,6 +68,12 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     }
     if (channel === "telegram_user") {
       return "服务器未配置 TELEGRAM_USER_ENABLED / TELEGRAM_USER_API_ID / TELEGRAM_USER_API_HASH，暂时无法绑定 Telegram 个人号";
+    }
+    if (channel === "snapchat") {
+      if (!config.snapchatEnabled) {
+        return "服务器未启用 SNAPCHAT_ENABLED，暂时无法绑定 Snapchat 个人号";
+      }
+      return "服务器未安装 playwright，无法驱动 Snapchat 网页版；请执行 npm i playwright && npx playwright install chromium";
     }
     return "不支持的渠道";
   }
@@ -55,26 +87,19 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).get(id);
   }
 
-  function rowsForUser(user, all = false) {
-    if (all && user?.role === "admin") {
-      return db.prepare(
-        `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
-         FROM channel_accounts a
-         LEFT JOIN users u ON u.id = a.owner_id
-         ORDER BY a.owner_id, a.channel`
-      ).all();
-    }
+  function rowsForUser(user) {
+    if (user?.role !== "admin") return [];
     return db.prepare(
       `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
-       WHERE a.owner_id = ?
-       ORDER BY a.channel`
-    ).all(user.id);
+       ORDER BY a.channel, a.id`
+    ).all();
   }
 
+  // 渠道账号是团队资产，只有管理员能添加、登录和移除
   function canManage(user, row) {
-    return Boolean(row) && (user?.role === "admin" || row.owner_id === user?.id);
+    return Boolean(row) && user?.role === "admin";
   }
 
   function fallbackStatus(row) {
@@ -110,7 +135,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     };
     const service = row.channel === "whatsapp_web"
       ? (whatsappFactory ? whatsappFactory(common) : createWhatsAppWebService(common))
-      : (telegramFactory ? telegramFactory(common) : createTelegramUserService(common));
+      : row.channel === "snapchat"
+        ? (snapchatFactory ? snapchatFactory(common) : createSnapchatService(common))
+        : (telegramFactory ? telegramFactory(common) : createTelegramUserService(common));
     services.set(row.id, service);
     return service;
   }
@@ -133,6 +160,20 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).run(externalId || null, displayName || null, nowIso(), row.id);
   }
 
+  function conversationStats(accountId) {
+    const row = db.prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_count,
+              SUM(CASE WHEN assignee_id IS NULL AND status != 'closed' THEN 1 ELSE 0 END) AS unassigned
+       FROM conversations WHERE account_id = ?`
+    ).get(accountId);
+    return {
+      conversationCount: Number(row?.total || 0),
+      openCount: Number(row?.open_count || 0),
+      unassignedCount: Number(row?.unassigned || 0)
+    };
+  }
+
   function serialize(row, withStatus = true) {
     const service = services.get(row.id);
     const status = withStatus
@@ -148,21 +189,36 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       label: row.label,
       externalId: row.external_id || "",
       displayName: row.display_name || "",
+      shared: true,
       available: channelAvailable(row.channel),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      ...conversationStats(row.id),
       status
     };
   }
 
-  function list(user, options = {}) {
-    return rowsForUser(user, Boolean(options.all)).map(row => serialize(row));
+  function list(user) {
+    return rowsForUser(user).map(row => serialize(row));
   }
 
   function get(user, id) {
     const row = rowById(id);
     if (!canManage(user, row)) return null;
     return serialize(row);
+  }
+
+  function rename(user, id, label) {
+    const row = rowById(id);
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
+    if (!canManage(user, row)) throw new AccountError("没有权限修改该账号", "FORBIDDEN");
+    const next = String(label || "").trim();
+    if (!next || next.length > 60) {
+      throw new AccountError("账号名称需为 1-60 个字符", "INVALID_INPUT");
+    }
+    db.prepare("UPDATE channel_accounts SET label = ?, updated_at = ? WHERE id = ?")
+      .run(next, nowIso(), id);
+    return serialize(rowById(id));
   }
 
   function ensureAccount(user, channel, label) {
@@ -176,32 +232,21 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
     }
 
-    const existing = db.prepare(
-      "SELECT * FROM channel_accounts WHERE channel = ? AND owner_id = ?"
-    ).get(channel, user.id);
-    if (existing) {
-      if (label && label !== existing.label) {
-        db.prepare("UPDATE channel_accounts SET label = ?, updated_at = ? WHERE id = ?")
-          .run(label, nowIso(), existing.id);
-      }
-      return rowById(existing.id);
+    if (user?.role !== "admin") {
+      throw new AccountError("只有管理员可以添加渠道账号", "FORBIDDEN");
     }
 
-    const sessionPath = path.join(
-      accountsDir,
-      channel,
-      `${user.id}-${randomUUID()}`
-    );
+    const sessionPath = path.join(accountsDir, channel, randomUUID());
     fs.mkdirSync(path.dirname(sessionPath), { recursive: true, mode: 0o700 });
     const now = nowIso();
     const result = db.prepare(
       `INSERT INTO channel_accounts
-         (channel, owner_id, label, session_path, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
+         (channel, owner_id, label, session_path, shared, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
     ).run(
       channel,
       user.id,
-      String(label || `${channelLabel(channel)} 个人号`).slice(0, 60),
+      String(label || defaultLabel(channel)).slice(0, 60),
       sessionPath,
       now,
       now
@@ -316,6 +361,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     channelHint,
     list,
     get,
+    rename,
     ensureAccount,
     startAll,
     beginLogin,

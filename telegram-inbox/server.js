@@ -58,6 +58,7 @@ async function main() {
     logger.info(`Telegram Bot：${telegram.configured ? "已配置" : "未配置（只能查看已有数据）"}`);
     logger.info(`WhatsApp Cloud API：${whatsapp.configured ? "已配置" : "未配置"}`);
     logger.info(`WhatsApp 个人号：${whatsappWeb.status().enabled ? (whatsappWeb.configured ? "已登录" : "已启用，等待扫码") : "未启用"}`);
+    logger.info(`Snapchat 个人号：${config.snapchatEnabled ? "已启用（需先执行 npm run snapchat:login 完成登录）" : "未启用"}`);
     logger.info(`个人号模式：${accounts.enabled ? "已启用" : "未启用"}`);
     logger.info(`Google 翻译：${translate.configured() ? "已配置" : "未配置"}`);
     logger.info(`AI 自动回复：${ai.configured() ? (ai.status().enabled ? "已启用" : "已配置，总开关关闭") : "未配置"}`);

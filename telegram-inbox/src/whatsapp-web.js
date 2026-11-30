@@ -150,6 +150,8 @@ function createWhatsAppWebService({
   const enabled = Boolean(config.whatsappWebEnabled);
   const accountId = account?.id || null;
   const ownerId = account?.owner_id ?? account?.ownerId ?? null;
+  // 团队共享账号的会话进入共用收件箱，由管理员或自动分配决定归属
+  const shared = Boolean(account?.shared);
   const sessionPath = account?.session_path || account?.sessionPath || config.whatsappWebSessionPath;
   const scopeLabel = account?.label ? `WhatsApp 个人号（${account.label}）` : "WhatsApp 个人号";
 
@@ -511,8 +513,8 @@ function createWhatsAppWebService({
           CHANNEL,
           accountId,
           title,
-          ownerId,
-          ownerId ? now : null,
+          shared ? null : ownerId,
+          shared || !ownerId ? null : now,
           createdAt,
           messagePreview(content.body),
           now,
@@ -521,7 +523,7 @@ function createWhatsAppWebService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        if (shared || !accountId) autoAssignConversation(db, conversation.id, config);
         created = true;
       } else {
         db.prepare(

@@ -1,0 +1,25 @@
+nohup: ignoring input
+[2026-11-30T19:15:25.589Z] INFO 已创建初始管理员：admin
+[2026-11-30T19:15:25.596Z] WARN 未配置 TELEGRAM_BOT_TOKEN，Telegram 接收消息已禁用
+[2026-11-30T19:15:25.600Z] INFO Telegram 客服收件箱已启动：http://0.0.0.0:12000
+[2026-11-30T19:15:25.600Z] INFO 数据库：/workspace/project/-/telegram-inbox/data/inbox.db
+[2026-11-30T19:15:25.600Z] INFO Telegram Bot：未配置（只能查看已有数据）
+[2026-11-30T19:15:25.600Z] INFO WhatsApp Cloud API：未配置
+[2026-11-30T19:15:25.600Z] INFO WhatsApp 个人号：未启用
+[2026-11-30T19:15:25.600Z] INFO Snapchat 个人号：已启用（需先执行 npm run snapchat:login 完成登录）
+[2026-11-30T19:15:25.600Z] INFO 个人号模式：已启用
+[2026-11-30T19:15:25.600Z] INFO Google 翻译：未配置
+[2026-11-30T19:15:25.600Z] INFO AI 自动回复：未配置
+[2026-11-30T19:35:20.513Z] INFO 收到 SIGTERM，正在关闭服务…
+nohup: ignoring input
+[2026-11-30T19:35:21.852Z] WARN 未配置 TELEGRAM_BOT_TOKEN，Telegram 接收消息已禁用
+[2026-11-30T19:35:21.853Z] INFO Snapchat 个人号：未登录，等待管理员执行登录脚本
+[2026-11-30T19:35:21.857Z] INFO Telegram 客服收件箱已启动：http://0.0.0.0:12000
+[2026-11-30T19:35:21.857Z] INFO 数据库：/workspace/project/-/telegram-inbox/data/inbox.db
+[2026-11-30T19:35:21.857Z] INFO Telegram Bot：未配置（只能查看已有数据）
+[2026-11-30T19:35:21.857Z] INFO WhatsApp Cloud API：未配置
+[2026-11-30T19:35:21.858Z] INFO WhatsApp 个人号：未启用
+[2026-11-30T19:35:21.858Z] INFO Snapchat 个人号：已启用（需先执行 npm run snapchat:login 完成登录）
+[2026-11-30T19:35:21.858Z] INFO 个人号模式：已启用
+[2026-11-30T19:35:21.858Z] INFO Google 翻译：未配置
+[2026-11-30T19:35:21.858Z] INFO AI 自动回复：未配置

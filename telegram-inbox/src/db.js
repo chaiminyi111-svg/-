@@ -30,15 +30,15 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS channel_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user')),
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'snapchat')),
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,
   session_path TEXT NOT NULL,
   external_id TEXT,
   display_name TEXT,
+  shared INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (channel, owner_id)
+  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_channel_accounts_owner ON channel_accounts(owner_id);
 
@@ -151,6 +151,9 @@ function openDatabase(dbPath) {
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   migrateUserRoles(db);
+  migrateChannelAccounts(db);
+  ensureColumn(db, "channel_accounts", "shared", "INTEGER NOT NULL DEFAULT 1");
+  migrateAccountsToAdmin(db);
   ensureColumn(db, "conversations", "channel", "TEXT NOT NULL DEFAULT 'telegram'");
   ensureColumn(db, "conversations", "account_id", "INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL");
   ensureColumn(db, "conversations", "notes", "TEXT NOT NULL DEFAULT ''");
@@ -238,6 +241,68 @@ function ensureColumn(db, table, column, definition) {
   }
 }
 
+function migrateChannelAccounts(db) {
+  const table = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_accounts'"
+  ).get();
+  if (!table?.sql) return;
+  const missingChannel = !table.sql.includes("'snapchat'");
+  const singleAccountPerChannel = /UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql);
+  if (!missingChannel && !singleAccountPerChannel) return;
+
+  const hasShared = db.prepare("PRAGMA table_info(channel_accounts)").all()
+    .some(column => column.name === "shared");
+
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.exec("BEGIN IMMEDIATE;");
+    db.exec("DROP TABLE IF EXISTS channel_accounts_migrated;");
+    db.exec(`
+      CREATE TABLE channel_accounts_migrated (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'snapchat')),
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        session_path TEXT NOT NULL,
+        external_id TEXT,
+        display_name TEXT,
+        shared INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    db.exec(`
+      INSERT INTO channel_accounts_migrated
+        (id, channel, owner_id, label, session_path, external_id, display_name, shared, created_at, updated_at)
+      SELECT id, channel, owner_id, label, session_path, external_id, display_name,
+             ${hasShared ? "COALESCE(shared, 1)" : "1"}, created_at, updated_at
+      FROM channel_accounts
+    `);
+    db.exec("DROP TABLE channel_accounts;");
+    db.exec("ALTER TABLE channel_accounts_migrated RENAME TO channel_accounts;");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_owner ON channel_accounts(owner_id);");
+    db.exec("COMMIT;");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK;");
+    } catch {}
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
+function migrateAccountsToAdmin(db) {
+  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
+  if (!admin) return { moved: 0 };
+  const now = nowIso();
+  const result = db.prepare(
+    "UPDATE channel_accounts SET owner_id = ?, updated_at = ? WHERE owner_id != ?"
+  ).run(admin.id, now, admin.id);
+  db.exec("UPDATE channel_accounts SET shared = 1 WHERE shared != 1");
+  return { moved: Number(result.changes || 0) };
+}
+
 function bootstrapAdmin(db, config) {
   const count = db.prepare("SELECT COUNT(*) AS c FROM users").get().c;
   if (Number(count) > 0) return { created: false };
@@ -295,6 +360,7 @@ function setSetting(db, key, value) {
 module.exports = {
   openDatabase,
   bootstrapAdmin,
+  migrateAccountsToAdmin,
   withTransaction,
   audit,
   getSetting,

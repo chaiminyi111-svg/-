@@ -302,8 +302,8 @@ function showInbox() {
   $("#teamBtn").hidden = state.me.role !== "admin";
   $("#adminBtn").hidden = state.me.role !== "admin";
   $("#passwordBtn").hidden = state.me.role === "admin";
-  $("#personalAccountsBtn").hidden = state.me.role === "viewer" || !state.personal.enabled;
-  $("#modeSwitch").hidden = state.me.role === "viewer" || !state.personal.enabled;
+  $("#personalAccountsBtn").hidden = state.me.role !== "admin" || !state.personal.enabled;
+  $("#accountFilterWrap").hidden = state.me.role !== "admin";
   $("#aiBtn").hidden = state.me.role === "viewer";
   applyModeUi();
   applyRoleScope();
@@ -317,12 +317,9 @@ function escapeHtml(value) {
 }
 
 function applyModeUi() {
-  for (const tab of $$(".mode-tab")) {
-    tab.classList.toggle("active", tab.dataset.mode === state.mode);
-  }
-  const personal = state.mode === "personal";
-  $("#personalAccountsBtn").textContent = personal ? "我的个人号" : "个人号";
-  document.body.classList.toggle("personal-mode", personal);
+  $("#personalAccountsBtn").textContent = "渠道账号";
+  $("#accountFilterWrap").hidden = state.me?.role !== "admin";
+  document.body.classList.remove("personal-mode");
 }
 
 function stopPersonalPolling() {
@@ -348,7 +345,7 @@ function setPersonalError(message) {
 }
 
 async function loadPersonalAccounts(options = {}) {
-  if (!state.me || state.me.role === "viewer") return;
+  if (!state.me || state.me.role !== "admin") return;
   if (state.personal.loading) return;
   state.personal.loading = true;
   try {
@@ -357,6 +354,7 @@ async function loadPersonalAccounts(options = {}) {
     state.personal.channels = Array.isArray(data.channels) ? data.channels : [];
     state.personal.accounts = Array.isArray(data.accounts) ? data.accounts : [];
     renderPersonalAccounts();
+    renderAccountFilter();
     if (state.active) {
       renderTelegramState();
     }
@@ -367,9 +365,27 @@ async function loadPersonalAccounts(options = {}) {
   }
 }
 
-function personalStatusText(channel, account) {
+function renderAccountFilter() {
+  const select = $("#accountFilter");
+  if (!select) return;
+  const current = state.filters.accountId || "";
+  const options = ['<option value="">全部渠道账号</option>'];
+  for (const account of state.personal.accounts) {
+    const online = account.status?.running ? " · 在线" : "";
+    options.push(`<option value="${account.id}">${escapeHtml(`${account.channelLabel} · ${account.label}${online}`)}</option>`);
+  }
+  select.innerHTML = options.join("");
+  if (current && state.personal.accounts.some(item => String(item.id) === String(current))) {
+    select.value = current;
+  } else {
+    state.filters.accountId = "";
+    select.value = "";
+  }
+  $("#accountFilterWrap").hidden = state.me?.role !== "admin" || !state.personal.accounts.length;
+}
+
+function accountStatusText(channel, account) {
   if (!channel.available) return "未启用";
-  if (!account) return "未绑定";
   const status = account.status || {};
   if (status.passwordRequired) return "需要两步验证密码";
   if (status.running) {
@@ -391,59 +407,71 @@ function renderPersonalAccounts() {
   if (wrap.contains(document.activeElement) && document.activeElement?.tagName === "INPUT") return;
   const enabled = state.personal.enabled;
   $("#personalModeNote").textContent = enabled
-    ? "个人号消息只进入你自己的收件箱；管理员可以在「共用收件箱」和「个人号模式」之间切换查看。"
-    : "服务器未启用个人号模式（PERSONAL_ACCOUNTS_ENABLED=false）。";
+    ? "同一个渠道可以挂多个号。客户消息统一进入共用收件箱，由管理员分配给客服，回复自动从收到消息的那个号发出。"
+    : "服务器未启用渠道账号（PERSONAL_ACCOUNTS_ENABLED=false）。";
 
   if (!state.personal.channels.length) {
-    wrap.innerHTML = '<p class="channel-note">个人号服务未启动。</p>';
+    wrap.innerHTML = '<p class="channel-note">渠道账号服务未启动。</p>';
     return;
   }
 
-  const cards = state.personal.channels.map(channel => {
-    const account = state.personal.accounts.find(item => item.channel === channel.channel);
-    const status = account?.status || {};
+  const sections = state.personal.channels.map(channel => {
     const available = Boolean(channel.available) && enabled;
-    const connected = Boolean(status.running);
-    const qr = status.qr
-      ? `<div class="qr-wrap"><img src="${escapeHtml(status.qr)}" alt="${escapeHtml(channel.label)} 登录二维码" width="320" height="320"><p>用手机 ${escapeHtml(channel.label)} 扫描二维码完成登录。</p></div>`
+    const accounts = state.personal.accounts.filter(item => item.channel === channel.channel);
+    const addButton = available
+      ? `<button class="primary" type="button" data-personal-action="bind" data-channel="${channel.channel}">+ 添加一个号</button>`
       : "";
-    const password = status.passwordRequired
-      ? `<form class="channel-form personal-password" data-password-form="${account.id}">
-           <label>两步验证密码${status.passwordHint ? `（提示：${escapeHtml(status.passwordHint)}）` : ""}
-             <input type="password" name="password" autocomplete="current-password" required>
-           </label>
-           <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>
-         </form>`
-      : "";
-    const actions = [];
-    if (available) {
-      if (!account) {
-        actions.push(`<button class="primary" type="button" data-personal-action="bind" data-channel="${channel.channel}">绑定并扫码</button>`);
-      } else if (!connected) {
-        actions.push(`<button class="primary" type="button" data-personal-action="login" data-id="${account.id}">${status.loginInProgress ? "刷新二维码" : "扫码登录"}</button>`);
-      }
-      if (account) {
+    const rows = accounts.map(account => {
+      const status = account.status || {};
+      const connected = Boolean(status.running);
+      const isSnapchat = channel.channel === "snapchat";
+      const qr = status.qr
+        ? `<div class="qr-wrap"><img src="${escapeHtml(status.qr)}" alt="${escapeHtml(channel.label)} 登录二维码" width="320" height="320"><p>用手机 ${escapeHtml(channel.label)} 扫描二维码完成登录。</p></div>`
+        : "";
+      const password = status.passwordRequired
+        ? `<form class="channel-form personal-password" data-password-form="${account.id}">
+             <label>两步验证密码${status.passwordHint ? `（提示：${escapeHtml(status.passwordHint)}）` : ""}
+               <input type="password" name="password" autocomplete="current-password" required>
+             </label>
+             <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>
+           </form>`
+        : "";
+      const actions = [];
+      if (available) {
+        if (!connected) {
+          actions.push(`<button class="primary" type="button" data-personal-action="login" data-id="${account.id}">${isSnapchat ? "查看登录说明" : status.loginInProgress ? "刷新二维码" : "扫码登录"}</button>`);
+        } else {
+          actions.push(`<button class="ghost" type="button" data-personal-action="reconnect" data-id="${account.id}">重连</button>`);
+        }
         actions.push(`<button class="ghost" type="button" data-personal-action="logout" data-id="${account.id}">退出登录</button>`);
+        actions.push(`<button class="ghost" type="button" data-personal-action="remove" data-id="${account.id}">删除</button>`);
       }
-    }
+      return `<div class="personal-account-row">
+        <div class="personal-account-head">
+          <strong>${escapeHtml(account.label || "未命名账号")}</strong>
+          <span class="personal-status ${connected ? "on" : ""}">${escapeHtml(accountStatusText(channel, account))}</span>
+        </div>
+        <p class="channel-note">进客户 ${Number(account.conversationCount || 0)} · 待处理 ${Number(account.openCount || 0)} · 未分配 ${Number(account.unassignedCount || 0)}${account.displayName ? ` · ${escapeHtml(account.displayName)}` : ""}</p>
+        ${qr}
+        ${password}
+        <div class="channel-actions">${actions.join("")}</div>
+        ${status.error && !status.running ? `<div class="form-error">${escapeHtml(status.error)}</div>` : ""}
+      </div>`;
+    }).join("");
     return `<section class="personal-card">
       <div class="personal-card-head">
         <div>
-          <strong>${escapeHtml(channel.label)} 个人号</strong>
-          <span class="personal-status ${connected ? "on" : ""}">${escapeHtml(personalStatusText(channel, account))}</span>
+          <strong>${escapeHtml(channel.label)}</strong>
+          <span class="channel-note">${accounts.length} 个号</span>
         </div>
-        <span class="channel-dot ${connected ? "on" : "off"}" aria-hidden="true"></span>
+        ${addButton}
       </div>
-      ${account ? `<p class="channel-note">账号：${escapeHtml(account.label || "我的个人号")}${account.displayName ? ` · ${escapeHtml(account.displayName)}` : ""}</p>` : ""}
       ${!channel.available ? `<p class="channel-note">${escapeHtml(channel.hint || "")}</p>` : ""}
-      ${qr}
-      ${password}
-      <div class="channel-actions">${actions.join("")}</div>
-      ${status.error && !status.running ? `<div class="form-error">${escapeHtml(status.error)}</div>` : ""}
+      ${rows || '<p class="channel-note">还没有绑定账号。</p>'}
     </section>`;
   });
 
-  const html = cards.join("");
+  const html = sections.join("");
   if (wrap._renderedHtml === html) return;
   wrap.innerHTML = html;
   wrap._renderedHtml = html;
@@ -461,13 +489,15 @@ async function personalBind(channel) {
   try {
     const data = await api("/api/accounts", {
       method: "POST",
-      body: { channel, label: `${state.me.displayName} 的${channel === "whatsapp_web" ? "WhatsApp" : "Telegram"}` }
+      body: { channel }
     });
-    await api(`/api/accounts/${data.account.id}/login`, { method: "POST" });
     await loadPersonalAccounts();
     startPersonalPolling();
+    await api(`/api/accounts/${data.account.id}/login`, { method: "POST" });
+    await loadPersonalAccounts();
   } catch (error) {
     setPersonalError(error.message);
+    await loadPersonalAccounts();
   }
 }
 
@@ -487,7 +517,29 @@ async function personalLogout(id) {
   try {
     await api(`/api/accounts/${id}/logout`, { method: "POST" });
     await loadPersonalAccounts();
-    if (state.mode === "personal") await loadConversations();
+  } catch (error) {
+    setPersonalError(error.message);
+  }
+}
+
+async function personalReconnect(id) {
+  setPersonalError("");
+  try {
+    await api(`/api/accounts/${id}/reconnect`, { method: "POST" });
+    await loadPersonalAccounts();
+  } catch (error) {
+    setPersonalError(error.message);
+    await loadPersonalAccounts();
+  }
+}
+
+async function personalRemove(id) {
+  setPersonalError("");
+  if (!window.confirm("删除这个账号？登录状态会被清除；已有会话记录的账号不能删除。")) return;
+  try {
+    await api(`/api/accounts/${id}`, { method: "DELETE" });
+    await loadPersonalAccounts();
+    await loadConversations();
   } catch (error) {
     setPersonalError(error.message);
   }
@@ -507,29 +559,6 @@ async function personalPassword(id, password) {
   }
 }
 
-async function switchMode(mode) {
-  if (mode !== "shared" && mode !== "personal") return;
-  if (state.mode === mode) return;
-  if (mode === "personal" && !state.personal.enabled) {
-    showToast("服务器未启用个人号模式", "error");
-    return;
-  }
-  state.mode = mode;
-  state.activeId = null;
-  state.active = null;
-  state.messages = [];
-  document.body.classList.remove("mobile-chat-open");
-  applyModeUi();
-  renderChatHeader();
-  renderMessages();
-  await loadConversations();
-  await loadPersonalAccounts({ silent: true });
-  if (mode === "personal") {
-    const hasAccounts = state.personal.accounts.length > 0;
-    if (!hasAccounts) showToast("还没有绑定个人号，点击「我的个人号」扫码绑定", "error");
-  }
-}
-
 async function logout() {
   try {
     await api("/api/auth/logout", { method: "POST" });
@@ -546,7 +575,7 @@ function showLogin() {
   state.messages = [];
   state.conversations = [];
   state.counts = {};
-  state.filters = { scope: "all", status: "open", q: "" };
+  state.filters = { scope: "all", status: "open", q: "", accountId: "" };
   state.aiSuggestion = null;
   state.aiPrefs = null;
   state.sending = false;
@@ -558,7 +587,6 @@ function showLogin() {
   $("#channelsModal").hidden = true;
   $("#personalModal").hidden = true;
   stopPersonalPolling();
-  state.mode = "shared";
   $("#teamModal").hidden = true;
   $("#adminModal").hidden = true;
   $("#passwordModal").hidden = true;
@@ -628,10 +656,10 @@ async function loadConversations(options = {}) {
   const params = new URLSearchParams({
     scope: state.filters.scope,
     status: state.filters.status,
-    mode: state.mode,
     limit: "50"
   });
   if (state.filters.q) params.set("q", state.filters.q);
+  if (state.filters.accountId) params.set("accountId", state.filters.accountId);
 
   try {
     const data = await api(`/api/conversations?${params.toString()}`);
@@ -671,14 +699,11 @@ function renderCounts() {
 
   const total = state.counts.all ?? 0;
   const open = state.counts.open ?? 0;
-  const modeLabel = state.mode === "personal" ? "个人号" : "共用";
   $("#inboxSubtitle").textContent = total
     ? (state.me.role === "admin"
-      ? `${modeLabel} · ${total} 个会话 · ${open} 个待处理`
-      : `${modeLabel} · ${total} 个分配给我的会话 · ${open} 个待处理`)
-    : (state.mode === "personal"
-      ? "还没有个人号会话，扫码绑定后客户消息会出现在这里"
-      : (state.me.role === "admin" ? "Telegram 私聊与群聊" : "暂无分配给我的会话"));
+      ? `${total} 个会话 · ${open} 个待处理`
+      : `${total} 个分配给我的会话 · ${open} 个待处理`)
+    : (state.me.role === "admin" ? "Telegram · WhatsApp · 渠道账号" : "暂无分配给我的会话");
 }
 
 function conversationTime(iso) {
@@ -704,13 +729,11 @@ function renderConversationList() {
     $("#listEmpty").hidden = false;
     $("#listEmptyText").textContent = state.filters.q
       ? "没有找到匹配的会话，试试其他关键词。"
-      : state.mode === "personal"
-        ? "还没有个人号会话。点击「个人号」绑定自己的 WhatsApp 或 Telegram，客户消息会出现在这里。"
-        : state.me.role === "agent"
-          ? "管理员分配会话后，会显示在这里。"
-          : (state.telegramConfigured || state.whatsappConfigured || state.whatsappWebConfigured)
-            ? "在 Telegram 或 WhatsApp 里给客户发一条消息，就会出现在这里。"
-            : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在「渠道」中扫码登录 WhatsApp 个人号，消息会出现在这里。";
+      : state.me.role === "agent"
+        ? "管理员分配会话后，会显示在这里。"
+        : (state.telegramConfigured || state.whatsappConfigured || state.whatsappWebConfigured || state.personal.enabled)
+          ? "在 Telegram 或 WhatsApp 里给客户发一条消息，就会出现在这里。"
+          : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在「渠道账号」中添加个人号，消息会出现在这里。";
     updateDocumentTitle();
     return;
   }
@@ -750,22 +773,19 @@ function renderConversationList() {
     meta.className = "conversation-meta";
     const channel = document.createElement("span");
     channel.className = "channel-chip " + (conversation.channel || "telegram");
+    const chipPrefix = conversation.channel === "whatsapp_web"
+      ? "WA"
+      : conversation.channel === "snapchat" ? "SC" : "TG";
     channel.textContent = conversation.accountId
-      ? (conversation.channel === "whatsapp_web" ? "WA·个人" : "TG·个人")
+      ? `${chipPrefix}·${conversation.accountLabel || "号"}`
       : conversation.channel === "whatsapp"
         ? "WA"
-        : conversation.channel === "whatsapp_web" ? "WAW" : "TG";
+        : conversation.channel === "whatsapp_web" ? "WAW"
+          : conversation.channel === "snapchat" ? "SC" : "TG";
     channel.title = conversation.accountId
       ? `${channelLabel(conversation.channel)} · ${conversation.accountLabel || conversation.accountName || "个人号"}`
       : channelLabel(conversation.channel);
     meta.appendChild(channel);
-    if (conversation.accountId && state.me.role === "admin" && conversation.accountOwnerName) {
-      const owner = document.createElement("span");
-      owner.className = "assignee-chip";
-      owner.textContent = conversation.accountOwnerName;
-      owner.title = "个人号所属员工";
-      meta.appendChild(owner);
-    }
     if (conversation.assigneeName) {
       const assignee = document.createElement("span");
       assignee.className = "assignee-chip";
@@ -1297,6 +1317,7 @@ function channelLabel(channel) {
   if (channel === "whatsapp") return "WhatsApp";
   if (channel === "whatsapp_web") return "WhatsApp 个人号";
   if (channel === "telegram_user") return "Telegram 个人号";
+  if (channel === "snapchat") return "Snapchat 个人号";
   return "Telegram";
 }
 
@@ -1318,7 +1339,9 @@ function renderTelegramState() {
   $("#telegramWarning").hidden = configured;
   $("#setupHint").hidden = configured;
   $("#telegramWarning").textContent = state.active?.accountId
-    ? "该个人号未登录或连接已断开，当前只能查看本地数据。请到「个人号」中重新扫码。"
+    ? (state.active?.channel === "snapchat"
+        ? "该 Snapchat 个人号未登录或连接已断开，当前只能查看本地数据。请到「个人号」中查看登录说明。"
+        : "该个人号未登录或连接已断开，当前只能查看本地数据。请到「个人号」中重新扫码。")
     : channel === "whatsapp"
       ? "未配置 WhatsApp 凭据，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中配置。"
       : channel === "whatsapp_web"
@@ -1482,22 +1505,6 @@ function stopFallbackPolling() {
 
 function handleRealtime(event) {
   if (!event || !event.type) return;
-
-  if (event.conversation) {
-    const eventMode = event.conversation.accountId ? "personal" : "shared";
-    if (eventMode !== state.mode) {
-      if (state.activeId === event.conversation.id) {
-        state.threadToken += 1;
-        state.activeId = null;
-        state.active = null;
-        state.messages = [];
-        renderChatHeader();
-        renderMessages();
-      }
-      scheduleRefresh();
-      return;
-    }
-  }
 
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
@@ -3983,7 +3990,7 @@ function renderAdminDiagnostics() {
         const row = document.createElement("div");
         row.className = "admin-account-item";
         const title = document.createElement("strong");
-        title.textContent = `${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} · ${account.ownerName || account.label}`;
+        title.textContent = `${channelLabel(account.channel)} · ${account.ownerName || account.label}`;
         const status = document.createElement("div");
         status.textContent = `${account.displayName || account.label || ""} · ${account.status?.running ? "在线" : "离线"}`;
         if (account.status?.error) {
@@ -4275,9 +4282,6 @@ function bindEvents() {
     $("#passwordForm").reset();
   });
 
-  $$(".mode-tab").forEach(tab => {
-    tab.addEventListener("click", () => switchMode(tab.dataset.mode));
-  });
 
   $("#personalAccountsBtn").addEventListener("click", openPersonalModal);
   $("#personalClose").addEventListener("click", () => {
@@ -4300,6 +4304,10 @@ function bindEvents() {
       personalLogin(Number(button.dataset.id));
     } else if (action === "logout") {
       personalLogout(Number(button.dataset.id));
+    } else if (action === "reconnect") {
+      personalReconnect(Number(button.dataset.id));
+    } else if (action === "remove") {
+      personalRemove(Number(button.dataset.id));
     }
   });
   $("#personalAccountsList").addEventListener("submit", event => {
@@ -4315,6 +4323,11 @@ function bindEvents() {
     if (state.activeId) await refreshActiveThread();
     await loadSidebarStats();
     showToast("已刷新", "success");
+  });
+
+  $("#accountFilter").addEventListener("change", event => {
+    state.filters.accountId = event.target.value;
+    loadConversations();
   });
 
   $("#searchInput").addEventListener("input", event => {

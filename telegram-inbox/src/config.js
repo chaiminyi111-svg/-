@@ -50,6 +50,14 @@ const config = {
   telegramUserSessionPath: path.resolve(
     process.env.TELEGRAM_USER_SESSION_PATH || path.join(dataDir, "telegram-user")
   ),
+  snapchatEnabled: readBool("SNAPCHAT_ENABLED", false),
+  snapchatHeadless: readBool("SNAPCHAT_HEADLESS", true),
+  snapchatPollIntervalMs: Math.max(readInt("SNAPCHAT_POLL_INTERVAL_MS", 5000), 2000),
+  snapchatSessionPath: path.resolve(
+    process.env.SNAPCHAT_SESSION_PATH || path.join(dataDir, "snapchat")
+  ),
+  snapchatBrowserExecutable: (process.env.SNAPCHAT_BROWSER_EXECUTABLE || "").trim(),
+  snapchatSelectors: (process.env.SNAPCHAT_SELECTORS || "").trim(),
   googleTranslateApiKey: (process.env.GOOGLE_TRANSLATE_API_KEY || "").trim(),
   googleTranslateApiBase: (process.env.GOOGLE_TRANSLATE_API_BASE || "https://translation.googleapis.com").replace(/\/+$/, ""),
   googleTranslateWebApiBase: (process.env.GOOGLE_TRANSLATE_WEB_API_BASE || "https://translate.googleapis.com").replace(/\/+$/, ""),

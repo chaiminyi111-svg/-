@@ -161,6 +161,7 @@ function toConversationSummary(row) {
     accountName: row.account_display_name || "",
     accountOwnerId: row.account_owner_id || null,
     accountOwnerName: row.account_owner_name || "",
+    accountShared: Boolean(row.account_shared),
     chatType: row.chat_type,
     title: row.title,
     username: row.username || "",
