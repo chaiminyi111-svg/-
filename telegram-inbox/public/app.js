@@ -368,6 +368,7 @@ function showLogin() {
   state.tickets.items = [];
   state.tickets.total = 0;
   state.tickets.counts = {};
+  updateTaskbarBadge(0);
   state.tickets.summary = null;
   state.tickets.activeId = null;
   state.tickets.active = null;
@@ -649,11 +650,18 @@ function updateConversationSelection() {
   });
 }
 
+function updateTaskbarBadge(unread) {
+  try {
+    window.ailisDesktop?.setUnreadCount?.(unread);
+  } catch {}
+}
+
 function updateDocumentTitle() {
   const unread = state.conversations.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
   document.title = unread
     ? `(${unread}) 聚合客服台 · 统一收件箱`
     : "聚合客服台 · 统一收件箱";
+  updateTaskbarBadge(unread);
 }
 
 function upsertConversation(conversation) {
@@ -1438,46 +1446,105 @@ function stopFallbackPolling() {
 }
 
 const SOUND_PREF_KEY = "ailis.notificationSound";
-let notificationAudio = null;
+const SOUND_ID_KEY = "ailis.notificationSoundId";
+const SOUND_OPTIONS = [
+  { id: "chime", name: "叮咚", desc: "经典双音，清楚不刺耳", file: "/sounds/chime.wav", icon: "♪" },
+  { id: "bright", name: "清脆", desc: "高音三连，忙碌时更明显", file: "/sounds/bright.wav", icon: "♫" },
+  { id: "soft", name: "柔和", desc: "低音轻提示，安静环境更合适", file: "/sounds/soft.wav", icon: "♩" },
+  { id: "off", name: "关闭", desc: "不播放提示音", file: "", icon: "✕" }
+];
+const notificationAudios = new Map();
+
+function notificationSoundId() {
+  try {
+    const saved = localStorage.getItem(SOUND_ID_KEY);
+    if (saved && SOUND_OPTIONS.some(option => option.id === saved)) return saved;
+    if (localStorage.getItem(SOUND_PREF_KEY) === "off") return "off";
+  } catch {}
+  return "chime";
+}
+
+function notificationSoundOption(id = notificationSoundId()) {
+  return SOUND_OPTIONS.find(option => option.id === id) || SOUND_OPTIONS[0];
+}
 
 function notificationSoundEnabled() {
-  try {
-    return localStorage.getItem(SOUND_PREF_KEY) !== "off";
-  } catch {
-    return true;
-  }
+  return notificationSoundId() !== "off";
 }
 
 function updateSoundButton() {
   const button = $("#soundBtn");
   if (!button) return;
-  const enabled = notificationSoundEnabled();
-  button.textContent = enabled ? "声音" : "静音";
-  button.title = enabled ? "新消息提示音已开启" : "新消息提示音已关闭";
-  button.classList.toggle("notify-on", enabled);
+  const option = notificationSoundOption();
+  button.textContent = option.id === "off" ? "静音" : option.name;
+  button.title = option.id === "off" ? "新消息提示音已关闭" : `新消息提示音：${option.name}`;
+  button.classList.toggle("notify-on", option.id !== "off");
 }
 
-function playNotificationSound() {
-  if (!notificationSoundEnabled()) return;
+function playNotificationSound(id = notificationSoundId()) {
+  const option = notificationSoundOption(id);
+  if (!option.file) return;
   try {
-    if (!notificationAudio) {
-      notificationAudio = new Audio("/notification.wav");
-      notificationAudio.preload = "auto";
-      notificationAudio.volume = 0.7;
+    let audio = notificationAudios.get(option.id);
+    if (!audio) {
+      audio = new Audio(option.file);
+      audio.preload = "auto";
+      audio.volume = 0.7;
+      notificationAudios.set(option.id, audio);
     }
-    notificationAudio.currentTime = 0;
-    notificationAudio.play().catch(() => {});
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
   } catch {}
 }
 
-function toggleNotificationSound() {
-  const enabled = !notificationSoundEnabled();
+function setNotificationSound(id) {
+  const option = notificationSoundOption(id);
   try {
-    localStorage.setItem(SOUND_PREF_KEY, enabled ? "on" : "off");
+    localStorage.setItem(SOUND_ID_KEY, option.id);
+    localStorage.setItem(SOUND_PREF_KEY, option.id === "off" ? "off" : "on");
   } catch {}
   updateSoundButton();
-  if (enabled) playNotificationSound();
-  showToast(enabled ? "新消息提示音已开启" : "新消息提示音已关闭", "success");
+  renderSoundGrid();
+  if (option.id !== "off") playNotificationSound(option.id);
+  showToast(option.id === "off" ? "新消息提示音已关闭" : `提示音已切换为${option.name}`, "success");
+}
+
+function renderSoundGrid() {
+  const grid = $("#soundGrid");
+  if (!grid) return;
+  grid.replaceChildren();
+  const active = notificationSoundId();
+  for (const option of SOUND_OPTIONS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "theme-option" + (option.id === active ? " active" : "");
+    button.setAttribute("aria-pressed", String(option.id === active));
+
+    const swatch = document.createElement("span");
+    swatch.className = "theme-swatch sound-swatch";
+    swatch.textContent = option.icon;
+
+    const copy = document.createElement("span");
+    copy.className = "theme-copy";
+    const name = document.createElement("strong");
+    name.textContent = option.name;
+    const desc = document.createElement("small");
+    desc.textContent = option.desc;
+    copy.append(name, desc);
+
+    const check = document.createElement("span");
+    check.className = "theme-check";
+    check.textContent = option.id === active ? "✓" : "";
+
+    button.append(swatch, copy, check);
+    button.addEventListener("click", () => setNotificationSound(option.id));
+    grid.appendChild(button);
+  }
+}
+
+function openSoundModal() {
+  renderSoundGrid();
+  $("#soundModal").hidden = false;
 }
 
 function flashTaskbar() {
@@ -5600,7 +5667,7 @@ function bindEvents() {
 
   $("#logoutBtn").addEventListener("click", logout);
   $("#notificationsBtn").addEventListener("click", requestNotificationPermission);
-  $("#soundBtn").addEventListener("click", toggleNotificationSound);
+  $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
   $("#viewerShareRefresh").addEventListener("click", loadViewerShareCards);
@@ -5762,6 +5829,7 @@ function bindEvents() {
     openAppearanceModal();
   });
   $("#appearanceClose").addEventListener("click", () => { $("#appearanceModal").hidden = true; });
+  $("#soundClose").addEventListener("click", () => { $("#soundModal").hidden = true; });
 
   $("#channelsBtn").addEventListener("click", openChannelsModal);
   $("#channelsClose").addEventListener("click", () => {
@@ -6038,6 +6106,7 @@ function bindEvents() {
       $("#cannedModal").hidden = true;
       $("#statsModal").hidden = true;
       $("#appearanceModal").hidden = true;
+      $("#soundModal").hidden = true;
     }
   });
 

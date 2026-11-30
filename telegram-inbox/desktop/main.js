@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
@@ -6,6 +6,7 @@ const { createHash } = require("node:crypto");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { isNewerVersion, resolveUpdateUrl } = require("./update");
+const { createBadgePng } = require("./badge");
 
 const APP_URL = String(process.env.AILIS_APP_URL || "https://ailis.cc.cd/app").trim();
 const APP_ORIGIN = new URL(APP_URL).origin;
@@ -117,6 +118,23 @@ function createWindow() {
   win.loadURL(APP_URL);
   mainWindow = win;
   return win;
+}
+
+const badgeCache = new Map();
+
+function applyUnreadBadge(count) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const unread = Math.max(0, Math.floor(Number(count) || 0));
+  if (unread <= 0) {
+    mainWindow.setOverlayIcon(null, "");
+    return;
+  }
+  let image = badgeCache.get(unread);
+  if (!image) {
+    image = nativeImage.createFromBuffer(createBadgePng(unread));
+    badgeCache.set(unread, image);
+  }
+  mainWindow.setOverlayIcon(image, `${unread} 条未读消息`);
 }
 
 function showWindow() {
@@ -330,6 +348,7 @@ if (!gotLock) {
         mainWindow.flashFrame(true);
       }
     });
+    ipcMain.on("ailis:unread-count", (_event, count) => applyUnreadBadge(count));
 
     const appSession = session.fromPartition(PARTITION);
     appSession.setPermissionRequestHandler((_contents, permission, callback) => {

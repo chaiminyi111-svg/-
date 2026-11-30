@@ -661,11 +661,13 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.match(await response.text(), /下载 Windows 版/);
   });
 
-  await t.test("notification sound is public", async () => {
-    const response = await fetch(base + "/notification.wav");
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get("content-type") || "", /audio/);
-    assert.ok((await response.arrayBuffer()).byteLength > 1000);
+  await t.test("notification sounds are public", async () => {
+    for (const file of ["/notification.wav", "/sounds/chime.wav", "/sounds/bright.wav", "/sounds/soft.wav"]) {
+      const response = await fetch(base + file);
+      assert.equal(response.status, 200, file);
+      assert.match(response.headers.get("content-type") || "", /audio/, file);
+      assert.ok((await response.arrayBuffer()).byteLength > 1000, file);
+    }
   });
 
   await t.test("admin can generate and share one-tap channel cards", async () => {
