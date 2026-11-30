@@ -2309,6 +2309,19 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.sendFile(path.join(config.root, "public", "index.html"));
   });
 
+  app.get(["/download", "/download/"], (req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(path.join(config.root, "public", "download.html"));
+  });
+
+  app.get("/downloads/ailis-agent-win-x64-1.0.0.zip", (req, res) => {
+    const localFile = path.join(config.root, "public", "downloads", "ailis-agent-win-x64-1.0.0.zip");
+    if (fs.existsSync(localFile)) return res.download(localFile);
+    const releaseUrl = process.env.DESKTOP_DOWNLOAD_URL
+      || "https://github.com/chaiminyi111-svg/-/releases/download/desktop-v1.0.0/ailis-agent-win-x64-1.0.0.zip";
+    res.redirect(302, releaseUrl);
+  });
+
   app.get("/index.html", (req, res) => {
     res.redirect(302, "/app");
   });

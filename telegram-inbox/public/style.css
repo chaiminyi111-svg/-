@@ -2720,6 +2720,7 @@ code { background: var(--ui-code-bg); border-color: var(--ui-line); color: var(-
   font-weight: 700;
 }
 .link-button:hover { text-decoration: underline; }
+a.link-button { text-decoration: none; }
 
 label { color: var(--ui-label); }
 input, select, textarea {
