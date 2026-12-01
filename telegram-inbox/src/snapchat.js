@@ -1,0 +1,745 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { withTransaction } = require("./db");
+const { getConversationById } = require("./store");
+const { autoAssignConversation } = require("./assignment");
+const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
+
+const CHANNEL = "snapchat";
+const STATE_FILE = "storage-state.json";
+const DEFAULT_POLL_MS = 5000;
+const RECONNECT_DELAY_MS = 15000;
+
+// Snapchat Web 是 React 单页应用，DOM 会随版本变化。默认选择器尽量宽松，
+// 页面改版时用 SNAPCHAT_SELECTORS 覆盖这个对象即可，不用改下面的业务逻辑。
+const DEFAULT_SELECTORS = {
+  conversationList: '[data-testid="conversation-list"], [aria-label="Conversations"], [role="list"]',
+  conversationItem: '[data-testid="conversation-item"], [data-conversation-id], [role="listitem"]',
+  conversationTitle: '[data-testid="conversation-title"], [class*="title"]',
+  messageItem: '[data-testid="message-item"], [data-message-id], [data-direction]',
+  messageText: '[data-testid="message-text"], [class*="message"]',
+  composer: '[contenteditable="true"][role="textbox"], textarea[placeholder], [data-testid="chat-input"]'
+};
+
+class SnapchatError extends Error {
+  constructor(message, code = "SNAPCHAT_ERROR") {
+    super(message);
+    this.name = "SnapchatError";
+    this.code = code;
+  }
+}
+
+function loadPlaywright() {
+  try {
+    return require("playwright");
+  } catch {
+    throw new SnapchatError(
+      "服务器未安装 playwright，无法驱动 Snapchat 网页版；请在服务器执行 npm i --no-save playwright 并准备 chromium",
+      "NOT_CONFIGURED"
+    );
+  }
+}
+
+function parseSelectors(raw) {
+  if (!raw) return { ...DEFAULT_SELECTORS };
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (parsed && typeof parsed === "object") return { ...DEFAULT_SELECTORS, ...parsed };
+  } catch {}
+  return { ...DEFAULT_SELECTORS };
+}
+
+function statePath(sessionPath) {
+  return path.join(sessionPath, STATE_FILE);
+}
+
+function readSessionState(sessionPath) {
+  try {
+    const raw = fs.readFileSync(statePath(sessionPath), "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionState(sessionPath, state) {
+  fs.mkdirSync(sessionPath, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(statePath(sessionPath), JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
+function clearSessionState(sessionPath) {
+  try {
+    fs.rmSync(statePath(sessionPath), { force: true });
+  } catch {}
+}
+
+// 上传的 Playwright storageState 至少要有 cookies，否则一定是空文件或抓错了内容
+function normalizeSessionState(input) {
+  let state = input;
+  if (typeof state === "string") {
+    try {
+      state = JSON.parse(state);
+    } catch {
+      throw new SnapchatError("登录状态文件不是合法的 JSON", "INVALID_INPUT");
+    }
+  }
+  if (!state || typeof state !== "object") {
+    throw new SnapchatError("登录状态文件内容为空", "INVALID_INPUT");
+  }
+  const cookies = Array.isArray(state.cookies) ? state.cookies : [];
+  if (!cookies.length) {
+    throw new SnapchatError("登录状态文件里没有 cookies，可能没有登录成功", "INVALID_INPUT");
+  }
+  if (cookies.length > 2000) {
+    throw new SnapchatError("登录状态文件异常（cookies 过多）", "INVALID_INPUT");
+  }
+  return { cookies, origins: Array.isArray(state.origins) ? state.origins : [] };
+}
+
+function chatKeyFor(accountId, remoteId) {
+  return `snapchat:${accountId}:${remoteId}`;
+}
+
+function remoteIdFromChatKey(chatKey, accountId) {
+  const raw = String(chatKey || "");
+  const prefix = accountId ? `snapchat:${accountId}:` : "snapchat:";
+  return raw.startsWith(prefix) ? raw.slice(prefix.length) : raw.replace(/^snapchat:/, "");
+}
+
+function stableMessageId(direction, createdAt, body) {
+  return "snap-" + crypto
+    .createHash("sha1")
+    .update(`${direction}|${createdAt}|${body}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+function createPlaywrightBrowser({ sessionPath, config, logger }) {
+  const selectors = parseSelectors(config?.snapchatSelectors);
+  const headless = config?.snapchatHeadless !== false;
+  const executablePath = config?.snapchatBrowserExecutable || undefined;
+
+  let browser = null;
+  let context = null;
+  let page = null;
+
+  async function open() {
+    const { chromium } = loadPlaywright();
+    const state = readSessionState(sessionPath);
+    if (!state) {
+      throw new SnapchatError("还没有上传 Snapchat 登录状态，请先在本机登录并上传 storage-state.json", "NOT_CONFIGURED");
+    }
+    browser = await chromium.launch({
+      headless,
+      executablePath,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"]
+    });
+    context = await browser.newContext({
+      storageState: normalizeSessionState(state),
+      viewport: { width: 1280, height: 900 }
+    });
+    context.setDefaultTimeout(30000);
+    page = await context.newPage();
+    await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(3000);
+    return page;
+  }
+
+  async function isLoggedIn() {
+    if (!page) return false;
+    if (/\/login|\/accounts\/login/i.test(page.url())) return false;
+    for (const selector of [selectors.composer, selectors.conversationItem]) {
+      if (await page.$(selector)) return true;
+    }
+    return false;
+  }
+
+  async function loggedInAs() {
+    if (!page) return null;
+    try {
+      const name = await page.$eval(
+        '[data-testid="profile-name"], [aria-label="Profile"], [class*="displayName"]',
+        node => (node.textContent || "").trim()
+      );
+      return name ? { name } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function listConversations() {
+    if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
+    await page.waitForSelector(selectors.conversationItem, { timeout: 20000 });
+    const items = await page.$$eval(
+      selectors.conversationItem,
+      (nodes, sels) => nodes.map((node, index) => {
+        const titleNode = sels.conversationTitle ? node.querySelector(sels.conversationTitle) : null;
+        const title = (
+          node.getAttribute("data-title") ||
+          titleNode?.textContent ||
+          node.textContent ||
+          ""
+        ).trim().split("\n")[0];
+        return {
+          id: node.getAttribute("data-conversation-id") || node.getAttribute("data-id") || node.id || `idx-${index}`,
+          title: title || "Snapchat 用户",
+          username: node.getAttribute("data-username") || ""
+        };
+      }),
+      selectors
+    );
+    const seen = new Set();
+    return items.filter(item => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }
+
+  async function openConversation(remoteId) {
+    const escaped = String(remoteId).replace(/"/g, '\\"');
+    const candidates = [
+      `${selectors.conversationItem}[data-conversation-id="${escaped}"]`,
+      `${selectors.conversationItem}[data-id="${escaped}"]`
+    ];
+    for (const selector of candidates) {
+      const handle = await page.$(selector);
+      if (handle) {
+        await handle.click();
+        await page.waitForTimeout(1200);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function fetchMessages(remoteId) {
+    if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
+    const opened = await openConversation(remoteId);
+    if (!opened) return [];
+    await page.waitForSelector(selectors.messageItem, { timeout: 15000 });
+    return page.$$eval(
+      selectors.messageItem,
+      (nodes, sels) => nodes.map((node, index) => {
+        const textNode = sels.messageText ? node.querySelector(sels.messageText) : null;
+        const body = (
+          node.getAttribute("data-text") ||
+          textNode?.textContent ||
+          node.textContent ||
+          ""
+        ).trim();
+        const direction = node.getAttribute("data-direction") ||
+          (String(node.className || "").match(/\b(out|outgoing|sent)\b/i) ? "out" : "in");
+        return {
+          id: node.getAttribute("data-message-id") || node.getAttribute("data-id") || "",
+          direction: direction === "out" ? "out" : "in",
+          body,
+          createdAt: node.getAttribute("data-timestamp") || "",
+          index
+        };
+      }),
+      selectors
+    );
+  }
+
+  async function sendMessage(remoteId, text) {
+    if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
+    const opened = await openConversation(remoteId);
+    if (!opened) throw new SnapchatError("找不到该 Snapchat 会话，可能已被删除", "INVALID_INPUT");
+    const composer = await page.$(selectors.composer);
+    if (!composer) throw new SnapchatError("找不到 Snapchat 输入框，页面结构可能已变化", "INVALID_INPUT");
+    await composer.click();
+    await composer.fill(text);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(800);
+    return { id: `snap-out-${Date.now()}`, createdAt: nowIso() };
+  }
+
+  async function close() {
+    const current = browser;
+    browser = null;
+    context = null;
+    page = null;
+    if (current) {
+      try {
+        await current.close();
+      } catch {}
+    }
+  }
+
+  return { open, isLoggedIn, loggedInAs, listConversations, fetchMessages, sendMessage, close };
+}
+
+function createSnapchatService({
+  db,
+  config,
+  logger,
+  broadcaster,
+  translate,
+  hooks = {},
+  account = null,
+  browserFactory
+}) {
+  const enabled = Boolean(config?.snapchatEnabled);
+  const accountId = account?.id || null;
+  const ownerId = account?.owner_id ?? account?.ownerId ?? null;
+  const sessionPath = account?.session_path || account?.sessionPath || config?.snapchatSessionPath;
+  const scopeLabel = account?.label ? `Snapchat 账号（${account.label}）` : "Snapchat 账号";
+  const pollIntervalMs = Number(config?.snapchatPollIntervalMs) > 0
+    ? Number(config.snapchatPollIntervalMs)
+    : DEFAULT_POLL_MS;
+
+  let browser = null;
+  let connecting = false;
+  let running = false;
+  let me = null;
+  let lastError = null;
+  let loggedOut = false;
+  let stopping = false;
+  let pollTimer = null;
+  let reconnectTimer = null;
+  let polling = false;
+
+  function emit(event) {
+    if (typeof broadcaster === "function") broadcaster(event);
+    else if (broadcaster && typeof broadcaster.broadcast === "function") broadcaster.broadcast(event);
+  }
+
+  function hasState() {
+    return Boolean(sessionPath && readSessionState(sessionPath));
+  }
+
+  function configuredNow() {
+    return enabled && !loggedOut && hasState();
+  }
+
+  function clearPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function clearReconnect() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  function scheduleReconnect() {
+    clearReconnect();
+    if (stopping || !configuredNow()) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect().catch(error => {
+        lastError = error?.message || String(error);
+        logger?.warn("Snapchat 账号重连失败", lastError);
+      });
+    }, RECONNECT_DELAY_MS);
+    reconnectTimer.unref?.();
+  }
+
+  async function connect() {
+    if (!enabled) {
+      throw new SnapchatError("Snapchat 渠道未启用，请设置 SNAPCHAT_ENABLED=true", "NOT_CONFIGURED");
+    }
+    if (browser || connecting) return status();
+    if (!hasState()) {
+      throw new SnapchatError("还没有上传 Snapchat 登录状态，请先在本机登录后上传 storage-state.json", "NOT_CONFIGURED");
+    }
+    connecting = true;
+    stopping = false;
+    clearReconnect();
+
+    try {
+      const factory = browserFactory || createPlaywrightBrowser;
+      browser = await factory({ sessionPath, config, logger, account });
+      await browser.open();
+      const loggedIn = await browser.isLoggedIn();
+      if (!loggedIn) {
+        throw new SnapchatError("Snapchat 网页版登录状态已失效，请在本机重新登录后上传新的 storage-state.json", "NOT_CONFIGURED");
+      }
+      running = true;
+      lastError = null;
+      loggedOut = false;
+      me = (await browser.loggedInAs?.()) || me;
+      startPolling();
+      logger?.info(`${scopeLabel}：已连接${me?.name ? " " + me.name : ""}`);
+      return status();
+    } catch (error) {
+      lastError = error?.message || String(error);
+      running = false;
+      const failed = browser;
+      browser = null;
+      if (failed?.close) {
+        try { await failed.close(); } catch {}
+      }
+      throw error;
+    } finally {
+      connecting = false;
+    }
+  }
+
+  function startPolling() {
+    clearPoll();
+    pollTimer = setInterval(() => {
+      pollOnce().catch(error => {
+        lastError = error?.message || String(error);
+        logger?.warn("Snapchat 账号轮询失败", lastError);
+      });
+    }, pollIntervalMs);
+    pollTimer.unref?.();
+    pollOnce().catch(error => {
+      lastError = error?.message || String(error);
+      logger?.warn("Snapchat 账号首次轮询失败", lastError);
+    });
+  }
+
+  async function pollOnce() {
+    if (!running || !browser || polling) return;
+    polling = true;
+    try {
+      const conversations = await browser.listConversations();
+      for (const conversation of conversations) {
+        const messages = await browser.fetchMessages(conversation.id);
+        for (const message of messages) {
+          try {
+            await ingestMessage(conversation, message);
+          } catch (error) {
+            logger?.warn("Snapchat 账号处理消息失败", error?.message || String(error));
+          }
+        }
+      }
+    } finally {
+      polling = false;
+    }
+  }
+
+  async function ingestMessage(conversation, message) {
+    const body = String(message?.body || "").trim();
+    if (!body) return null;
+    const direction = message.direction === "out" ? "out" : "in";
+    const createdAt = message.createdAt && !Number.isNaN(Date.parse(message.createdAt))
+      ? new Date(message.createdAt).toISOString()
+      : nowIso();
+    const messageId = String(message.id || stableMessageId(direction, createdAt, body));
+    const chatKey = chatKeyFor(accountId, conversation.id);
+    const title = String(conversation.title || conversation.username || "Snapchat 用户").slice(0, 200);
+    const senderName = direction === "out" ? (me?.name || "我") : title;
+
+    let translation = null;
+    if (direction === "in" && translate?.configured?.()) {
+      try {
+        translation = await translate.translateInbound(body);
+      } catch (error) {
+        logger?.warn("Snapchat 账号入站翻译失败", error.message);
+      }
+    }
+
+    const result = withTransaction(db, () => {
+      let row = db.prepare("SELECT * FROM conversations WHERE telegram_chat_id = ?").get(chatKey);
+      let created = false;
+
+      if (!row) {
+        const now = nowIso();
+        db.prepare(
+          `INSERT INTO conversations
+             (telegram_chat_id, channel, account_id, chat_type, title, username, status,
+              assignee_id, assigned_at, last_message_at, last_message_preview, last_message_direction,
+              unread_count, created_at, updated_at)
+           VALUES (?, ?, ?, 'private', ?, ?, 'open', NULL, NULL, ?, ?, ?, 0, ?, ?)`
+        ).run(
+          chatKey,
+          CHANNEL,
+          accountId,
+          title,
+          conversation.username || null,
+          createdAt,
+          messagePreview(body),
+          direction,
+          now,
+          now
+        );
+        row = db.prepare("SELECT * FROM conversations WHERE telegram_chat_id = ?").get(chatKey);
+        autoAssignConversation(db, row.id, config);
+        created = true;
+      } else {
+        db.prepare(
+          "UPDATE conversations SET channel = ?, title = ?, updated_at = ? WHERE id = ?"
+        ).run(CHANNEL, title, nowIso(), row.id);
+      }
+
+      // 自己发出去的回复也会出现在页面里，但拿不到和发送时一致的远端 ID，
+      // 用「方向 + 内容 + 5 分钟窗口」去重，避免同一条回复入库两次。
+      if (direction === "out") {
+        const since = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+        const existing = db.prepare(
+          `SELECT id FROM messages
+           WHERE conversation_id = ? AND direction = 'out' AND body = ? AND created_at >= ?`
+        ).get(row.id, body, since);
+        if (existing) return { conversationId: row.id, created: false, changed: false };
+      }
+
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO messages
+           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+            body, message_type, meta_json, language, translated_body, translation_language, created_at)
+         VALUES (?, ?, ?, NULL, ?, ?, 'text', ?, ?, ?, ?, ?)`
+      ).run(
+        row.id,
+        messageId,
+        direction,
+        senderName,
+        body,
+        JSON.stringify({ via: "snapchat", remoteConversationId: conversation.id }),
+        translation?.language || null,
+        translation?.translatedBody || null,
+        translation?.translationLanguage || null,
+        createdAt
+      );
+
+      const changed = Number(insert.changes) > 0;
+      if (changed) {
+        if (translation?.language) {
+          db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?")
+            .run(translation.language, row.id);
+        }
+        db.prepare(
+          `UPDATE conversations
+           SET last_message_at = ?,
+               last_message_preview = ?,
+               last_message_direction = ?,
+               unread_count = unread_count + ?,
+               status = CASE WHEN ? = 'in' AND status = 'closed' THEN 'open' ELSE status END,
+               updated_at = ?
+           WHERE id = ?`
+        ).run(
+          createdAt,
+          messagePreview(body),
+          direction,
+          direction === "in" ? 1 : 0,
+          direction,
+          nowIso(),
+          row.id
+        );
+      }
+
+      return { conversationId: row.id, created, changed };
+    });
+
+    if (!result.changed) return { ...result, duplicate: true };
+
+    const conversationRow = getConversationById(db, result.conversationId);
+    const messageRow = db.prepare(
+      `SELECT * FROM messages
+       WHERE conversation_id = ? AND telegram_message_id = ? AND direction = ?`
+    ).get(result.conversationId, messageId, direction);
+    const payload = {
+      type: "message.created",
+      conversation: toConversationSummary(conversationRow),
+      message: toPublicMessage(messageRow)
+    };
+    if (result.created) emit({ type: "conversation.created", conversation: payload.conversation });
+    emit(payload);
+    if (direction === "in") {
+      try {
+        await hooks?.onInbound?.({ conversation: payload.conversation, message: payload.message });
+      } catch (error) {
+        logger?.warn("Snapchat 账号入站后置处理失败", error.message);
+      }
+    }
+    return { ...result, conversation: payload.conversation, message: payload.message };
+  }
+
+  async function start() {
+    if (!enabled) return;
+    if (!configuredNow()) {
+      logger?.info("Snapchat 账号：未上传登录状态，等待管理员上传 storage-state.json");
+      return;
+    }
+    try {
+      await connect();
+    } catch (error) {
+      lastError = error?.message || String(error);
+      logger?.warn("Snapchat 账号启动失败", lastError);
+      scheduleReconnect();
+    }
+  }
+
+  // Snapchat 网页版是账号密码登录，没有二维码；登录只能在有界面的机器上做，
+  // 所以这里不做浏览器交互，只提示上传登录状态。
+  async function beginLogin() {
+    if (!enabled) {
+      throw new SnapchatError("Snapchat 渠道未启用，请设置 SNAPCHAT_ENABLED=true", "NOT_CONFIGURED");
+    }
+    throw new SnapchatError(
+      "Snapchat 网页版不支持二维码登录：请在本机执行 npm run snapchat:login 完成登录，再回到这里上传生成的 storage-state.json",
+      "LOGIN_REQUIRED"
+    );
+  }
+
+  async function importSession(state) {
+    if (!enabled) {
+      throw new SnapchatError("Snapchat 渠道未启用，请设置 SNAPCHAT_ENABLED=true", "NOT_CONFIGURED");
+    }
+    const normalized = normalizeSessionState(state);
+    writeSessionState(sessionPath, normalized);
+    loggedOut = false;
+    lastError = null;
+    await stop();
+    return start().then(() => status());
+  }
+
+  async function logout() {
+    stopping = true;
+    clearPoll();
+    clearReconnect();
+    const current = browser;
+    browser = null;
+    running = false;
+    me = null;
+    lastError = null;
+    loggedOut = true;
+    if (current?.close) {
+      try { await current.close(); } catch {}
+    }
+    clearSessionState(sessionPath);
+    return status();
+  }
+
+  async function stop() {
+    stopping = true;
+    clearPoll();
+    clearReconnect();
+    const current = browser;
+    browser = null;
+    running = false;
+    if (current?.close) {
+      try { await current.close(); } catch {}
+    }
+  }
+
+  async function sendReply(conversation, text, user, options = {}) {
+    if (!running || !browser) {
+      throw new SnapchatError("Snapchat 账号未连接，请管理员先上传登录状态并点「重连」", "NOT_CONFIGURED");
+    }
+
+    const remoteId = remoteIdFromChatKey(conversation.telegram_chat_id, accountId);
+    if (!remoteId) throw new SnapchatError("该会话缺少 Snapchat 会话标识", "INVALID_INPUT");
+
+    const prepared = translate?.prepareOutbound
+      ? await translate.prepareOutbound(text, options.targetLanguage, conversation)
+      : { text, language: null, meta: {} };
+    const outboundText = prepared.text;
+    const sent = await browser.sendMessage(remoteId, outboundText);
+    const messageId = String(sent?.id || `snap-out-${Date.now()}`);
+    const createdAt = sent?.createdAt || nowIso();
+    const now = nowIso();
+
+    const rowId = withTransaction(db, () => {
+      const insert = db.prepare(
+        `INSERT INTO messages
+           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+      ).run(
+        conversation.id,
+        messageId,
+        user.id,
+        user.displayName || user.display_name || user.username || "客服",
+        outboundText,
+        JSON.stringify({
+          via: "snapchat",
+          remoteConversationId: remoteId,
+          ...(options.meta || {}),
+          ...prepared.meta
+        }),
+        prepared.language || null,
+        now,
+        createdAt
+      );
+
+      db.prepare(
+        `UPDATE conversations
+         SET last_message_at = ?,
+             last_message_preview = ?,
+             last_message_direction = 'out',
+             first_response_at = COALESCE(first_response_at, ?),
+             updated_at = ?
+         WHERE id = ?`
+      ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
+
+      return Number(insert.lastInsertRowid);
+    });
+
+    const conversationRow = getConversationById(db, conversation.id);
+    const messageRow = db.prepare("SELECT * FROM messages WHERE id = ?").get(rowId);
+    const message = toPublicMessage(messageRow);
+    const summary = toConversationSummary(conversationRow);
+    emit({ type: "message.created", conversation: summary, message });
+    return { message, conversation: summary };
+  }
+
+  async function deleteMessage() {
+    throw new SnapchatError("Snapchat 账号暂不支持撤回消息", "NOT_SUPPORTED");
+  }
+
+  function status() {
+    return {
+      enabled,
+      accountId,
+      ownerId,
+      configured: running || configuredNow(),
+      running,
+      loginInProgress: false,
+      loginRequired: enabled && !hasState(),
+      qr: null,
+      me,
+      error: lastError,
+      passwordRequired: false,
+      passwordHint: ""
+    };
+  }
+
+  return {
+    get configured() {
+      return running || configuredNow();
+    },
+    get running() {
+      return running;
+    },
+    start,
+    stop,
+    connect,
+    beginLogin,
+    importSession,
+    logout,
+    sendReply,
+    deleteMessage,
+    ingestMessage,
+    pollOnce,
+    status
+  };
+}
+
+module.exports = {
+  CHANNEL,
+  DEFAULT_SELECTORS,
+  STATE_FILE,
+  SnapchatError,
+  chatKeyFor,
+  clearSessionState,
+  createPlaywrightBrowser,
+  createSnapchatService,
+  normalizeSessionState,
+  parseSelectors,
+  readSessionState,
+  remoteIdFromChatKey,
+  stableMessageId,
+  statePath,
+  writeSessionState
+};

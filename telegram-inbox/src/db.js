@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS channel_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot')),
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat')),
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,
   session_path TEXT NOT NULL,
@@ -309,7 +309,7 @@ function migrateChannelAccounts(db) {
   const columns = db.prepare("PRAGMA table_info(channel_accounts)").all();
   const hasTokenColumn = columns.some(item => item.name === "credentials_json");
   const needsRebuild = /UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql) ||
-    !table.sql.includes("'telegram_bot'") || !hasTokenColumn;
+    !table.sql.includes("'telegram_bot'") || !table.sql.includes("'snapchat'") || !hasTokenColumn;
   if (!needsRebuild) return;
 
   db.exec("PRAGMA foreign_keys = OFF;");
@@ -319,7 +319,7 @@ function migrateChannelAccounts(db) {
     db.exec(`
       CREATE TABLE channel_accounts_migrated (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot')),
+        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat')),
         owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         label TEXT NOT NULL,
         session_path TEXT NOT NULL,

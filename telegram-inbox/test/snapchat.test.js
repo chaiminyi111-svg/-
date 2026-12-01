@@ -1,0 +1,290 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { openDatabase, bootstrapAdmin } = require("../src/db");
+const { getConversationById } = require("../src/store");
+const { createLogger } = require("../src/util");
+const { createAccountsService } = require("../src/accounts");
+const {
+  chatKeyFor,
+  createSnapchatService,
+  normalizeSessionState,
+  readSessionState,
+  remoteIdFromChatKey,
+  statePath
+} = require("../src/snapchat");
+
+function createFakeBrowser(seed = {}) {
+  const sent = [];
+  const browser = {
+    opened: 0,
+    closed: 0,
+    async open() {
+      browser.opened += 1;
+    },
+    async isLoggedIn() {
+      return seed.loggedIn !== false;
+    },
+    async loggedInAs() {
+      return { name: "Snapchat 小号" };
+    },
+    async listConversations() {
+      return seed.conversations || [];
+    },
+    async fetchMessages(remoteId) {
+      return (seed.messages || []).filter(item => item.remoteId === remoteId);
+    },
+    async sendMessage(remoteId, text) {
+      sent.push({ remoteId, text });
+      return { id: `OUT-${sent.length}`, createdAt: new Date().toISOString() };
+    },
+    async close() {
+      browser.closed += 1;
+    }
+  };
+  return { browser, sent };
+}
+
+function createContext(options = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "snapchat-"));
+  const db = openDatabase(path.join(dir, "inbox.db"));
+  const config = {
+    adminUsername: "admin",
+    adminPassword: "Test-Pass-123",
+    adminDisplayName: "管理员",
+    autoAssign: false,
+    agentMaxActive: 0,
+    dataDir: dir,
+    snapchatEnabled: options.enabled !== false,
+    snapchatPollIntervalMs: 60000
+  };
+  bootstrapAdmin(db, config);
+  const admin = db.prepare("SELECT * FROM users WHERE username = 'admin'").get();
+  const sessionPath = path.join(dir, "accounts", "snapchat", "1");
+  fs.mkdirSync(sessionPath, { recursive: true });
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO channel_accounts (id, channel, owner_id, label, session_path, created_at, updated_at)
+     VALUES (1, 'snapchat', ?, 'Snapchat 一号', ?, ?, ?)`
+  ).run(admin.id, sessionPath, now, now);
+  const account = {
+    id: 1,
+    channel: "snapchat",
+    owner_id: admin.id,
+    label: "Snapchat 一号",
+    session_path: sessionPath
+  };
+  const events = [];
+  const fake = createFakeBrowser(options.seed || {});
+  const service = createSnapchatService({
+    db,
+    config,
+    logger: createLogger("error"),
+    broadcaster: event => events.push(event),
+    translate: null,
+    account,
+    browserFactory: () => fake.browser
+  });
+  return {
+    dir,
+    db,
+    config,
+    admin,
+    account,
+    sessionPath,
+    events,
+    fake,
+    service,
+    cleanup() {
+      try { db.close(); } catch {}
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+function writeState(ctx) {
+  fs.writeFileSync(
+    statePath(ctx.sessionPath),
+    JSON.stringify({
+      cookies: [{ name: "sc_at", value: "x", domain: ".snapchat.com", path: "/" }],
+      origins: []
+    })
+  );
+}
+
+test("chatKey 与远端会话 ID 可以互转", () => {
+  const key = chatKeyFor(7, "conv-abc");
+  assert.equal(key, "snapchat:7:conv-abc");
+  assert.equal(remoteIdFromChatKey(key, 7), "conv-abc");
+});
+
+test("登录状态校验：没有 cookies 直接拒绝", () => {
+  assert.throws(() => normalizeSessionState({ cookies: [] }), /没有 cookies/);
+  assert.throws(() => normalizeSessionState("not-json"), /合法的 JSON/);
+  const ok = normalizeSessionState({ cookies: [{ name: "a", value: "b" }] });
+  assert.equal(ok.cookies.length, 1);
+});
+
+test("未上传登录状态时 status 标记 loginRequired，start 不报错", async () => {
+  const ctx = createContext();
+  try {
+    assert.equal(ctx.service.status().loginRequired, true);
+    await ctx.service.start();
+    assert.equal(ctx.service.running, false);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("入站消息写入会话与消息表，会话归属账号且未分配", async () => {
+  const ctx = createContext();
+  try {
+    writeState(ctx);
+    const result = await ctx.service.ingestMessage(
+      { id: "conv-1", title: "小明" },
+      { id: "m-1", direction: "in", body: "你好", createdAt: new Date().toISOString() }
+    );
+    assert.equal(result.created, true);
+
+    const conversation = getConversationById(ctx.db, result.conversationId);
+    assert.equal(conversation.channel, "snapchat");
+    assert.equal(conversation.account_id, ctx.account.id);
+    assert.equal(conversation.assignee_id, null);
+    assert.equal(conversation.telegram_chat_id, "snapchat:1:conv-1");
+
+    const message = ctx.db.prepare("SELECT * FROM messages WHERE conversation_id = ?").get(conversation.id);
+    assert.equal(message.body, "你好");
+    assert.equal(message.direction, "in");
+    assert.equal(JSON.parse(message.meta_json).via, "snapchat");
+    assert.ok(ctx.events.some(event => event.type === "message.created"));
+    assert.ok(ctx.events.some(event => event.type === "conversation.created"));
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("同一条入站消息不会重复入库", async () => {
+  const ctx = createContext();
+  try {
+    writeState(ctx);
+    const conversation = { id: "conv-2", title: "小红" };
+    const message = { id: "m-2", direction: "in", body: "在吗", createdAt: new Date().toISOString() };
+    await ctx.service.ingestMessage(conversation, message);
+    const second = await ctx.service.ingestMessage(conversation, message);
+    assert.equal(second.duplicate, true);
+    const count = ctx.db.prepare("SELECT COUNT(*) AS c FROM messages").get().c;
+    assert.equal(Number(count), 1);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("轮询会拉取会话消息并入库", async () => {
+  const ctx = createContext({
+    seed: {
+      conversations: [{ id: "conv-3", title: "阿强" }],
+      messages: [{ remoteId: "conv-3", id: "m-3", direction: "in", body: "hello", createdAt: new Date().toISOString() }]
+    }
+  });
+  try {
+    writeState(ctx);
+    await ctx.service.connect();
+    assert.equal(ctx.service.running, true);
+    await ctx.service.pollOnce();
+    const count = ctx.db.prepare("SELECT COUNT(*) AS c FROM messages").get().c;
+    assert.equal(Number(count), 1);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("回复通过 Snapchat 发出并落库", async () => {
+  const ctx = createContext({ seed: { conversations: [{ id: "conv-4", title: "老王" }] } });
+  try {
+    writeState(ctx);
+    await ctx.service.connect();
+    const conversation = {
+      id: 99,
+      channel: "snapchat",
+      account_id: 1,
+      telegram_chat_id: "snapchat:1:conv-4"
+    };
+    ctx.db.prepare(
+      `INSERT INTO conversations (id, telegram_chat_id, channel, account_id, chat_type, title, status, created_at, updated_at)
+       VALUES (99, 'snapchat:1:conv-4', 'snapchat', 1, 'private', '老王', 'open', ?, ?)`
+    ).run(new Date().toISOString(), new Date().toISOString());
+
+    const result = await ctx.service.sendReply(conversation, "收到", { id: ctx.admin.id, display_name: "管理员" });
+    assert.equal(ctx.fake.sent.length, 1);
+    assert.equal(ctx.fake.sent[0].remoteId, "conv-4");
+    assert.equal(result.message.body, "收到");
+    assert.equal(result.message.direction, "out");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("上传登录状态后可以连接，退出登录会清掉状态文件", async () => {
+  const ctx = createContext();
+  try {
+    const status = await ctx.service.importSession({
+      cookies: [{ name: "sc_at", value: "x", domain: ".snapchat.com", path: "/" }]
+    });
+    assert.equal(Boolean(readSessionState(ctx.sessionPath)), true);
+    assert.equal(status.running, true);
+
+    await ctx.service.logout();
+    assert.equal(readSessionState(ctx.sessionPath), null);
+    assert.equal(ctx.service.running, false);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("accounts 服务只允许管理员上传 Snapchat 登录状态", async () => {
+  const ctx = createContext();
+  const db = ctx.db;
+  const accounts = createAccountsService({
+    db,
+    config: ctx.config,
+    logger: createLogger("error"),
+    snapchatFactory: () => ctx.service
+  });
+  try {
+    db.prepare(
+      "INSERT INTO users (username, display_name, password_hash, role, active, created_at, updated_at) VALUES (?, ?, ?, 'agent', 1, ?, ?)"
+    ).run("kf1", "客服一", "x", new Date().toISOString(), new Date().toISOString());
+    const agent = db.prepare("SELECT * FROM users WHERE username = 'kf1'").get();
+
+    await assert.rejects(
+      () => accounts.importSession(agent, 1, { cookies: [{ name: "a", value: "b" }] }),
+      /只有管理员/
+    );
+    const account = await accounts.importSession(ctx.admin, 1, {
+      cookies: [{ name: "a", value: "b", domain: ".snapchat.com", path: "/" }]
+    });
+    assert.equal(account.channel, "snapchat");
+    assert.equal(account.status.running, true);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("SNAPCHAT_ENABLED 关闭时渠道不可用", () => {
+  const ctx = createContext({ enabled: false });
+  try {
+    const accounts = createAccountsService({
+      db: ctx.db,
+      config: ctx.config,
+      logger: createLogger("error"),
+      snapchatFactory: () => ctx.service
+    });
+    assert.equal(accounts.channelAvailable("snapchat"), false);
+    assert.match(accounts.channelHint("snapchat"), /SNAPCHAT_ENABLED/);
+  } finally {
+    ctx.cleanup();
+  }
+});

@@ -388,6 +388,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   function channelNotConfiguredMessage(channel) {
     if (channel === "whatsapp") return "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息";
     if (channel === "whatsapp_web") return "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查";
+    if (channel === "snapchat") return "Snapchat 账号未连接，请管理员在「管理 → 渠道账号」中上传登录状态";
     return "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息";
   }
 
@@ -1432,8 +1433,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       : error?.code === "FORBIDDEN" ? 403
         : error?.code === "NOT_CONFIGURED" ? 503
           : error?.code === "INVALID_INPUT" ? 400
-            : error?.code === "CONFLICT" ? 409
-              : 502;
+            : error?.code === "LOGIN_REQUIRED" ? 400
+              : error?.code === "NOT_SUPPORTED" ? 400
+                : error?.code === "CONFLICT" ? 409
+                  : 502;
     return jsonError(res, status, error?.message || "渠道账号操作失败");
   }
 
@@ -1459,6 +1462,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           label: "Telegram Bot",
           available: accounts.channelAvailable("telegram_bot"),
           hint: accounts.channelHint("telegram_bot")
+        },
+        {
+          channel: "snapchat",
+          label: "Snapchat",
+          available: accounts.channelAvailable("snapchat"),
+          hint: accounts.channelHint("snapchat")
         }
       ],
       accounts: accounts.list(req.user)
@@ -1523,6 +1532,20 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     try {
       const account = await accounts.logout(req.user, id);
       audit(db, req.user.id, "account.logged_out", "channel_account", id);
+      res.json({ account });
+    } catch (error) {
+      return accountErrorResponse(res, error);
+    }
+  }));
+
+  // Snapchat 没有二维码登录：管理员在本机登录后把 Playwright storageState 传上来
+  app.post("/api/accounts/:id/session", requireAdmin, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
+    try {
+      const account = await accounts.importSession(req.user, id, req.body?.storageState ?? req.body);
+      audit(db, req.user.id, "account.session_uploaded", "channel_account", id, account.channel);
       res.json({ account });
     } catch (error) {
       return accountErrorResponse(res, error);

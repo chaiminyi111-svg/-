@@ -1256,6 +1256,7 @@ function channelLabel(channel) {
   if (channel === "whatsapp") return "WhatsApp";
   if (channel === "whatsapp_web") return "WhatsApp 账号";
   if (channel === "telegram_user") return "Telegram 账号";
+  if (channel === "snapchat") return "Snapchat 账号";
   return "Telegram";
 }
 
@@ -4620,6 +4621,12 @@ async function accountPoolAddAccount(event) {
   const label = $("#accountsNewLabel").value.trim();
   try {
     const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "" } });
+    if (channel === "snapchat") {
+      event.target.reset();
+      showToast("Snapchat 账号已添加，请上传登录状态", "success");
+      await loadAdminChannels();
+      return;
+    }
     await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
     event.target.reset();
     showToast("账号已添加，请用手机扫码登录", "success");
@@ -5072,6 +5079,7 @@ function accountStatusLabel(account) {
   if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
   if (status.error) return status.error;
   if (!account.available) return "渠道未启用";
+  if (account.channel === "snapchat" && status.loginRequired) return "未上传登录状态";
   return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
 
@@ -5101,7 +5109,8 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     const title = document.createElement("strong");
     const channelName = account.channel === "whatsapp_web"
       ? "WhatsApp 个人号"
-      : account.channel === "telegram_bot" ? "Telegram Bot" : "Telegram 个人号";
+      : account.channel === "telegram_bot" ? "Telegram Bot"
+        : account.channel === "snapchat" ? "Snapchat" : "Telegram 个人号";
     title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
     const status = document.createElement("div");
     const identity = account.displayName || account.externalId || "";
@@ -5127,6 +5136,18 @@ function renderAccountCards(container, accounts, overview, emptyText) {
         <input type="password" name="password" autocomplete="current-password" required></label>
         <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
       row.appendChild(form);
+    }
+    if (account.channel === "snapchat" && account.available) {
+      const upload = document.createElement("label");
+      upload.className = "mini-button";
+      upload.textContent = "上传登录状态";
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.hidden = true;
+      input.dataset.snapchatUpload = String(account.id);
+      upload.appendChild(input);
+      row.appendChild(upload);
     }
     const actions = document.createElement("div");
     actions.className = "admin-actions";
@@ -5379,6 +5400,18 @@ async function adminAccountAction(action, accountId) {
     await loadAdminChannels();
   } catch (error) {
     showToast(error.message, "error");
+  }
+}
+
+async function adminUploadSnapchatSession(accountId, file) {
+  try {
+    const text = await file.text();
+    const storageState = JSON.parse(text);
+    await api(`/api/accounts/${accountId}/session`, { method: "POST", body: { storageState } });
+    showToast("登录状态已上传，正在连接 Snapchat", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    showToast(error?.message || "上传失败，请确认文件是本机登录生成的 storage-state.json", "error");
   }
 }
 
@@ -5885,6 +5918,15 @@ function bindEvents() {
   $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
   $("#accountsRefresh").addEventListener("click", loadAdminChannels);
   $("#accountsAddForm").addEventListener("submit", accountPoolAddAccount);
+  for (const container of ["#accountsList", "#adminDiagnosticAccounts"]) {
+    document.querySelector(container)?.addEventListener("change", event => {
+      const input = event.target.closest("input[data-snapchat-upload]");
+      if (!input) return;
+      const file = input.files?.[0];
+      if (file) adminUploadSnapchatSession(Number(input.dataset.snapchatUpload), file);
+      input.value = "";
+    });
+  }
   $("#accountsList").addEventListener("click", event => {
     const button = event.target.closest("[data-admin-account-action]");
     if (!button) return;

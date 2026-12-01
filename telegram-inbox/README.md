@@ -2,13 +2,14 @@
 
 一个可私有化部署的多渠道客服工作台，适合小团队集中接收 Telegram / WhatsApp 消息、分配客服、跟进客户并统一回复。
 
-这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API 和 WhatsApp 个人号（Web 扫码）三个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
+这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API、WhatsApp 个人号（Web 扫码）和 Snapchat 账号（Playwright 驱动网页版）四个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
 
 ## 已实现功能
 
 - Telegram Bot 长轮询收消息，无需公网 webhook
 - WhatsApp Cloud API webhook 收消息，支持文本回复；出站消息展示已发送/已送达/已读回执
 - WhatsApp 个人号（WhatsApp Web / Baileys，实验渠道）：管理员扫码登录，收私聊文本并回复，session 保存在本地
+- Snapchat 账号（Playwright 驱动网页版，实验渠道）：管理员上传一次登录状态，收私聊文本并回复；网页版没有二维码，登录在有界面的电脑上完成
 - 管理员渠道账号池：Telegram 个人号（飞机号）和 WhatsApp 个人号只允许管理员添加、扫码、退出和删除；每个渠道可挂多个账号，客户消息统一进入共用收件箱，回复自动从收到消息的账号发出
 - 消息回执：出站消息下方显示单勾（已发送）和双勾（已送达/对方已读）；Telegram Bot API 不提供已读回执，WhatsApp 支持
 - 界面风格：顶栏「外观」提供 6 套主题（夕阳橙默认、熔岩红、森林绿、夜樱粉、深海蓝、暖纸白），保存在当前浏览器
@@ -57,6 +58,7 @@ telegram-inbox/
 │   ├── telegram.js        # Telegram Bot 长轮询、收发消息、媒体
 │   ├── whatsapp.js        # WhatsApp Cloud API webhook、文本收发
 │   ├── whatsapp-web.js    # WhatsApp 个人号（Baileys）扫码、私聊收发
+│   ├── snapchat.js        # Snapchat 账号（Playwright）轮询、私聊收发
 │   ├── telegram-user.js   # Telegram 个人号（MTProto）扫码、私聊收发
 │   ├── accounts.js        # 管理员渠道账号池、登录与消息路由
 │   ├── translate.js       # Google Cloud Translation 识别与翻译
@@ -177,9 +179,48 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
 - 连接断开后会自动重连；登录失效（被手机端退出）需要重新扫码。
 - 当前未实现消息历史同步，只接收服务在线期间的新消息。
 
+## 配置 Snapchat 账号（实验）
+
+Snapchat 网页版用 Playwright 驱动：后台按间隔轮询会话列表，抓取新的私聊文本，回复时在输入框里输入并回车。
+
+> 非官方接入方式，封号风险比 Telegram 高，Snapchat 改版也可能让选择器失效；建议先用测试号。
+
+1. 服务器装依赖并复用系统 Chromium：
+
+   ```bash
+   npm i --no-save playwright
+   apt-get install -y chromium        # 或者用 npx playwright install chromium
+   ```
+
+2. `.env` 里打开开关：
+
+   ```dotenv
+   SNAPCHAT_ENABLED=true
+   SNAPCHAT_BROWSER_EXECUTABLE=/usr/bin/chromium
+   # 抓不到消息时用 JSON 覆盖默认选择器
+   SNAPCHAT_SELECTORS=
+   SNAPCHAT_POLL_MS=5000
+   ```
+
+3. 在**有图形界面的电脑**上登录一次，生成登录状态：
+
+   ```bash
+   npm i --no-save playwright && npx playwright install chromium
+   node scripts/snapchat-login.js        # 浏览器里登录完回车，生成 snapchat-storage-state.json
+   ```
+
+4. 回到台子：「管理」→「渠道账号」→ 添加账号选「Snapchat 账号」→ 在该账号上点「上传登录状态」，选第 3 步生成的文件。上传成功会自动开始连接。
+
+注意：
+
+- 登录状态文件等同于账号凭证（`storage-state.json`），保存在账号目录下，权限 `600`；不要提交到 Git、不要外发。
+- 只处理**私聊文本**；图片、语音、快照、撤回暂不支持，入站附件不会落库。
+- 登录失效（在手机上退出登录、改密码）需要重新在本机登录并上传新的状态文件。
+- 页面结构变化导致抓不到消息时，优先调整 `SNAPCHAT_SELECTORS`，不需要改代码。
+
 ## 管理员渠道账号池（多个 Bot / 飞机号 / WhatsApp 号）
 
-Telegram Bot、Telegram 个人号和 WhatsApp 个人号统一由管理员维护，普通员工不能添加、扫码、退出或删除账号。
+Telegram Bot、Telegram 个人号、WhatsApp 个人号和 Snapchat 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
 
 - 管理员在「管理」→「渠道账号」中挂载多个账号；每个渠道不再限制只能有一个账号，Telegram Bot 可以挂多个不同 Token。
 - 客户发给哪个账号，会话就记录来源账号；所有消息进入同一个共用收件箱。
