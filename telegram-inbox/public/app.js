@@ -174,6 +174,7 @@ const state = {
   searchTimer: null,
   threadToken: 0,
   sending: false,
+  drafts: new Map(),
   uploading: false,
   reading: null,
   composing: false,
@@ -706,6 +707,24 @@ function mergeMessage(list, message) {
   });
 }
 
+function draftFor(conversationId) {
+  return (conversationId && state.drafts.get(conversationId)) || "";
+}
+
+function storeDraft(conversationId) {
+  if (!conversationId) return;
+  const value = $("#messageInput").value;
+  if (value.trim()) state.drafts.set(conversationId, value);
+  else state.drafts.delete(conversationId);
+}
+
+function restoreDraft(conversationId) {
+  const input = $("#messageInput");
+  input.value = draftFor(conversationId);
+  updateCharCount();
+  autoResize(input);
+}
+
 function dropOptimisticMessage(id, conversationId) {
   const matches = item => item.optimistic && item.id === id;
   if (state.activeId === conversationId) state.messages = state.messages.filter(item => !matches(item));
@@ -730,8 +749,10 @@ async function selectConversation(id) {
     rememberThread(state.activeId);
   }
 
+  storeDraft(state.activeId);
   const token = ++state.threadToken;
   state.activeId = id;
+  restoreDraft(id);
   updateConversationSelection();
   state.active = state.conversations.find(item => item.id === id) || null;
   const cached = state.messageCache.get(id);
@@ -1829,6 +1850,7 @@ async function sendMessage() {
   });
   renderMessages({ scrollToBottom: true });
   input.value = "";
+  state.drafts.delete(conversationId);
   updateCharCount();
   autoResize(input);
   input.focus();
