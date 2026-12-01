@@ -10,6 +10,7 @@ const CHANNEL = "snapchat";
 const STATE_FILE = "storage-state.json";
 const DEFAULT_POLL_MS = 5000;
 const RECONNECT_DELAY_MS = 15000;
+const LOGIN_CHECK_MS = 45000;
 
 // Snapchat Web 是 React 单页应用，DOM 会随版本变化。默认选择器尽量宽松，
 // 页面改版时用 SNAPCHAT_SELECTORS 覆盖这个对象即可，不用改下面的业务逻辑。
@@ -150,11 +151,23 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
 
   async function isLoggedIn() {
     if (!page) return false;
-    if (/\/login|\/accounts\/login/i.test(page.url())) return false;
-    for (const selector of [selectors.composer, selectors.conversationItem]) {
-      if (await page.$(selector)) return true;
-    }
+    const deadline = Date.now() + LOGIN_CHECK_MS;
+    do {
+      if (/\/login|\/accounts\/login/i.test(page.url())) return false;
+      for (const selector of [selectors.composer, selectors.conversationItem]) {
+        if (await page.$(selector)) return true;
+      }
+      await page.waitForTimeout(2000);
+    } while (Date.now() < deadline);
     return false;
+  }
+
+  function currentUrl() {
+    try {
+      return page?.url() || null;
+    } catch {
+      return null;
+    }
   }
 
   async function loggedInAs() {
@@ -270,7 +283,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     }
   }
 
-  return { open, isLoggedIn, loggedInAs, listConversations, fetchMessages, sendMessage, close };
+  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, close };
 }
 
 function createSnapchatService({
@@ -357,16 +370,28 @@ function createSnapchatService({
 
     try {
       const factory = browserFactory || createPlaywrightBrowser;
-      browser = await factory({ sessionPath, config, logger, account });
-      await browser.open();
-      const loggedIn = await browser.isLoggedIn();
+      const session = await factory({ sessionPath, config, logger, account });
+      if (!session) {
+        throw new SnapchatError("Snapchat 浏览器启动失败，请检查服务器上的浏览器是否可用", "NOT_CONFIGURED");
+      }
+      browser = session;
+      await session.open();
+      const loggedIn = await session.isLoggedIn();
+      if (browser !== session) {
+        throw new SnapchatError("Snapchat 浏览器在连接过程中被关闭", "NOT_CONFIGURED");
+      }
       if (!loggedIn) {
-        throw new SnapchatError("Snapchat 网页版登录状态已失效，请在本机重新登录后上传新的 storage-state.json", "NOT_CONFIGURED");
+        const where = session.currentUrl?.();
+        throw new SnapchatError(
+          `Snapchat 网页版没有进入聊天界面${where ? `（当前页面：${where}）` : ""}。` +
+            "请确认本机登录状态仍然有效，并确认服务器能正常访问 Snapchat 网页版",
+          "NOT_CONFIGURED"
+        );
       }
       running = true;
       lastError = null;
       loggedOut = false;
-      me = (await browser.loggedInAs?.()) || me;
+      me = (await session.loggedInAs?.()) || me;
       startPolling();
       logger?.info(`${scopeLabel}：已连接${me?.name ? " " + me.name : ""}`);
       return status();
