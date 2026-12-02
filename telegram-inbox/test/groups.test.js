@@ -165,8 +165,101 @@ test("groups, leader invites and group scoped permissions", async t => {
     cookie: leaderCookie,
     body: { role: "admin" }
   });
-  assert.equal(roleDenied.response.status, 403, "组长不能修改成员角色");
-  assert.equal(roleDenied.data.error, "组长不能修改成员角色");
+  assert.equal(roleDenied.response.status, 403, "组长不能把成员提升为管理员");
+  assert.equal(roleDenied.data.error, "组长只能把成员设为客服或统计员");
+
+  const createdViewer = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: leaderCookie,
+    body: { username: "tongji1", password: "tongji-pass-1", displayName: "统计员一", role: "viewer" }
+  });
+  assert.equal(createdViewer.response.status, 201, JSON.stringify(createdViewer.data));
+  assert.equal(createdViewer.data.user.role, "viewer", "组长可以创建统计员");
+  assert.equal(createdViewer.data.user.groupId, groupId, "组长创建的统计员归本组");
+
+  const viewerLogin = await request(ctx.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "tongji1", password: "tongji-pass-1" }
+  });
+  assert.equal(viewerLogin.response.status, 200, JSON.stringify(viewerLogin.data));
+  assert.equal(viewerLogin.data.user.role, "viewer");
+  const viewerCookie = viewerLogin.cookie;
+
+  const otherGroup = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "华东二组" }
+  });
+  const otherGroupId = otherGroup.data.group.id;
+  const otherInvite = await request(ctx.base, `/api/groups/${otherGroupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const otherLeader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: {
+      code: otherInvite.data.invite.code,
+      username: "leader2",
+      password: "leader-pass-2",
+      displayName: "组长二"
+    }
+  });
+  assert.equal(otherLeader.response.status, 201, JSON.stringify(otherLeader.data));
+  const otherAgent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: otherLeader.cookie,
+    body: { username: "kefu2", password: "kefu-pass-2", displayName: "客服二", role: "agent" }
+  });
+  assert.equal(otherAgent.response.status, 201, JSON.stringify(otherAgent.data));
+
+  const now = new Date().toISOString();
+  const insertConversation = ctx.db.prepare(
+    `INSERT INTO conversations
+       (telegram_chat_id, title, channel, assignee_id, group_id, status, created_at, updated_at, last_message_at)
+     VALUES (?, ?, 'telegram', ?, ?, 'open', ?, ?, ?)`
+  );
+  insertConversation.run("g1-customer", "一组客户", agentUser.id, groupId, now, now, now);
+  insertConversation.run("g2-customer", "二组客户", otherAgent.data.user.id, otherGroupId, now, now, now);
+
+  const viewerStats = await request(ctx.base, "/api/stats?days=1", { cookie: viewerCookie });
+  assert.equal(viewerStats.response.status, 200);
+  const viewerAgents = viewerStats.data.stats.agents.map(agent => agent.username).sort();
+  assert.deepEqual(viewerAgents, ["kefu1", "leader1"], "统计员只看得到本组数据");
+  assert.equal(viewerStats.data.stats.totals.assigned, 1, "统计员只统计本组会话");
+
+  const viewerDaily = await request(ctx.base, "/api/stats/team-daily?days=1", { cookie: viewerCookie });
+  assert.deepEqual(
+    viewerDaily.data.stats.users.map(user => user.username).sort(),
+    ["kefu1", "leader1"]
+  );
+
+  const viewerCsv = await fetch(ctx.base + "/api/stats/export.csv?days=1", { headers: { cookie: viewerCookie } });
+  const csv = await viewerCsv.text();
+  assert.equal(viewerCsv.status, 200);
+  assert.equal(csv.includes("kefu2"), false, "导出的 CSV 不含其他组");
+
+  const toViewer = await request(ctx.base, `/api/users/${agentUser.id}`, {
+    method: "PATCH",
+    cookie: leaderCookie,
+    body: { role: "viewer" }
+  });
+  assert.equal(toViewer.response.status, 200, JSON.stringify(toViewer.data));
+  assert.equal(toViewer.data.user.role, "viewer", "组长可以把本组客服改成统计员");
+
+  const backToAgent = await request(ctx.base, `/api/users/${agentUser.id}`, {
+    method: "PATCH",
+    cookie: leaderCookie,
+    body: { role: "agent" }
+  });
+  assert.equal(backToAgent.response.status, 200, JSON.stringify(backToAgent.data));
+  assert.equal(backToAgent.data.user.role, "agent", "组长可以把统计员改回客服");
+
+  const rootStats = await request(ctx.base, "/api/stats?days=1", { cookie: rootCookie });
+  assert.deepEqual(
+    rootStats.data.stats.agents.map(agent => agent.username).sort(),
+    ["kefu1", "kefu2", "leader1", "leader2", "root"],
+    "超级管理员看到全部"
+  );
 
   const assignment = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
     method: "PUT",

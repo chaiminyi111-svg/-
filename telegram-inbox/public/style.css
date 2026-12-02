@@ -52,11 +52,11 @@ code {
 
 /* ---------- Login ---------- */
 .login-view {
-  min-height: 100%;
+  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 28px 18px;
+  padding: 32px 24px;
   background:
     radial-gradient(900px 500px at 15% 10%, rgba(34, 158, 217, .20), transparent 60%),
     radial-gradient(800px 500px at 90% 90%, rgba(18, 161, 80, .13), transparent 60%),
@@ -64,13 +64,37 @@ code {
 }
 
 .login-card {
-  width: min(430px, 100%);
+  width: min(600px, 100%);
   background: rgba(255, 255, 255, .92);
   border: 1px solid rgba(255, 255, 255, .9);
-  border-radius: 22px;
-  padding: 32px;
+  border-radius: 26px;
+  padding: 44px 48px;
   box-shadow: 0 30px 80px rgba(26, 62, 94, .18);
   backdrop-filter: blur(12px);
+}
+
+.login-brand .brand-mark {
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
+  font-size: 17px;
+}
+
+.login-form label {
+  font-size: 14px;
+  gap: 8px;
+}
+
+.login-form input {
+  padding: 15px 16px;
+  font-size: 16px;
+  border-radius: 12px;
+}
+
+.login-form .primary {
+  padding: 15px 20px;
+  font-size: 16px;
+  border-radius: 12px;
 }
 
 .login-brand, .brand {
@@ -105,6 +129,9 @@ code {
   font-size: 15px;
 }
 
+.login-brand strong { font-size: 19px; }
+.login-brand span { font-size: 12.5px; }
+
 .login-brand span, .brand-text span {
   display: block;
   color: var(--muted);
@@ -113,21 +140,21 @@ code {
 }
 
 .login-card h1 {
-  font-size: 24px;
-  margin: 26px 0 8px;
-  letter-spacing: -.4px;
+  font-size: 32px;
+  margin: 32px 0 10px;
+  letter-spacing: -.6px;
 }
 
 .login-desc {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.65;
-  margin: 0 0 24px;
+  font-size: 15px;
+  line-height: 1.7;
+  margin: 0 0 28px;
 }
 
 .login-form, .password-form {
   display: grid;
-  gap: 14px;
+  gap: 18px;
 }
 
 label {
@@ -212,8 +239,8 @@ textarea {
 .login-foot {
   text-align: center;
   color: #91a1b1;
-  font-size: 11px;
-  margin: 22px 0 0;
+  font-size: 12.5px;
+  margin: 28px 0 0;
 }
 
 /* ---------- Shell ---------- */
@@ -1463,7 +1490,7 @@ textarea {
 }
 
 @media (max-width: 460px) {
-  .login-card { padding: 24px 20px; }
+  .login-card { padding: 30px 22px; }
   .topbar .brand-text { display: none; }
   .scope-tab { font-size: 11px; }
   .message-stack { max-width: 88%; }
@@ -4359,13 +4386,13 @@ body.image-viewer-open { overflow: hidden; }
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px dashed #d7dbe0;
-  font-size: 13px;
+  font-size: 14px;
   color: #6b7280;
 }
 
 .login-invite-btn {
-  font-size: 13px;
-  padding: 6px 12px;
+  font-size: 14px;
+  padding: 8px 14px;
 }
 
 .group-leader {

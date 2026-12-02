@@ -4824,8 +4824,10 @@ function renderTeamUsers() {
     role.setAttribute("aria-label", "角色");
     role.innerHTML = '<option value="agent">客服</option><option value="viewer">统计员</option><option value="admin">管理员</option>';
     role.value = user.role;
-    role.disabled = !isSuperAdminUser() || !user.active;
-    if (!isSuperAdminUser()) role.title = "只有超级管理员可以修改成员角色";
+    role.disabled = !user.active;
+    const adminOption = role.querySelector('option[value="admin"]');
+    if (adminOption) adminOption.disabled = !isSuperAdminUser();
+    if (!isSuperAdminUser()) role.title = "组长可以把成员设为客服或统计员";
     role.addEventListener("change", () => updateTeamUser(user.id, { role: role.value }));
 
     const toggle = document.createElement("button");
@@ -6690,7 +6692,7 @@ function bindEvents() {
           username: $("#newUsername").value,
           displayName: $("#newDisplayName").value,
           password: $("#newPassword").value,
-          role: isSuperAdminUser() ? $("#newRole").value : "agent",
+          role: $("#newRole").value,
           aiAllowed: $("#newAiAllowed").checked
         }
       });

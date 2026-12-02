@@ -839,7 +839,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const displayName = String(req.body?.displayName || "").trim();
     const password = String(req.body?.password || "");
     const superAdmin = isSuperAdmin(req.user);
-    const role = superAdmin ? String(req.body?.role || "agent") : "agent";
+    const requestedRole = String(req.body?.role || "agent");
+    const role = superAdmin
+      ? requestedRole
+      : (["agent", "viewer"].includes(requestedRole) ? requestedRole : "agent");
     const groupId = superAdmin
       ? (req.body?.groupId ? parseId(req.body.groupId) : null)
       : req.user.groupId;
@@ -893,8 +896,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!isSuperAdmin(req.user)) {
       if (target.group_id !== req.user.groupId) return jsonError(res, 403, "只能管理本组成员");
       if (!["agent", "viewer"].includes(target.role)) return jsonError(res, 403, "只能管理本组的客服和统计员");
-      if (req.body?.role !== undefined && String(req.body.role) !== target.role) {
-        return jsonError(res, 403, "组长不能修改成员角色");
+      if (req.body?.role !== undefined && !["agent", "viewer"].includes(String(req.body.role))) {
+        return jsonError(res, 403, "组长只能把成员设为客服或统计员");
       }
       if (req.body?.groupId !== undefined) return jsonError(res, 403, "组长不能修改成员分组");
     }
