@@ -724,3 +724,47 @@ test("a freshly created invite stays valid and is returned by the invite list", 
   const groupsAfter = await request(ctx.base, "/api/groups", { cookie: rootCookie });
   assert.equal(groupsAfter.data.groups.find(item => item.id === groupId).pendingInvites, 1);
 });
+
+test("a conversation on a group's account inherits the group and auto-assigns to that group's agent", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "group-account-"));
+  const db = openDatabase(path.join(tempDir, "test.db"));
+  const now = new Date().toISOString();
+  try {
+    const rules = JSON.stringify({ enabled: true, strategy: "least_active", maxActive: 5 });
+    const groupA = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES ('一号组', 1, ?, ?, ?)"
+    ).run(rules, now, now).lastInsertRowid);
+    const groupB = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES ('二号组', 1, '', ?, ?)"
+    ).run(now, now).lastInsertRowid);
+
+    const insertUser = db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES (?, ?, 'x', 'agent', 1, ?, ?, ?)`
+    );
+    const agentA = Number(insertUser.run("agent-a", "A 组客服", groupA, now, now).lastInsertRowid);
+    insertUser.run("agent-b", "B 组客服", groupB, now, now);
+
+    const accountA = Number(db.prepare(
+      `INSERT INTO channel_accounts (channel, owner_id, label, session_path, group_id, created_at, updated_at)
+       VALUES ('telegram_user', 1, '一号组接单号', '/tmp/session-a', ?, ?, ?)`
+    ).run(groupA, now, now).lastInsertRowid);
+
+    const conversationId = Number(db.prepare(
+      `INSERT INTO conversations
+         (telegram_chat_id, channel, account_id, chat_type, title, status,
+          last_message_at, last_message_preview, last_message_direction, unread_count, created_at, updated_at)
+       VALUES ('tg-1', 'telegram', ?, 'private', '客户甲', 'open', ?, '你好', 'in', 1, ?, ?)`
+    ).run(accountA, now, now, now).lastInsertRowid);
+
+    const conversation = db.prepare("SELECT group_id, assignee_id FROM conversations WHERE id = ?").get(conversationId);
+    assert.equal(conversation.group_id, groupA, "会话应继承接单号所属分组");
+
+    autoAssignConversation(db, conversationId, {});
+    const assigned = db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(conversationId);
+    assert.equal(assigned.assignee_id, agentA, "只能派给本组客服");
+  } finally {
+    db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

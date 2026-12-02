@@ -4381,3 +4381,40 @@ body.image-viewer-open { overflow: hidden; }
 }
 
 .group-leader select { min-width: 180px; }
+
+.group-accounts {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #d7dbe0);
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.group-accounts-title {
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.group-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.group-account-name { flex: 1; }
+.group-account-state { opacity: 0.75; }
+
+.group-account-empty {
+  color: #b3261e;
+  padding: 4px 0 8px;
+}
+
+.group-account-bind {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.group-account-bind select { flex: 1; min-width: 160px; }

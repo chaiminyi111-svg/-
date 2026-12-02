@@ -111,6 +111,7 @@ const state = {
   hasMore: false,
   messageCache: new Map(),
   generatedInvites: new Map(),
+  poolAccounts: [],
   filters: { scope: "all", status: "open", q: "" },
   mode: "shared",
   cannedReplies: [],
@@ -4416,7 +4417,10 @@ async function openGroupsModal() {
   $("#createGroupError").hidden = true;
   $("#createGroupForm").hidden = !isSuperAdminUser();
   state.generatedInvites.clear();
-  if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadUsers();
+  if (isSuperAdminUser()) {
+    if (!(state.admin?.users || []).length) await loadUsers();
+    await loadGroupAccounts();
+  }
   await loadGroups();
 }
 
@@ -4440,6 +4444,56 @@ function leaderOptions(group) {
     const selected = Number(user.id) === Number(group.leaderId) ? " selected" : "";
     return `<option value="${user.id}"${selected}>${escapeHtml(label)}</option>`;
   }).join("");
+}
+
+async function loadGroupAccounts() {
+  try {
+    const data = await api("/api/accounts");
+    state.poolAccounts = data.accounts || [];
+  } catch {
+    state.poolAccounts = [];
+  }
+}
+
+function accountChannelName(account) {
+  if (account.channel === "whatsapp_web") return "WhatsApp 个人号";
+  if (account.channel === "telegram_bot") return "Telegram Bot";
+  if (account.channel === "snapchat") return "Snapchat";
+  return "飞机号";
+}
+
+function groupAccountsHtml(group) {
+  const bound = state.poolAccounts.filter(account => Number(account.groupId) === Number(group.id));
+  const boundIds = new Set(bound.map(account => Number(account.id)));
+  const options = state.poolAccounts
+    .filter(account => !boundIds.has(Number(account.id)))
+    .map(account => {
+      const owner = account.groupName ? `（现在在 ${account.groupName}）` : "";
+      return `<option value="${account.id}">${escapeHtml(`${accountChannelName(account)} · ${account.label || account.displayName || "账号"}${owner}`)}</option>`;
+    })
+    .join("");
+
+  const rows = bound.length
+    ? bound.map(account => `
+        <div class="group-account">
+          <span class="group-account-name">${escapeHtml(`${accountChannelName(account)} · ${account.label || account.displayName || "账号"}`)}</span>
+          <span class="group-account-state">${escapeHtml(accountStatusLabel(account))}</span>
+          <button class="link-button" type="button" data-group-action="unbind-account" data-account-id="${account.id}">解绑</button>
+        </div>`).join("")
+    : `<div class="group-account-empty">这个组还没有接单号，客户进不来。在下面选一个号绑定。</div>`;
+
+  const picker = state.poolAccounts.length
+    ? `<div class="group-account-bind">
+         <select data-group-account-select>${options || `<option value="">没有可绑定的号</option>`}</select>
+         <button class="ghost" type="button" data-group-action="bind-account">绑定到本组</button>
+       </div>`
+    : `<div class="channel-note">还没有任何接单号。先去顶栏「账号池」扫码挂一个飞机号。</div>`;
+
+  return `<div class="group-accounts">
+      <div class="group-accounts-title">本组接单号（客户从这里进来，自动派给本组客服）</div>
+      ${rows}
+      ${picker}
+    </div>`;
 }
 
 function inviteBoxHtml(invite) {
@@ -4488,6 +4542,7 @@ function renderGroups() {
           <button class="ghost" type="button" data-group-action="set-leader">设为组长</button>
           <span class="channel-note">直接把人提成组长，不用发邀请码；原组长自动降为客服。</span>
         </div>` : ""}
+        ${canManage ? groupAccountsHtml(group) : ""}
         <div class="group-assign">
           <label class="checkline">
             <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}>
@@ -4537,6 +4592,30 @@ async function handleGroupAction(button) {
       state.generatedInvites.set(groupId, data.invite);
       showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
+      return;
+    }
+    if (action === "bind-account") {
+      const select = card.querySelector("[data-group-account-select]");
+      const accountId = select ? Number(select.value) : 0;
+      if (!accountId) return;
+      const account = (state.poolAccounts || []).find(item => Number(item.id) === accountId);
+      const name = account ? `${accountChannelName(account)} · ${account.label || account.displayName || "账号"}` : "该账号";
+      const move = account?.groupName ? `\n\n它现在挂在「${account.groupName}」，绑定后会转到本组，历史客户也会一起转过来。` : "";
+      if (!window.confirm(`把「${name}」绑定到「${group?.name}」？${move}`)) return;
+      await api(`/api/accounts/${accountId}`, { method: "PATCH", body: { groupId } });
+      showToast(`已绑定：${name}`, "success");
+      await Promise.all([loadGroupAccounts(), loadGroups()]);
+      return;
+    }
+    if (action === "unbind-account") {
+      const accountId = Number(button.dataset.accountId || 0);
+      if (!accountId) return;
+      const account = (state.poolAccounts || []).find(item => Number(item.id) === accountId);
+      const name = account ? `${accountChannelName(account)} · ${account.label || account.displayName || "账号"}` : "该账号";
+      if (!window.confirm(`把「${name}」从「${group?.name}」解绑？\n\n解绑后这个号进来的客户不再自动派给本组。`)) return;
+      await api(`/api/accounts/${accountId}`, { method: "PATCH", body: { groupId: null } });
+      showToast(`已解绑：${name}`, "success");
+      await Promise.all([loadGroupAccounts(), loadGroups()]);
       return;
     }
     if (action === "set-leader") {
