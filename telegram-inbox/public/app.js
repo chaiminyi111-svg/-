@@ -172,6 +172,7 @@ const state = {
   fallbackTimer: null,
   refreshTimer: null,
   searchTimer: null,
+  dispatch: { items: [], selected: new Set(), loading: false, total: 0, searchTimer: null },
   threadToken: 0,
   sending: false,
   drafts: new Map(),
@@ -330,6 +331,7 @@ function showInbox() {
   $("#channelsBtn").hidden = state.me.role !== "admin";
   $("#accountsBtn").hidden = state.me.role !== "admin";
   $("#teamBtn").hidden = state.me.role !== "admin";
+$("#dispatchBtn").hidden = state.me.role !== "admin";
   $("#adminBtn").hidden = state.me.role !== "admin";
   $("#ticketsBtn").hidden = state.me.role === "viewer";
   $("#passwordBtn").hidden = state.me.role === "admin";
@@ -4490,6 +4492,7 @@ async function updateTeamUser(id, payload) {
       $("#channelsBtn").hidden = state.me.role !== "admin";
       $("#accountsBtn").hidden = state.me.role !== "admin";
       $("#teamBtn").hidden = state.me.role !== "admin";
+$("#dispatchBtn").hidden = state.me.role !== "admin";
       $("#adminBtn").hidden = state.me.role !== "admin";
       $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
@@ -4595,6 +4598,128 @@ function formatUptime(seconds) {
   if (days) return `${days} 天 ${hours} 小时`;
   if (hours) return `${hours} 小时 ${minutes} 分钟`;
   return `${minutes} 分钟`;
+}
+
+async function openDispatch() {
+  $("#dispatchModal").hidden = false;
+  await Promise.all([loadDispatchAssignees(), loadDispatch(true)]);
+}
+
+async function loadDispatchAssignees() {
+  const select = $("#dispatchAssignee");
+  if (select.dataset.loaded === "1") return;
+  try {
+    const data = await api("/api/users");
+    const users = (data.users || []).filter(user => user.active && ["admin", "agent"].includes(user.role));
+    select.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "选择客服…";
+    select.append(placeholder);
+    for (const user of users) {
+      const option = document.createElement("option");
+      option.value = String(user.id);
+      const load = user.activeConversationCount ? `（进行中 ${user.activeConversationCount}）` : "";
+      option.textContent = `${user.displayName || user.username}${load}`;
+      select.append(option);
+    }
+    select.dataset.loaded = "1";
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+function dispatchQuery() {
+  const status = $("#dispatchStatus").value;
+  const scope = status === "unassigned" ? "unassigned" : "all";
+  const statusParam = status === "all" ? "all" : status === "unassigned" ? "open" : status;
+  return `scope=${scope}&status=${statusParam}&limit=100&q=${encodeURIComponent($("#dispatchSearch").value.trim())}`;
+}
+
+async function loadDispatch(reset = true) {
+  if (state.dispatch.loading) return;
+  state.dispatch.loading = true;
+  if (reset) state.dispatch.selected.clear();
+  try {
+    const data = await api(`/api/conversations?${dispatchQuery()}`);
+    state.dispatch.items = data.items || [];
+    state.dispatch.total = Number(data.total || 0);
+    renderDispatch();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    state.dispatch.loading = false;
+  }
+}
+
+function renderDispatch() {
+  const list = $("#dispatchList");
+  list.replaceChildren();
+  $("#dispatchTotal").textContent = `共 ${state.dispatch.total} 个`;
+  if (!state.dispatch.items.length) {
+    const empty = document.createElement("p");
+    empty.className = "dispatch-empty";
+    empty.textContent = "没有符合条件的会话";
+    list.append(empty);
+  }
+  for (const item of state.dispatch.items) {
+    const row = document.createElement("label");
+    row.className = "dispatch-row";
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = state.dispatch.selected.has(item.id);
+    check.addEventListener("change", () => {
+      if (check.checked) state.dispatch.selected.add(item.id);
+      else state.dispatch.selected.delete(item.id);
+      updateDispatchSelection();
+    });
+
+    const main = document.createElement("div");
+    main.className = "dispatch-main";
+    const title = document.createElement("strong");
+    title.textContent = item.title || item.chatId || `会话 ${item.id}`;
+    const meta = document.createElement("span");
+    meta.className = "dispatch-meta";
+    meta.textContent = [
+      channelLabel(item.channel),
+      item.accountLabel || item.accountName || "",
+      item.lastMessageAt ? formatDateTime(item.lastMessageAt) : ""
+    ].filter(Boolean).join(" · ");
+    main.append(title, meta);
+
+    const who = document.createElement("span");
+    who.className = item.assigneeId ? "dispatch-who" : "dispatch-who unassigned";
+    who.textContent = item.assigneeName || "未分配";
+
+    row.append(check, main, who);
+    list.append(row);
+  }
+  updateDispatchSelection();
+}
+
+function updateDispatchSelection() {
+  const count = state.dispatch.selected.size;
+  $("#dispatchSelected").textContent = `已选 ${count} 个`;
+  $("#dispatchAssign").disabled = count === 0;
+  $("#dispatchUnassign").disabled = count === 0;
+  $("#dispatchSelectAll").checked = count > 0 && count === state.dispatch.items.length;
+}
+
+async function submitDispatch(assigneeId) {
+  const ids = [...state.dispatch.selected];
+  if (!ids.length) return;
+  try {
+    const data = await api("/api/admin/conversations/bulk-assign", {
+      method: "POST",
+      body: { ids, assigneeId }
+    });
+    showToast(assigneeId ? `已分配 ${data.updated} 个会话` : `已收回 ${data.updated} 个会话`, "success");
+    await loadDispatch(false);
+    await loadConversations();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 function formatDateTime(iso) {
@@ -5769,6 +5894,32 @@ function bindEvents() {
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
+
+  $("#dispatchBtn").addEventListener("click", openDispatch);
+  $("#dispatchClose").addEventListener("click", () => { $("#dispatchModal").hidden = true; });
+  $("#dispatchReload").addEventListener("click", () => loadDispatch(true));
+  $("#dispatchStatus").addEventListener("change", () => loadDispatch(true));
+  $("#dispatchSearch").addEventListener("input", () => {
+    clearTimeout(state.dispatch.searchTimer);
+    state.dispatch.searchTimer = setTimeout(() => loadDispatch(true), 300);
+  });
+  $("#dispatchSelectAll").addEventListener("change", event => {
+    state.dispatch.selected.clear();
+    if (event.target.checked) {
+      for (const item of state.dispatch.items) state.dispatch.selected.add(item.id);
+    }
+    renderDispatch();
+  });
+  $("#dispatchAssign").addEventListener("click", () => {
+    const assigneeId = Number($("#dispatchAssignee").value || 0);
+    if (!assigneeId) {
+      showToast("请先选择要分配的客服", "error");
+      return;
+    }
+    submitDispatch(assigneeId);
+  });
+  $("#dispatchUnassign").addEventListener("click", () => submitDispatch(null));
+
 
   const input = $("#messageInput");
   input.addEventListener("input", () => {
