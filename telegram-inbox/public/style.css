@@ -4178,3 +4178,47 @@ body.image-viewer-open { overflow: hidden; }
   border-radius: 6px;
   background: rgba(127, 127, 127, 0.16);
 }
+
+.alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: #fdecea;
+  border-bottom: 1px solid #f5c2bd;
+  color: #8a1f16;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.alert-banner[hidden] {
+  display: none;
+}
+
+.alert-banner-icon {
+  font-size: 15px;
+}
+
+.alert-banner-text {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.alert-banner-text b {
+  font-weight: 600;
+}
+
+.alert-banner-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  opacity: 0.6;
+}
+
+.alert-banner-close:hover {
+  opacity: 1;
+}

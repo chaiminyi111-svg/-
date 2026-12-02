@@ -181,7 +181,9 @@ const state = {
   uploading: false,
   reading: null,
   composing: false,
-  expiring: false
+  expiring: false,
+  alerts: new Map(),
+  alertsDismissed: false
 };
 
 class ApiError extends Error {
@@ -298,6 +300,7 @@ async function enterInbox() {
   ]);
   connectRealtime();
   startFallbackPolling();
+  loadAlerts();
 }
 
 function roleLabel(role) {
@@ -1631,8 +1634,48 @@ function notifyIncomingMessage(event) {
   };
 }
 
+function renderAlerts() {
+  const banner = $("#alertBanner");
+  const text = $("#alertBannerText");
+  if (!banner || !text) return;
+  const items = [...state.alerts.values()];
+  if (!items.length || state.alertsDismissed) {
+    banner.hidden = true;
+    text.replaceChildren();
+    return;
+  }
+  text.replaceChildren(...items.map(alert => {
+    const span = document.createElement("span");
+    const strong = document.createElement("b");
+    strong.textContent = "⚠️ ";
+    span.append(strong, document.createTextNode(alert.message));
+    return span;
+  }));
+  banner.hidden = false;
+}
+
+async function loadAlerts() {
+  try {
+    const data = await api("/api/alerts");
+    state.alerts = new Map((data.alerts || []).map(alert => [alert.key, alert]));
+    renderAlerts();
+  } catch {}
+}
+
 function handleRealtime(event) {
   if (!event || !event.type) return;
+
+  if (event.type === "alert.raised") {
+    state.alerts.set(event.alert.key, event.alert);
+    renderAlerts();
+    showToast(`渠道告警：${event.alert.message}`, "error");
+    return;
+  }
+
+  if (event.type === "alert.cleared") {
+    if (state.alerts.delete(event.key)) renderAlerts();
+    return;
+  }
 
   if (event.type.startsWith("ticket.")) {
     loadTicketSummary();
@@ -6047,6 +6090,10 @@ function bindEvents() {
   });
 
   $("#logoutBtn").addEventListener("click", logout);
+  $("#alertBannerClose")?.addEventListener("click", () => {
+    state.alertsDismissed = true;
+    renderAlerts();
+  });
   document.addEventListener("pointerdown", () => {
     if (state.me) ensureNotificationPermission();
   }, { capture: true });

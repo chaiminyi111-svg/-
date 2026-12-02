@@ -8,7 +8,9 @@ const { createWhatsAppWebService } = require("./src/whatsapp-web");
 const { createAccountsService } = require("./src/accounts");
 const { createTranslateService } = require("./src/translate");
 const { createAIService } = require("./src/ai");
+const { createOpsService } = require("./src/ops");
 const { createApp } = require("./src/app");
+const store = require("./src/store");
 
 const logger = createLogger(config.logLevel);
 
@@ -56,6 +58,17 @@ async function main() {
   hooks.onInbound = event => ai.handleInbound(event);
   const app = createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai });
 
+  const ops = createOpsService({
+    db,
+    config,
+    logger,
+    broadcaster,
+    accounts,
+    admin: app.locals.admin,
+    store
+  });
+  app.locals.ops = ops;
+
   const server = app.listen(config.port, config.host, () => {
     logger.info(`Telegram 客服收件箱已启动：http://${config.host}:${config.port}`);
     logger.info(`数据库：${config.dbPath}`);
@@ -102,6 +115,8 @@ async function main() {
     });
   }
 
+  ops.start();
+
   accounts.startAll().catch(error => {
     logger.error("个人号账号启动失败", error.message);
   });
@@ -112,6 +127,7 @@ async function main() {
     shuttingDown = true;
     logger.info(`收到 ${signal}，正在关闭服务…`);
     clearInterval(ticketEscalationTimer);
+    ops.stop();
     ai.close();
     broadcaster.close();
     await Promise.allSettled([telegram.stop(), whatsappWeb.stop(), accounts.stopAll()]);
