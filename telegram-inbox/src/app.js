@@ -506,12 +506,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     next();
   });
 
+  const groupAdminAllowed = new Set(["/api/admin/diagnostics", "/api/admin/system"]);
   app.use((req, res, next) => {
     if (!isGroupAdminUser(req.user)) return next();
     if (!req.path.startsWith("/api/")) return next();
-    const blocked = ["/api/admin/", "/api/accounts", "/api/channels"];
+    if (groupAdminAllowed.has(req.path)) return next();
+    const blocked = ["/api/admin/", "/api/channels"];
     if (blocked.some(prefix => req.path.startsWith(prefix))) {
-      return jsonError(res, 403, "只有超级管理员可以操作渠道号码和系统设置");
+      return jsonError(res, 403, "只有超级管理员可以操作渠道和系统设置");
     }
     next();
   });
@@ -1562,7 +1564,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   app.get("/api/admin/system", requireAdmin, (req, res) => {
-    res.json({ system: admin.systemStatus() });
+    res.json({ system: admin.systemStatus(req.user) });
   });
 
   app.get("/api/admin/audit", requireAdmin, (req, res) => {
@@ -1623,7 +1625,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/admin/diagnostics", requireAdmin, asyncRoute(async (req, res) => {
-    res.json({ diagnostics: await admin.diagnostics() });
+    res.json({ diagnostics: await admin.diagnostics(req.user) });
   }));
 
   app.post("/api/admin/diagnostics/telegram/test", requireAdmin, asyncRoute(async (req, res) => {

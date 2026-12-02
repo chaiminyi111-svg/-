@@ -27,11 +27,11 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     }
   }
 
-  function accountSummary() {
+  function accountSummary(viewer) {
     if (!accounts) return { total: 0, online: 0, byChannel: {}, errors: [] };
     let rows = [];
     try {
-      rows = accounts.list({ role: "admin" });
+      rows = accounts.list(viewer || { role: "super_admin" });
     } catch (error) {
       return { total: 0, online: 0, byChannel: {}, errors: [{ message: error.message }] };
     }
@@ -59,7 +59,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     return { total: rows.length, online, byChannel, errors };
   }
 
-  function systemStatus() {
+  function systemStatus(viewer) {
     const memory = process.memoryUsage();
     const database = {
       path: config.dbPath,
@@ -95,7 +95,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         whatsappWeb: whatsappWeb?.status?.() || { enabled: false, running: false },
         personalAccounts: Boolean(accounts?.enabled)
       },
-      accounts: accountSummary(),
+      accounts: accountSummary(viewer),
       recentErrors: logger?.recent?.(30, "error") || [],
       recentWarnings: logger?.recent?.(20, "warn") || []
     };
@@ -249,7 +249,10 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     };
   }
 
-  function accountConversationOverview() {
+  function accountConversationOverview(viewer) {
+    const scoped = viewer && viewer.role !== "super_admin";
+    const accountWhere = scoped ? "WHERE a.owner_id = ? OR (a.group_id IS NOT NULL AND a.group_id = ?)" : "";
+    const accountParams = scoped ? [viewer.id, Number(viewer.groupId) || null] : [];
     const accountsRows = db.prepare(
       `SELECT a.id, a.channel, a.label, a.display_name, a.external_id,
               COUNT(c.id) AS conversation_count,
@@ -257,9 +260,10 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
               MAX(c.last_message_at) AS last_message_at
        FROM channel_accounts a
        LEFT JOIN conversations c ON c.account_id = a.id
+       ${accountWhere}
        GROUP BY a.id
        ORDER BY a.channel, a.id`
-    ).all().map(row => ({
+    ).all(...accountParams).map(row => ({
       id: row.id,
       channel: row.channel,
       label: row.label,
@@ -278,9 +282,10 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
        FROM conversations c
        JOIN channel_accounts a ON a.id = c.account_id
        LEFT JOIN users u ON u.id = c.assignee_id
+       ${scoped ? "WHERE c.group_id = ?" : ""}
        ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
        LIMIT 200`
-    ).all().map(row => ({
+    ).all(...(scoped ? [Number(viewer.groupId) || null] : [])).map(row => ({
       id: row.id,
       title: row.title,
       channel: row.channel,
@@ -297,7 +302,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     return { accounts: accountsRows, conversations };
   }
 
-  async function diagnostics() {
+  async function diagnostics(viewer) {
     let telegramInfo = null;
     let telegramWarning = null;
     if (telegram?.configured) {
@@ -317,7 +322,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
       }
     }
     const accountRows = accounts
-      ? accounts.list({ role: "admin" }).map(account => ({
+      ? accounts.list(viewer || { role: "super_admin" }).map(account => ({
         id: account.id,
         channel: account.channel,
         ownerId: account.ownerId,
@@ -338,7 +343,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         }
       }))
       : [];
-    const overview = accountConversationOverview();
+    const overview = accountConversationOverview(viewer);
     return {
       telegram: {
         configured: Boolean(telegram?.configured),

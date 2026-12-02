@@ -677,3 +677,64 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
   const afterAssign = await httpRequest(base, "/api/conversations?mode=shared&scope=all&status=all", { cookie: aliceCookie });
   assert.equal(afterAssign.data.items.length, 3);
 });
+
+test("group leaders can only attach and see their own group's accounts", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({
+    db: ctx.db,
+    config: ctx.config,
+    logger: ctx.logger
+  });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const now = nowIso();
+  const insertGroup = ctx.db.prepare(
+    "INSERT INTO groups (name, active, created_at, updated_at) VALUES (?, 1, ?, ?)"
+  );
+  const groupA = Number(insertGroup.run("A组", now, now).lastInsertRowid);
+  const groupB = Number(insertGroup.run("B组", now, now).lastInsertRowid);
+  const leaderId = Number(
+    ctx.db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('leader', '组长', ?, 'admin', 1, ?, ?, ?)`
+    ).run(hashPassword("leader-pass-123"), groupA, now, now).lastInsertRowid
+  );
+  const leader = { id: leaderId, role: "admin", groupId: groupA };
+
+  const own = await accounts.createAccount(leader, "telegram_user", "组长的飞机号");
+  assert.equal(own.group_id, groupA, "组长挂的号自动归到自己分组");
+  assert.equal(own.owner_id, leaderId);
+
+  const implicit = await accounts.createAccount(leader, "telegram_user", "没填分组的号");
+  assert.equal(implicit.group_id, groupA, "组长不选分组也会落到自己分组");
+
+  await assert.rejects(
+    () => accounts.createAccount(leader, "telegram_user", "别人的组", {}, groupB),
+    /只能把号挂到自己的分组/
+  );
+
+  const foreign = await accounts.createAccount(ctx.admin, "telegram_user", "B组的号", {}, groupB);
+  const visible = accounts.list(leader).map(account => account.id);
+  assert.deepEqual(visible.sort(), [own.id, implicit.id].sort(), "组长只看得到本组的号");
+
+  assert.doesNotThrow(() => accounts.setGroup(leader, own.id, groupA), "组长可以确认本组的号");
+  assert.throws(
+    () => accounts.setGroup(leader, foreign.id, groupA),
+    /这个号不在你的分组/,
+    "组长不能把别组的号抢过来"
+  );
+  assert.throws(
+    () => accounts.setGroup(leader, own.id, groupB),
+    /只能把号挂到自己的分组/
+  );
+  assert.throws(
+    () => accounts.setGroup(leader, own.id, null),
+    /解绑接单号需要超级管理员操作/
+  );
+
+  const superVisible = accounts.list(ctx.admin).map(account => account.id);
+  assert.ok(superVisible.includes(foreign.id), "超管仍能看到全部号");
+});

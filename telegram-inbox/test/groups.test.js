@@ -25,6 +25,7 @@ function createConfig(tempDir) {
     trustProxy: false,
     cookieSecure: false,
     publicOrigin: "",
+    personalAccountsEnabled: true,
     logLevel: "error"
   };
 }
@@ -149,8 +150,9 @@ test("groups, leader invites and group scoped permissions", async t => {
     ["kefu1", "leader1", "root"]
   );
 
-  const accountsDenied = await request(ctx.base, "/api/accounts", { cookie: leaderCookie });
-  assert.equal(accountsDenied.response.status, 403);
+  const accountsAllowed = await request(ctx.base, "/api/accounts", { cookie: leaderCookie });
+  assert.equal(accountsAllowed.response.status, 200, "组长可以自己挂聊天工具");
+  assert.deepEqual(accountsAllowed.data.accounts, [], "组长只看得到本组的号");
 
   const settingsDenied = await request(ctx.base, "/api/admin/assignment", { cookie: leaderCookie });
   assert.equal(settingsDenied.response.status, 403);

@@ -80,20 +80,35 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).get(id);
   }
 
+  function isSuperAdmin(user) {
+    return user?.role === "super_admin";
+  }
+
+  function ownGroupId(user) {
+    return Number(user?.groupId) || null;
+  }
+
   function rowsForUser(user) {
     if (!isAdmin(user)) return [];
-    return db.prepare(
-      `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
+    const select = `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
               g.name AS group_name
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
-       LEFT JOIN groups g ON g.id = a.group_id
-       ORDER BY a.channel, a.id`
-    ).all();
+       LEFT JOIN groups g ON g.id = a.group_id`;
+    if (isSuperAdmin(user)) {
+      return db.prepare(`${select} ORDER BY a.channel, a.id`).all();
+    }
+    return db.prepare(
+      `${select} WHERE a.owner_id = ? OR (a.group_id IS NOT NULL AND a.group_id = ?) ORDER BY a.channel, a.id`
+    ).all(user.id, ownGroupId(user));
   }
 
   function canManage(user, row) {
-    return Boolean(row) && isAdmin(user);
+    if (!row || !isAdmin(user)) return false;
+    if (isSuperAdmin(user)) return true;
+    const groupId = ownGroupId(user);
+    return Number(row.owner_id) === Number(user.id) ||
+      Boolean(groupId) && Number(row.group_id) === groupId;
   }
 
   function assertAdmin(user) {
@@ -211,10 +226,24 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   function setGroup(user, id, groupId) {
-    if (!isAdmin(user)) throw new AccountError("只有管理员可以管理渠道账号", "FORBIDDEN");
     const row = rowById(id);
     if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
+    if (!canManage(user, row)) {
+      throw new AccountError(
+        isAdmin(user) ? "这个号不在你的分组，需要超级管理员调整" : "只有管理员可以管理渠道账号",
+        "FORBIDDEN"
+      );
+    }
     const nextGroupId = groupId ? Number(groupId) : null;
+    if (!isSuperAdmin(user)) {
+      const own = ownGroupId(user);
+      if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
+      if (!nextGroupId) throw new AccountError("解绑接单号需要超级管理员操作", "FORBIDDEN");
+      if (nextGroupId !== own) throw new AccountError("组长只能把号挂到自己的分组", "FORBIDDEN");
+      if (row.group_id && Number(row.group_id) !== own) {
+        throw new AccountError("这个号已经在其他分组，需要超级管理员调整", "FORBIDDEN");
+      }
+    }
     if (nextGroupId && !db.prepare("SELECT id FROM groups WHERE id = ?").get(nextGroupId)) {
       throw new AccountError("分组不存在", "NOT_FOUND");
     }
@@ -254,6 +283,14 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     }
     if (!channelAvailable(channel)) {
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
+    }
+    if (!isSuperAdmin(user)) {
+      const own = ownGroupId(user);
+      if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
+      if (groupId && Number(groupId) !== own) {
+        throw new AccountError("组长只能把号挂到自己的分组", "FORBIDDEN");
+      }
+      groupId = own;
     }
 
     let credentials = null;

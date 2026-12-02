@@ -346,7 +346,7 @@ function showInbox() {
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
   $("#channelsBtn").hidden = !isSuperAdminUser();
-  $("#accountsBtn").hidden = !isSuperAdminUser();
+  $("#accountsBtn").hidden = !isAdminUser();
   $("#teamBtn").hidden = !isAdminUser();
   $("#groupsBtn").hidden = !isAdminUser();
 $("#dispatchBtn").hidden = !isSuperAdminUser();
@@ -4418,10 +4418,8 @@ async function openGroupsModal() {
   $("#createGroupForm").hidden = !isSuperAdminUser();
   state.generatedInvites.clear();
   renderBuildStamp();
-  if (isSuperAdminUser()) {
-    if (!(state.admin?.users || []).length) await loadUsers();
-    await loadGroupAccounts();
-  }
+  if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadUsers();
+  await loadGroupAccounts();
   await loadGroups();
 }
 
@@ -4463,7 +4461,7 @@ function accountChannelName(account) {
   return "飞机号";
 }
 
-function groupAccountsHtml(group) {
+function groupAccountsHtml(group, canUnbind = false) {
   const bound = state.poolAccounts.filter(account => Number(account.groupId) === Number(group.id));
   const boundIds = new Set(bound.map(account => Number(account.id)));
   const options = state.poolAccounts
@@ -4479,7 +4477,7 @@ function groupAccountsHtml(group) {
         <div class="group-account">
           <span class="group-account-name">${escapeHtml(`${accountChannelName(account)} · ${account.label || account.displayName || "账号"}`)}</span>
           <span class="group-account-state">${escapeHtml(accountStatusLabel(account))}</span>
-          <button class="link-button" type="button" data-group-action="unbind-account" data-account-id="${account.id}">解绑</button>
+          ${canUnbind ? `<button class="link-button" type="button" data-group-action="unbind-account" data-account-id="${account.id}">解绑</button>` : ""}
         </div>`).join("")
     : `<div class="group-account-empty">这个组还没有接单号，客户进不来。在下面选一个号绑定。</div>`;
 
@@ -4551,7 +4549,7 @@ function renderGroups() {
           <button class="ghost" type="button" data-group-action="set-leader">设为组长</button>
           <span class="channel-note">直接把人提成组长，不用发邀请码；原组长自动降为客服。</span>
         </div>` : ""}
-        ${canManage ? groupAccountsHtml(group) : ""}
+        ${canManage || isAdminUser() ? groupAccountsHtml(group, canManage) : ""}
         <div class="group-assign">
           <label class="checkline">
             <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}>
@@ -5161,7 +5159,7 @@ function openAccountsModal() {
 }
 
 function accountGroupOptions(selectedId) {
-  const options = [`<option value="">不分组（超管可见）</option>`];
+  const options = isSuperAdminUser() ? [`<option value="">不分组（超管可见）</option>`] : [];
   for (const group of state.groups || []) {
     options.push(`<option value="${group.id}"${Number(selectedId) === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`);
   }
