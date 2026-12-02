@@ -466,3 +466,86 @@ test("group leader can create at most groupAgentLimit agents, super admin is unl
   const me = await request(ctx.base, "/api/auth/me", { cookie: leaderCookie });
   assert.equal(me.data.agentLimit, 5);
 });
+
+test("leader handover invite replaces the group leader and demotes the old one", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "三号组" }
+  });
+  const groupId = created.data.group.id;
+
+  const first = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const firstRegister = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: first.data.invite.code, username: "oldleader", password: "leader-pass-old", displayName: "老组长" }
+  });
+  assert.equal(firstRegister.response.status, 201, JSON.stringify(firstRegister.data));
+  const oldLeaderId = firstRegister.data.user.id;
+
+  const stale = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const handover = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { asLeader: true }
+  });
+  assert.equal(handover.response.status, 201);
+  assert.equal(handover.data.invite.asLeader, true);
+
+  const staleUse = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: stale.data.invite.code, username: "staleleader", password: "leader-pass-st", displayName: "作废码" }
+  });
+  assert.equal(staleUse.response.status, 400, "旧邀请码应被换组长操作作废");
+
+  const handoverRegister = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: handover.data.invite.code, username: "newleader", password: "leader-pass-new", displayName: "新组长" }
+  });
+  assert.equal(handoverRegister.response.status, 201, JSON.stringify(handoverRegister.data));
+  assert.equal(handoverRegister.data.user.role, "admin");
+
+  const groups = await request(ctx.base, "/api/groups", { cookie: rootCookie });
+  const group = groups.data.groups.find(item => item.id === groupId);
+  assert.equal(group.leaderId, handoverRegister.data.user.id);
+  assert.equal(group.leaderName, "新组长");
+
+  const users = await request(ctx.base, "/api/users", { cookie: rootCookie });
+  const oldLeader = users.data.users.find(user => user.id === oldLeaderId);
+  assert.equal(oldLeader.role, "agent");
+});
+
+test("creating a new invite revokes the previous pending code of the group", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "四号组" }
+  });
+  const groupId = created.data.group.id;
+
+  const first = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const second = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  assert.equal(second.response.status, 201);
+  assert.notEqual(first.data.invite.code, second.data.invite.code);
+
+  const staleUse = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: first.data.invite.code, username: "staleone", password: "stale-pass-1", displayName: "旧码" }
+  });
+  assert.equal(staleUse.response.status, 400);
+  assert.match(staleUse.data.error, /作废/);
+
+  const freshUse = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: second.data.invite.code, username: "freshtwo", password: "fresh-pass-1", displayName: "新码" }
+  });
+  assert.equal(freshUse.response.status, 201, JSON.stringify(freshUse.data));
+});

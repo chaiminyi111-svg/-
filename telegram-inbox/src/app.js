@@ -763,7 +763,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
     try {
-      res.status(201).json({ invite: createInvite(db, req.user, id) });
+      res.status(201).json({
+        invite: createInvite(db, req.user, id, { asLeader: Boolean(req.body?.asLeader) })
+      });
     } catch (error) {
       groupError(res, error);
     }

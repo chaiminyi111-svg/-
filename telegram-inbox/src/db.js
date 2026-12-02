@@ -241,6 +241,8 @@ function openDatabase(dbPath) {
   migrateUserRoles(db);
   migrateChannelAccounts(db);
   migrateAccountOwnersToAdmin(db);
+  ensureColumn(db, "invites", "as_leader", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "invites", "revoked_at", "TEXT");
   ensureColumn(db, "conversations", "channel", "TEXT NOT NULL DEFAULT 'telegram'");
   ensureColumn(db, "conversations", "account_id", "INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL");
   ensureColumn(db, "conversations", "notes", "TEXT NOT NULL DEFAULT ''");

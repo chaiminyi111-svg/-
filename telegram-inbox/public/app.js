@@ -4468,6 +4468,7 @@ function renderGroups() {
           <button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>
           ${canManage ? `
             <button class="ghost" type="button" data-group-action="invite">生成组长邀请码</button>
+            <button class="ghost" type="button" data-group-action="replace-leader">换组长 / 重新发码</button>
             <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
           ` : ""}
         </div>
@@ -4483,8 +4484,16 @@ async function handleGroupAction(button) {
   const group = (state.groups || []).find(item => item.id === groupId);
   const action = button.dataset.groupAction;
   try {
-    if (action === "invite") {
-      const data = await api(`/api/groups/${groupId}/invites`, { method: "POST" });
+    if (action === "invite" || action === "replace-leader") {
+      const asLeader = action === "replace-leader";
+      if (asLeader) {
+        const currentLeader = group?.leaderName ? `当前组长是「${group.leaderName}」` : "这个组还没有组长";
+        const ok = window.confirm(
+          `${currentLeader}。\n生成「换组长」邀请码后：\n· 之前的邀请码立即作废\n· 新组长注册成功后自动接任\n· 原组长降为普通客服并退出登录\n\n确定生成？`
+        );
+        if (!ok) return;
+      }
+      const data = await api(`/api/groups/${groupId}/invites`, { method: "POST", body: { asLeader } });
       const box = card.querySelector(".group-invite");
       box.hidden = false;
       const inviteLink = `${location.origin}/app?invite=${encodeURIComponent(data.invite.code)}`;
@@ -4492,8 +4501,11 @@ async function handleGroupAction(button) {
         <button class="link-button" type="button" data-copy-code="${escapeHtml(data.invite.code)}">复制邀请码</button>
         <button class="link-button" type="button" data-copy-code="${escapeHtml(inviteLink)}">复制直达链接</button>
         <div class="channel-note">直接把这个链接发给组长，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
-        <span class="channel-note">一次性使用，组长注册成功后自动作废。</span>`;
-      showToast("邀请码已生成", "success");
+        <span class="channel-note">${data.invite.asLeader
+          ? "换组长码：新注册的人自动接任组长，原组长降为普通客服。一次性使用。"
+          : "一次性使用；生成新码会让这张码作废。"}</span>`;
+      showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
+      await loadGroups();
       return;
     }
     if (action === "toggle") {

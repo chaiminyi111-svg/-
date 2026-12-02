@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const { audit, withTransaction } = require("./db");
-const { hashPassword } = require("./auth");
+const { hashPassword, destroyUserSessions } = require("./auth");
 const { nowIso } = require("./util");
 
 const DEFAULT_ASSIGNMENT = { enabled: false, strategy: "least_active", maxActive: 0 };
@@ -117,18 +117,26 @@ function saveGroupAssignment(db, actor, groupId, settings) {
   return next;
 }
 
-function createInvite(db, actor, groupId) {
+function createInvite(db, actor, groupId, options = {}) {
   const group = getGroup(db, groupId);
   if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+  const asLeader = Boolean(options.asLeader);
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
   const now = nowIso();
+  const superseded = db.prepare("SELECT id, code FROM invites WHERE group_id = ? AND used_at IS NULL AND revoked_at IS NULL").all(groupId);
+  db.prepare("UPDATE invites SET revoked_at = ? WHERE group_id = ? AND used_at IS NULL AND revoked_at IS NULL").run(now, groupId);
+  if (superseded.length) {
+    audit(db, actor.id, "invite.superseded", "group", groupId, JSON.stringify({
+      codes: superseded.map(item => item.code)
+    }));
+  }
   const id = Number(
     db.prepare(
-      "INSERT INTO invites (code, group_id, role, created_by, created_at) VALUES (?, ?, 'admin', ?, ?)"
-    ).run(code, groupId, actor.id, now).lastInsertRowid
+      "INSERT INTO invites (code, group_id, role, as_leader, created_by, created_at) VALUES (?, ?, 'admin', ?, ?, ?)"
+    ).run(code, groupId, asLeader ? 1 : 0, actor.id, now).lastInsertRowid
   );
-  audit(db, actor.id, "invite.created", "invite", id, JSON.stringify({ groupId }));
-  return { id, code, groupId };
+  audit(db, actor.id, "invite.created", "invite", id, JSON.stringify({ groupId, asLeader }));
+  return { id, code, groupId, asLeader };
 }
 
 function listInvites(db, groupId = null) {
@@ -148,6 +156,8 @@ function listInvites(db, groupId = null) {
     groupName: row.group_name || "",
     usedAt: row.used_at || null,
     usedByName: row.used_by_name || "",
+    revokedAt: row.revoked_at || null,
+    asLeader: Boolean(row.as_leader),
     createdAt: row.created_at
   }));
 }
@@ -178,6 +188,7 @@ function registerWithInvite(db, input) {
     const invite = db.prepare("SELECT * FROM invites WHERE code = ?").get(code);
     if (!invite) throw Object.assign(new Error("邀请码无效"), { code: "INVALID" });
     if (invite.used_at) throw Object.assign(new Error("邀请码已被使用"), { code: "INVALID" });
+    if (invite.revoked_at) throw Object.assign(new Error("邀请码已作废，请向超级管理员索要新码"), { code: "INVALID" });
     const group = getGroup(db, invite.group_id);
     if (!group || !group.active) throw Object.assign(new Error("分组已停用"), { code: "INVALID" });
     if (db.prepare("SELECT id FROM users WHERE username = ?").get(username)) {
@@ -193,8 +204,23 @@ function registerWithInvite(db, input) {
       ).run(username, displayName, hashPassword(password), group.id, now, now).lastInsertRowid
     );
     db.prepare("UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?").run(now, userId, invite.id);
-    if (!group.leader_id) {
+    const previousLeaderId = group.leader_id ? Number(group.leader_id) : null;
+    const takeOver = Boolean(invite.as_leader) || !previousLeaderId;
+    if (takeOver) {
       db.prepare("UPDATE groups SET leader_id = ?, updated_at = ? WHERE id = ?").run(userId, now, group.id);
+      if (previousLeaderId && previousLeaderId !== userId) {
+        const prev = db.prepare("SELECT * FROM users WHERE id = ?").get(previousLeaderId);
+        if (prev && prev.role === "admin") {
+          db.prepare("UPDATE users SET role = 'agent', updated_at = ? WHERE id = ?").run(now, previousLeaderId);
+          destroyUserSessions(db, previousLeaderId);
+          audit(db, userId, "group.leader_replaced", "group", group.id, JSON.stringify({
+            groupId: group.id,
+            previousLeaderId,
+            previousLeader: prev.username,
+            newLeaderId: userId
+          }));
+        }
+      }
     }
     audit(db, userId, "invite.redeemed", "invite", invite.id, JSON.stringify({ groupId: group.id, username }));
     return db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
