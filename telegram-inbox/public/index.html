@@ -1103,11 +1103,13 @@
     <div class="modal-card accounts-card" role="dialog" aria-modal="true" aria-labelledby="accountsTitle">
       <header class="modal-head">
         <div>
-          <h3 id="accountsTitle">飞机号 / WS 号账号池</h3>
-          <p>管理员集中挂载多个 Telegram 个人号（飞机号）和 WhatsApp 个人号（WS）。添加后用手机扫码登录。</p>
+          <h3 id="accountsTitle">账号池 · 飞机号 / WhatsApp</h3>
+          <p>三步：① 填名称添加 → ② 点「扫码登录」→ ③ 用手机 Telegram / WhatsApp 扫码。Telegram Bot 不在这里，去「管理 → 渠道与账号」加。</p>
         </div>
         <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
+
+      <div id="accountsPoolSummary" class="admin-channel-summary"></div>
 
       <div class="accounts-layout">
         <section class="accounts-add">
@@ -1175,25 +1177,26 @@
       <header class="modal-head">
         <div>
           <h3 id="adminTitle">管理员控制台</h3>
-          <p>系统状态、员工、审计、数据、渠道和安全设置。</p>
+          <p>上面选一项，下面只看这一项的内容。日常最常用的是「渠道与账号」。</p>
         </div>
         <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
       <div class="admin-tabs" role="tablist" aria-label="管理功能">
-        <button class="admin-tab active" type="button" data-admin-tab="overview">系统状态</button>
-        <button class="admin-tab" type="button" data-admin-tab="employees">员工账号</button>
-        <button class="admin-tab" type="button" data-admin-tab="audit">审计日志</button>
-        <button class="admin-tab" type="button" data-admin-tab="data">数据管理</button>
-        <button class="admin-tab" type="button" data-admin-tab="channels">渠道账号</button>
+        <button class="admin-tab active" type="button" data-admin-tab="channels">渠道与账号</button>
+        <button class="admin-tab" type="button" data-admin-tab="overview">运行状态</button>
+        <button class="admin-tab" type="button" data-admin-tab="employees">员工与分组</button>
+        <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
+        <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
         <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
       </div>
+      <p id="adminTabHint" class="admin-tab-hint"></p>
 
       <div class="admin-panels">
         <section class="admin-panel" data-admin-panel="overview">
           <div class="admin-toolbar">
             <div>
-              <h4>系统状态</h4>
+              <h4>运行状态</h4>
               <p>服务、内存、磁盘、数据库和渠道连接情况。</p>
             </div>
             <button id="adminSystemRefresh" class="ghost" type="button">刷新</button>
@@ -1214,7 +1217,7 @@
         <section class="admin-panel" data-admin-panel="employees" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>员工账号</h4>
+              <h4>员工与分组</h4>
               <p>新建、重置密码、停用/启用、强制下线、删除账号，并查看当前接待会话。渠道账号由管理员统一管理。</p>
             </div>
             <button id="adminOpenTeam" class="ghost" type="button">完整团队管理</button>
@@ -1257,7 +1260,7 @@
         <section class="admin-panel" data-admin-panel="audit" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>审计日志</h4>
+              <h4>操作记录</h4>
               <p>登录、账号变更、渠道账号管理、导出、备份和渠道配置都会记录。</p>
             </div>
             <div class="admin-toolbar-actions">
@@ -1271,7 +1274,7 @@
         <section class="admin-panel" data-admin-panel="data" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>数据管理</h4>
+              <h4>数据与备份</h4>
               <p>备份数据库、下载备份、导出会话 CSV 和清理旧消息。</p>
             </div>
             <button id="adminDataRefresh" class="ghost" type="button">刷新</button>
@@ -1303,53 +1306,60 @@
         <section class="admin-panel" data-admin-panel="channels" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>渠道账号</h4>
-              <p>管理员集中挂载多个 Telegram（飞机号）和 WhatsApp 个人号，员工账号不再绑定个人号。</p>
+              <h4>渠道与账号</h4>
+              <p>这一页只看两件事：每个号在不在线、每个号进来了哪些客户。添加 / 扫码 / 退出账号在顶栏「账号池」。</p>
             </div>
-            <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
+            <div class="admin-toolbar-actions">
+              <button id="adminOpenPool" class="ghost" type="button">打开账号池</button>
+              <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
+            </div>
           </div>
-          <div id="adminDiagnostics" class="admin-diag"></div>
+
+          <div id="adminChannelSummary" class="admin-channel-summary"></div>
 
           <div class="admin-block">
-            <h4>添加渠道账号</h4>
-            <p class="channel-note">Telegram Bot 填 Token 后即可接收消息；Telegram 个人号和 WhatsApp 个人号添加后用手机扫码登录。可同时挂载多个账号。</p>
+            <h4 class="admin-step-title"><span class="admin-step">①</span> 添加 Telegram Bot</h4>
+            <p class="channel-note">Bot 只需粘贴 @BotFather 给的 Token，粘贴即上线，不用扫码。飞机号和 WhatsApp 请去顶栏「账号池」添加。</p>
             <form id="adminAddAccountForm" class="admin-form">
               <div class="admin-form-grid">
                 <label>渠道
                   <select id="adminNewAccountChannel">
-                    <option value="telegram_bot">Telegram Bot（多机器人）</option>
-                    <option value="telegram_user">Telegram 个人号（飞机号）</option>
-                    <option value="whatsapp_web">WhatsApp 个人号</option>
+                    <option value="telegram_bot">Telegram Bot（填 Token）</option>
                   </select>
                 </label>
-                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：客服 Bot 1 / 飞机号 1 / 客服 WhatsApp"></label>
+                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：客服 Bot 1（可留空，自动用机器人用户名）"></label>
               </div>
               <label id="adminNewAccountTokenWrap">Bot Token
                 <input id="adminNewAccountToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">
               </label>
-              <button class="primary" type="submit">添加账号</button>
+              <button class="primary" type="submit">添加 Bot</button>
               <div id="adminAccountMessage" class="form-error" hidden></div>
             </form>
+            <p class="channel-note">要挂飞机号（Telegram 个人号）或 WhatsApp 个人号？<button id="adminOpenPoolInline" class="link-button" type="button">去账号池扫码登录</button></p>
           </div>
 
-          <div class="admin-block">
-            <h4>批量添加 Telegram Bot</h4>
-            <p class="channel-note">每行一个 BotFather Token。可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
-            <form id="adminBatchBotForm" class="admin-form batch-bot-form">
-              <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
-              <button class="primary" type="submit">批量添加并启动</button>
-              <div id="adminBatchBotMessage" class="batch-result" hidden></div>
-            </form>
-          </div>
+          <details class="admin-advanced">
+            <summary>高级：一次批量添加多个 Bot</summary>
+            <div class="admin-block">
+              <p class="channel-note">每行一个 BotFather Token，可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
+              <form id="adminBatchBotForm" class="admin-form batch-bot-form">
+                <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
+                <button class="primary" type="submit">批量添加并启动</button>
+                <div id="adminBatchBotMessage" class="batch-result" hidden></div>
+              </form>
+            </div>
+          </details>
 
           <div class="admin-block">
-            <h4>账号列表</h4>
+            <h4 class="admin-step-title"><span class="admin-step">②</span> 每个号的状态</h4>
+            <p class="channel-note">在线 = 正在收消息；待扫码 = 还没登录；掉线 = 需要重新扫码。</p>
+            <div id="adminDiagnostics" class="admin-diag"></div>
             <div id="adminDiagnosticAccounts" class="admin-account-list"></div>
           </div>
 
           <div class="admin-block">
-            <h4>客户会话（按账号）</h4>
-            <p class="channel-note">这里显示每个渠道账号进来的客户，可直接在右侧选择客服并分配。</p>
+            <h4 class="admin-step-title"><span class="admin-step">③</span> 每个号进来的客户</h4>
+            <p class="channel-note">按账号分组列出客户会话，可以直接在这里选客服分配，不用回主界面找。</p>
             <div id="adminAccountConversations" class="admin-account-list"></div>
           </div>
         </section>

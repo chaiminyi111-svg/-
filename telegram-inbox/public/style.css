@@ -4222,3 +4222,111 @@ body.image-viewer-open { overflow: hidden; }
 .alert-banner-close:hover {
   opacity: 1;
 }
+
+/* 管理面板信息层级：分区、编号步骤、概览卡片 */
+.admin-tab-hint {
+  margin: 0 24px 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f6f7f9;
+  color: #5b6472;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.admin-toolbar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-channel-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0 24px 16px;
+}
+
+.admin-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #e3e6ea;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.admin-channel-card strong {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.admin-channel-card-label {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.admin-channel-card-detail {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.admin-channel-card.good {
+  border-color: #b7e1c1;
+  background: #f4fbf6;
+}
+
+.admin-channel-card.warn {
+  border-color: #f0dca8;
+  background: #fffdf4;
+}
+
+.admin-channel-card.bad {
+  border-color: #f3c0bb;
+  background: #fdf5f4;
+}
+
+.admin-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #1f2937;
+  color: #fff;
+  font-size: 12px;
+}
+
+.admin-advanced {
+  margin: 0 24px 16px;
+  padding: 8px 14px;
+  border: 1px dashed #d7dbe0;
+  border-radius: 10px;
+}
+
+.admin-advanced > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.admin-advanced .admin-block {
+  margin-top: 12px;
+}
+
+.link-button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #2563eb;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}

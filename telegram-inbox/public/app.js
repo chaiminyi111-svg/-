@@ -4958,7 +4958,7 @@ function renderAdminCards(container, cards) {
   }
 }
 
-function openAdminModal(tab = "overview") {
+function openAdminModal(tab = "channels") {
   if (!isAdminUser()) return;
   $("#adminModal").hidden = false;
   switchAdminTab(tab);
@@ -5038,8 +5038,19 @@ async function accountPoolAddAccount(event) {
   }
 }
 
+const ADMIN_TAB_HINTS = {
+  channels: "渠道与账号：看每个号在不在线、每个号进来了哪些客户。添加/扫码去顶栏「账号池」。",
+  overview: "运行状态：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
+  employees: "员工与分组：新建客服/组长/统计员账号，设置分组与接待上限。",
+  data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
+  audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
+  security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。"
+};
+
 function switchAdminTab(tab) {
   state.admin.tab = tab;
+  const hint = $("#adminTabHint");
+  if (hint) hint.textContent = ADMIN_TAB_HINTS[tab] || "";
   $$(".admin-tab").forEach(button => {
     button.classList.toggle("active", button.dataset.adminTab === tab);
   });
@@ -5585,10 +5596,44 @@ function renderAccountCards(container, accounts, overview, emptyText) {
   }
 }
 
+function channelSummaryCards(accounts) {
+  const groups = [
+    { key: "telegram_bot", label: "Telegram Bot" },
+    { key: "telegram_user", label: "飞机号" },
+    { key: "whatsapp_web", label: "WhatsApp 个人号" }
+  ];
+  return groups.map(group => {
+    const list = accounts.filter(account => account.channel === group.key);
+    const online = list.filter(account => account.status?.running).length;
+    const waiting = list.filter(account => !account.status?.running && !account.status?.error).length;
+    const broken = list.filter(account => account.status?.error).length;
+    const tone = broken ? "bad" : list.length && online === list.length ? "good" : list.length ? "warn" : "";
+    const detail = !list.length
+      ? "还没有账号"
+      : `${online} 在线${waiting ? ` · ${waiting} 待登录` : ""}${broken ? ` · ${broken} 需处理` : ""}`;
+    return `
+      <div class="admin-channel-card ${tone}">
+        <span class="admin-channel-card-label">${escapeHtml(group.label)}</span>
+        <strong>${list.length}</strong>
+        <span class="admin-channel-card-detail">${escapeHtml(detail)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderChannelSummary(accounts) {
+  const html = channelSummaryCards(accounts);
+  for (const selector of ["#adminChannelSummary", "#accountsPoolSummary"]) {
+    const box = $(selector);
+    if (box) box.innerHTML = html;
+  }
+}
+
 function renderAdminDiagnostics() {
   const data = state.admin.diagnostics;
   const box = $("#adminDiagnostics");
   if (!data || !box) return;
+  renderChannelSummary(data.accounts || []);
   const botAccounts = (data.accounts || []).filter(account => account.channel === "telegram_bot");
   const botsOnline = botAccounts.filter(account => account.status?.running).length;
   const rows = [
@@ -6511,6 +6556,12 @@ function bindEvents() {
     adminCleanup(false);
   });
   $("#adminDiagRefresh").addEventListener("click", loadAdminChannels);
+  for (const id of ["#adminOpenPool", "#adminOpenPoolInline"]) {
+    $(id)?.addEventListener("click", () => {
+      $("#adminModal").hidden = true;
+      openAccountsModal();
+    });
+  }
   $("#adminAddAccountForm").addEventListener("submit", adminAddAccount);
   $("#adminBatchBotForm").addEventListener("submit", adminBatchAddBots);
   $("#adminNewAccountChannel").addEventListener("change", toggleAdminAccountToken);
