@@ -58,6 +58,7 @@ const {
   listCannedReplies,
   getCannedReplyById,
   getStats,
+  getLeadStats,
   getTeamDailyStats,
   getLatestAiSuggestion,
   getAiSuggestionById,
@@ -2102,6 +2103,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         slaFirstResponseMinutes: config.slaFirstResponseMinutes
       })
     });
+  });
+
+  app.get("/api/stats/leads", requireAuth, (req, res) => {
+    const scope = req.user.role === "agent" ? { userId: req.user.id } : {};
+    res.json({ leads: getLeadStats(db, req.query.days, scope) });
   });
 
   app.get("/api/stats/team-daily", requireAuth, (req, res) => {

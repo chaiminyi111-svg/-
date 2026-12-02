@@ -120,6 +120,8 @@ const state = {
   statsDays: 7,
   teamDaily: null,
   sidebarStats: null,
+  leads: null,
+  leadTimer: null,
   sidebarTimer: null,
   viewerDays: 1,
   translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
@@ -291,6 +293,7 @@ async function enterInbox() {
     loadAiPreferences(),
     loadConversations(),
     loadSidebarStats(),
+    loadLeadStats(),
     loadTicketSummary()
   ]);
   connectRealtime();
@@ -2026,9 +2029,33 @@ async function uploadAttachment(file) {
 
 /* ---------- Sidebar stats ---------- */
 function scheduleSidebarStats() {
+  scheduleLeadStats();
   if (!state.me || state.me.role === "viewer") return;
   if (state.sidebarTimer) clearTimeout(state.sidebarTimer);
   state.sidebarTimer = setTimeout(loadSidebarStats, 500);
+}
+
+function scheduleLeadStats() {
+  if (!state.me) return;
+  if (state.leadTimer) clearTimeout(state.leadTimer);
+  state.leadTimer = setTimeout(loadLeadStats, 500);
+}
+
+async function loadLeadStats() {
+  if (!state.me) return;
+  try {
+    const data = await api("/api/stats/leads?days=1");
+    state.leads = data.leads;
+    renderLeadStats();
+  } catch {}
+}
+
+function renderLeadStats() {
+  const leads = state.leads;
+  if (!leads) return;
+  $("#leadsToday").textContent = Number(leads.total || 0).toLocaleString("zh-CN");
+  $("#leadsDuplicate").textContent = Number(leads.duplicate || 0).toLocaleString("zh-CN");
+  $("#leadsValid").textContent = Number(leads.valid || 0).toLocaleString("zh-CN");
 }
 
 async function loadSidebarStats() {
