@@ -449,18 +449,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.locals.tickets = tickets;
   app.locals.admin = admin;
 
-  app.get("/api/alerts", requireAuth, (req, res) => {
-    res.json({ alerts: app.locals.ops ? app.locals.ops.currentAlerts() : [] });
-  });
-
-  app.post("/api/admin/ops/test-notify", requireAdmin, async (req, res) => {
-    if (!app.locals.ops) return jsonError(res, 503, "运维服务未启动");
-    const result = await app.locals.ops.sendTest();
-    audit(db, req.user.id, "ops.test_notify", "ops", "telegram");
-    if (!result.sent) return jsonError(res, 400, result.reason || "发送失败");
-    res.json({ ok: true });
-  });
-
   function ticketErrorResponse(res, error) {
     const status = error?.code === "NOT_FOUND" ? 404
       : error?.code === "FORBIDDEN" ? 403
@@ -531,6 +519,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/auth/me",
     "/api/auth/logout",
     "/api/auth/password",
+    "/api/alerts",
     "/api/stats",
     "/api/stats/team-daily",
     "/api/stats/leads",
@@ -660,6 +649,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (token) destroySession(db, token);
     if (req.user) audit(db, req.user.id, "auth.logout", "user", req.user.id);
     clearSessionCookie(req, res, config);
+    res.json({ ok: true });
+  });
+
+  app.get("/api/alerts", requireAuth, (req, res) => {
+    res.json({ alerts: app.locals.ops ? app.locals.ops.currentAlerts() : [] });
+  });
+
+  app.post("/api/admin/ops/test-notify", requireAdmin, async (req, res) => {
+    if (!app.locals.ops) return jsonError(res, 503, "运维服务未启动");
+    const result = await app.locals.ops.sendTest();
+    audit(db, req.user.id, "ops.test_notify", "ops", "telegram");
+    if (!result.sent) return jsonError(res, 400, result.reason || "发送失败");
     res.json({ ok: true });
   });
 
