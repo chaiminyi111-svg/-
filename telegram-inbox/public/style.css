@@ -3227,6 +3227,12 @@ input:focus, select:focus, textarea:focus {
   cursor: pointer;
 }
 .admin-card button.danger:hover { background: #ffe9e9; }
+.team-card button.danger {
+  border: 1px solid #e6a4a4;
+  background: #fff5f5;
+  color: #b3261e;
+}
+.team-card button.danger:hover { background: #ffe9e9; }
 .admin-totp-result {
   border: 1px dashed var(--ui-modal-line, var(--line));
   border-radius: 9px;

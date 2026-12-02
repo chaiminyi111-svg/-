@@ -89,6 +89,7 @@ const {
   readGroupAssignment,
   saveGroupAssignment,
   createInvite,
+  deleteGroup,
   listInvites,
   revokeInvite,
   registerWithInvite
@@ -735,6 +736,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
+  app.delete("/api/groups/:id", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    try {
+      res.json({ result: deleteGroup(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
   app.get("/api/groups/:id/assignment", requireAdmin, (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
@@ -756,6 +767,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.get("/api/groups/:id/invites", requireSuperAdmin, (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!getGroup(db, id)) return jsonError(res, 404, "分组不存在");
     res.json({ invites: listInvites(db, id) });
   });
 

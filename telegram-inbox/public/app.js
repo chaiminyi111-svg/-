@@ -4470,6 +4470,7 @@ function renderGroups() {
             <button class="ghost" type="button" data-group-action="invite">生成组长邀请码</button>
             <button class="ghost" type="button" data-group-action="replace-leader">换组长 / 重新发码</button>
             <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
+            <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
           ` : ""}
         </div>
         <div class="group-invite" hidden></div>
@@ -4506,6 +4507,22 @@ async function handleGroupAction(button) {
           : "一次性使用；生成新码会让这张码作废。"}</span>`;
       showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
+      return;
+    }
+    if (action === "delete") {
+      if (!group) return;
+      const agentCount = Number(group.agentCount) || 0;
+      if (!window.confirm(`第 1 步 / 共 3 步：要删除分组「${group.name}」吗？`)) return;
+      if (!window.confirm(`第 2 步 / 共 3 步：组内 ${agentCount} 个客服会变成「未分组」，历史会话和客户资料保留不删。继续？`)) return;
+      const typed = window.prompt(`第 3 步 / 共 3 步：请输入分组名称「${group.name}」以确认删除`);
+      if (typed === null) return;
+      if (typed.trim() !== group.name) {
+        window.alert("名称不一致，已取消删除。");
+        return;
+      }
+      const data = await api(`/api/groups/${groupId}`, { method: "DELETE", body: { name: group.name } });
+      showToast(`分组「${data.result.name}」已删除，${data.result.users} 个客服转为未分组`, "success");
+      await Promise.all([loadGroups(), isAdminUser() ? loadUsers() : Promise.resolve()]);
       return;
     }
     if (action === "toggle") {

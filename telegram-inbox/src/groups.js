@@ -139,6 +139,25 @@ function createInvite(db, actor, groupId, options = {}) {
   return { id, code, groupId, asLeader };
 }
 
+function deleteGroup(db, actor, id, input = {}) {
+  const group = getGroup(db, id);
+  if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+  const expected = String(input?.name || "").trim();
+  if (!expected) throw Object.assign(new Error("请输入分组名称以确认删除"), { code: "INVALID" });
+  if (expected !== group.name) throw Object.assign(new Error("分组名称不匹配，删除已取消"), { code: "INVALID" });
+  const now = nowIso();
+  const stats = withTransaction(db, () => {
+    const users = Number(db.prepare("UPDATE users SET group_id = NULL, updated_at = ? WHERE group_id = ?").run(now, id).changes);
+    const conversations = Number(db.prepare("UPDATE conversations SET group_id = NULL, updated_at = ? WHERE group_id = ?").run(now, id).changes);
+    const accounts = Number(db.prepare("UPDATE channel_accounts SET group_id = NULL, updated_at = ? WHERE group_id = ?").run(now, id).changes);
+    const invites = Number(db.prepare("DELETE FROM invites WHERE group_id = ?").run(id).changes);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(id);
+    return { users, conversations, accounts, invites };
+  });
+  audit(db, actor.id, "group.deleted", "group", id, JSON.stringify({ name: group.name, ...stats }));
+  return { ok: true, name: group.name, ...stats };
+}
+
 function listInvites(db, groupId = null) {
   const where = groupId ? "WHERE i.group_id = ?" : "";
   const params = groupId ? [groupId] : [];
@@ -235,6 +254,7 @@ module.exports = {
   readGroupAssignment,
   saveGroupAssignment,
   createInvite,
+  deleteGroup,
   listInvites,
   revokeInvite,
   registerWithInvite

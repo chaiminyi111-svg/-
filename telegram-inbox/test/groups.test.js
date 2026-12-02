@@ -549,3 +549,62 @@ test("creating a new invite revokes the previous pending code of the group", asy
   });
   assert.equal(freshUse.response.status, 201, JSON.stringify(freshUse.data));
 });
+
+test("super admin deletes a group with name confirmation, leader cannot", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "待删组" }
+  });
+  const groupId = created.data.group.id;
+
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "delleader", password: "leader-pass-del", displayName: "待删组长" }
+  });
+  const leaderCookie = leader.cookie;
+
+  const denied = await request(ctx.base, `/api/groups/${groupId}`, {
+    method: "DELETE",
+    cookie: leaderCookie,
+    body: { name: "待删组" }
+  });
+  assert.equal(denied.response.status, 403);
+
+  const wrongName = await request(ctx.base, `/api/groups/${groupId}`, {
+    method: "DELETE",
+    cookie: rootCookie,
+    body: { name: "写错的组名" }
+  });
+  assert.equal(wrongName.response.status, 400);
+
+  const missingName = await request(ctx.base, `/api/groups/${groupId}`, {
+    method: "DELETE",
+    cookie: rootCookie,
+    body: {}
+  });
+  assert.equal(missingName.response.status, 400);
+
+  const deleted = await request(ctx.base, `/api/groups/${groupId}`, {
+    method: "DELETE",
+    cookie: rootCookie,
+    body: { name: "待删组" }
+  });
+  assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
+  assert.equal(deleted.data.result.users, 1);
+
+  const groups = await request(ctx.base, "/api/groups", { cookie: rootCookie });
+  assert.equal(groups.data.groups.some(item => item.id === groupId), false);
+
+  const users = await request(ctx.base, "/api/users", { cookie: rootCookie });
+  const leaderUser = users.data.users.find(user => user.id === leader.data.user.id);
+  assert.equal(leaderUser.groupId, null);
+
+  const invites = await request(ctx.base, `/api/groups/${groupId}/invites`, { cookie: rootCookie });
+  assert.equal(invites.response.status, 404);
+});
