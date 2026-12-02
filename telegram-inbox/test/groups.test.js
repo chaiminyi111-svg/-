@@ -8,6 +8,7 @@ const { openDatabase, bootstrapAdmin } = require("../src/db");
 const { createApp } = require("../src/app");
 const { createLogger } = require("../src/util");
 const { autoAssignConversation } = require("../src/assignment");
+const { createAccountsService } = require("../src/accounts");
 
 function createConfig(tempDir) {
   return {
@@ -33,7 +34,9 @@ async function startApp() {
   const config = createConfig(tempDir);
   const db = openDatabase(config.dbPath);
   bootstrapAdmin(db, config);
-  const app = createApp({ db, config, logger: createLogger("error") });
+  const logger = createLogger("error");
+  const accounts = createAccountsService({ db, config, logger });
+  const app = createApp({ db, config, logger, accounts });
   const server = await new Promise(resolve => {
     const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
   });
@@ -348,4 +351,69 @@ test("group leaders only see their own group statistics", async t => {
     rootStats.data.stats.agents.map(agent => agent.username).sort(),
     ["agentA", "agentB", "leaderA", "root"]
   );
+});
+
+test("channel accounts carry their group onto conversations", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "账号分组" }
+  });
+  const groupId = group.data.group.id;
+
+  const now = new Date().toISOString();
+  const accountId = Number(ctx.db.prepare(
+    `INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at)
+     VALUES ('telegram_user', 1, '飞机号 1', '/tmp/fake', ?, ?)`
+  ).run(now, now).lastInsertRowid);
+
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, account_id, created_at, updated_at)
+     VALUES ('tg:9001', 'telegram', '账号客户', 'open', ?, ?, ?)`
+  ).run(accountId, now, now).lastInsertRowid);
+
+  const before = ctx.db.prepare("SELECT group_id FROM conversations WHERE id = ?").get(conversationId);
+  assert.equal(before.group_id, null);
+
+  const bound = await request(ctx.base, `/api/accounts/${accountId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { groupId }
+  });
+  assert.equal(bound.response.status, 200, JSON.stringify(bound.data));
+  assert.equal(bound.data.account.groupId, groupId);
+  assert.equal(bound.data.account.groupName, "账号分组");
+
+  const after = ctx.db.prepare("SELECT group_id FROM conversations WHERE id = ?").get(conversationId);
+  assert.equal(after.group_id, groupId);
+
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "acctLeader", password: "acctLeader-pass" }
+  });
+  const leaderList = await request(ctx.base, "/api/conversations", { cookie: leader.cookie });
+  assert.equal(leaderList.response.status, 200);
+  assert.equal(leaderList.data.items.some(item => item.id === conversationId), true);
+
+  const denied = await request(ctx.base, `/api/accounts/${accountId}`, {
+    method: "PATCH",
+    cookie: leader.cookie,
+    body: { groupId: null }
+  });
+  assert.equal(denied.response.status, 403);
+
+  const badGroup = await request(ctx.base, `/api/accounts/${accountId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { groupId: 9999 }
+  });
+  assert.equal(badGroup.response.status, 404);
 });

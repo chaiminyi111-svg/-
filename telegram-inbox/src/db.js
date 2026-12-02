@@ -403,18 +403,22 @@ function migrateSuperAdminRole(db) {
 function migrateGroups(db) {
   ensureColumn(db, "users", "group_id", "INTEGER");
   ensureColumn(db, "conversations", "group_id", "INTEGER");
+  ensureColumn(db, "channel_accounts", "group_id", "INTEGER");
   db.exec("CREATE INDEX IF NOT EXISTS idx_users_group ON users(group_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_group ON conversations(group_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_group ON channel_accounts(group_id)");
 
+  db.exec("DROP TRIGGER IF EXISTS conversations_set_group");
   db.exec(`
-    CREATE TRIGGER IF NOT EXISTS conversations_set_group
+    CREATE TRIGGER conversations_set_group
     AFTER INSERT ON conversations
     WHEN NEW.group_id IS NULL AND NEW.account_id IS NOT NULL
     BEGIN
       UPDATE conversations
          SET group_id = (
-           SELECT u.group_id FROM channel_accounts a
-             JOIN users u ON u.id = a.owner_id
+           SELECT COALESCE(a.group_id, u.group_id)
+             FROM channel_accounts a
+             LEFT JOIN users u ON u.id = a.owner_id
             WHERE a.id = NEW.account_id
          )
        WHERE id = NEW.id;
@@ -424,8 +428,9 @@ function migrateGroups(db) {
   db.exec(`
     UPDATE conversations
        SET group_id = (
-         SELECT u.group_id FROM channel_accounts a
-           JOIN users u ON u.id = a.owner_id
+         SELECT COALESCE(a.group_id, u.group_id)
+           FROM channel_accounts a
+           LEFT JOIN users u ON u.id = a.owner_id
           WHERE a.id = conversations.account_id
        )
      WHERE group_id IS NULL AND account_id IS NOT NULL

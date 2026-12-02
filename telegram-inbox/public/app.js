@@ -4926,7 +4926,47 @@ function openAccountsModal() {
   $("#accountsModal").hidden = false;
   const message = $("#accountsAddMessage");
   if (message) message.hidden = true;
-  loadAdminChannels();
+  ensureGroupsLoaded().then(() => {
+    renderAccountGroupSelect();
+    loadAdminChannels();
+  });
+}
+
+function accountGroupOptions(selectedId) {
+  const options = [`<option value="">不分组（超管可见）</option>`];
+  for (const group of state.groups || []) {
+    options.push(`<option value="${group.id}"${Number(selectedId) === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`);
+  }
+  return options.join("");
+}
+
+function renderAccountGroupSelect() {
+  const select = $("#accountsNewGroup");
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = accountGroupOptions(current);
+}
+
+async function ensureGroupsLoaded() {
+  if (state.groups) return;
+  if (!isSuperAdminUser()) return;
+  try {
+    const data = await api("/api/groups");
+    state.groups = data.groups || [];
+  } catch {
+    state.groups = [];
+  }
+}
+
+async function changeAccountGroup(accountId, groupId) {
+  try {
+    await api(`/api/accounts/${accountId}`, { method: "PATCH", body: { groupId: Number(groupId) || null } });
+    showToast("分组已更新，该账号的会话随之划入分组", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadAdminChannels();
+  }
 }
 
 async function accountPoolAddAccount(event) {
@@ -4935,8 +4975,9 @@ async function accountPoolAddAccount(event) {
   message.hidden = true;
   const channel = $("#accountsNewChannel").value;
   const label = $("#accountsNewLabel").value.trim();
+  const groupId = Number($("#accountsNewGroup")?.value || 0) || null;
   try {
-    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "" } });
+    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "", groupId } });
     if (channel === "snapchat") {
       event.target.reset();
       showToast("Snapchat 账号已添加，请上传登录状态", "success");
@@ -5438,6 +5479,17 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       status.appendChild(error);
     }
     row.append(title, status);
+    if (state.groups?.length) {
+      const groupLabel = document.createElement("label");
+      groupLabel.className = "account-group-row";
+      groupLabel.textContent = "分组 ";
+      const select = document.createElement("select");
+      select.className = "mini-select";
+      select.dataset.accountGroup = String(account.id);
+      select.innerHTML = accountGroupOptions(account.groupId);
+      groupLabel.appendChild(select);
+      row.appendChild(groupLabel);
+    }
     if (account.status?.qr) {
       const qr = document.createElement("div");
       qr.className = "qr-wrap";
@@ -6328,6 +6380,11 @@ function bindEvents() {
   $("#accountsAddForm").addEventListener("submit", accountPoolAddAccount);
   for (const container of ["#accountsList", "#adminDiagnosticAccounts"]) {
     document.querySelector(container)?.addEventListener("change", event => {
+      const groupSelect = event.target.closest("select[data-account-group]");
+      if (groupSelect) {
+        changeAccountGroup(Number(groupSelect.dataset.accountGroup), groupSelect.value);
+        return;
+      }
       const input = event.target.closest("input[data-snapchat-upload]");
       if (!input) return;
       const file = input.files?.[0];

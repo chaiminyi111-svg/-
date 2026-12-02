@@ -71,9 +71,11 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   function rowById(id) {
     return db.prepare(
-      `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
+      `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
+              g.name AS group_name
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
+       LEFT JOIN groups g ON g.id = a.group_id
        WHERE a.id = ?`
     ).get(id);
   }
@@ -81,9 +83,11 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   function rowsForUser(user) {
     if (!isAdmin(user)) return [];
     return db.prepare(
-      `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username
+      `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
+              g.name AS group_name
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
+       LEFT JOIN groups g ON g.id = a.group_id
        ORDER BY a.channel, a.id`
     ).all();
   }
@@ -184,6 +188,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       channelLabel: channelLabel(row.channel),
       ownerId: row.owner_id,
       ownerName: row.owner_display_name || row.owner_username || "",
+      groupId: row.group_id || null,
+      groupName: row.group_name || "",
       label: row.label,
       externalId: row.external_id || "",
       displayName: row.display_name || "",
@@ -204,6 +210,22 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(row);
   }
 
+  function setGroup(user, id, groupId) {
+    if (!isAdmin(user)) throw new AccountError("只有管理员可以管理渠道账号", "FORBIDDEN");
+    const row = rowById(id);
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
+    const nextGroupId = groupId ? Number(groupId) : null;
+    if (nextGroupId && !db.prepare("SELECT id FROM groups WHERE id = ?").get(nextGroupId)) {
+      throw new AccountError("分组不存在", "NOT_FOUND");
+    }
+    const now = nowIso();
+    db.prepare("UPDATE channel_accounts SET group_id = ?, updated_at = ? WHERE id = ?")
+      .run(nextGroupId, now, id);
+    db.prepare("UPDATE conversations SET group_id = ?, updated_at = ? WHERE account_id = ?")
+      .run(nextGroupId, now, id);
+    return serialize(rowById(id));
+  }
+
   async function validateBotToken(token) {
     if (botValidator) return botValidator(token);
     const probe = new TelegramClient({
@@ -220,7 +242,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     };
   }
 
-  async function createAccount(user, channel, label, options = {}) {
+  async function createAccount(user, channel, label, options = {}, groupId = null) {
     if (!enabled()) {
       throw new AccountError("渠道账号池未启用", "NOT_CONFIGURED");
     }
@@ -263,14 +285,15 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     const now = nowIso();
     const result = db.prepare(
       `INSERT INTO channel_accounts
-         (channel, owner_id, label, session_path, credentials_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+         (channel, owner_id, label, session_path, credentials_json, group_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       channel,
       user.id,
       String(finalLabel || `${channelLabel(channel)} 账号`).slice(0, 60),
       sessionPath,
       credentials,
+      groupId ? Number(groupId) : null,
       now,
       now
     );
@@ -429,6 +452,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     channelAvailable,
     channelHint,
     list,
+    setGroup,
     get,
     createAccount,
     ensureAccount: createAccount,

@@ -1698,7 +1698,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         req.user,
         String(req.body?.channel || ""),
         String(req.body?.label || ""),
-        { token: String(req.body?.token || "") }
+        { token: String(req.body?.token || "") },
+        parseId(req.body?.groupId)
       );
       const account = accounts.get(req.user, row.id);
       audit(db, req.user.id, "account.created", "channel_account", row.id, row.channel);
@@ -1707,6 +1708,19 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return accountErrorResponse(res, error);
     }
   }));
+
+  app.patch("/api/accounts/:id", requireAdmin, (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
+    try {
+      const account = accounts.setGroup(req.user, id, req.body?.groupId);
+      audit(db, req.user.id, "account.group", "channel_account", id, String(account.groupId || ""));
+      res.json({ account });
+    } catch (error) {
+      return accountErrorResponse(res, error);
+    }
+  });
 
   app.post("/api/accounts/:id/login", requireAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
@@ -2213,10 +2227,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         assigneeId = parseId(body.assigneeId);
         if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
         const assignee = db.prepare(
-          "SELECT id, active, role FROM users WHERE id = ?"
+          "SELECT id, active, role, group_id FROM users WHERE id = ?"
         ).get(assigneeId);
         if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
           return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
+        }
+        if (assignee.group_id) {
+          sets.push("group_id = ?");
+          params.push(assignee.group_id);
         }
       }
 
