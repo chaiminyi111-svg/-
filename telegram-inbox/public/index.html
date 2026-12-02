@@ -461,12 +461,12 @@
           </label>
           <label>
             每人接待上限
-            <input id="autoAssignMax" type="number" min="0" max="999" step="1" value="0">
+            <input id="autoAssignMax" type="number" min="1" max="50" step="1" value="1">
           </label>
           <button class="primary" type="submit" id="autoAssignSaveBtn">保存自动分配</button>
           <div id="assignmentError" class="form-error" hidden></div>
         </form>
-        <p class="channel-note">上限填 0 表示不限制。自动分配只会选择已启用、角色为客服的成员，已关闭会话不占用名额。</p>
+        <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束（关闭会话）后才会接到下一个。手动分配也受这个上限约束。已关闭会话不占名额。</p>
       </div>
 
       <div class="team-auto">

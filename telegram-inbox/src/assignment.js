@@ -2,6 +2,13 @@ const { getSetting, setSetting } = require("./db");
 const { nowIso } = require("./util");
 
 const SETTING_KEY = "assignment_settings";
+const MAX_ACTIVE_LIMIT = 50;
+
+function normalizeMaxActive(value, fallback = 1) {
+  const parsed = Number.parseInt(value, 10);
+  const base = Number.isFinite(parsed) ? parsed : fallback;
+  return Math.min(Math.max(base || 1, 1), MAX_ACTIVE_LIMIT);
+}
 
 function readSettings(db, config = {}, groupId = null) {
   if (groupId) {
@@ -11,7 +18,7 @@ function readSettings(db, config = {}, groupId = null) {
   const defaults = {
     enabled: Boolean(config.autoAssign),
     strategy: config.autoAssignStrategy || "least_active",
-    maxActive: Math.max(Number(config.agentMaxActive) || 0, 0)
+    maxActive: normalizeMaxActive(config.agentMaxActive, 1)
   };
   const raw = getSetting(db, SETTING_KEY, null);
   if (!raw) return defaults;
@@ -22,7 +29,7 @@ function readSettings(db, config = {}, groupId = null) {
       strategy: ["least_active", "round_robin"].includes(parsed.strategy)
         ? parsed.strategy
         : defaults.strategy,
-      maxActive: Math.max(Number(parsed.maxActive) || 0, 0)
+      maxActive: normalizeMaxActive(parsed.maxActive, defaults.maxActive)
     };
   } catch {
     return defaults;
@@ -33,7 +40,7 @@ function parseGroupSettings(raw, config = {}) {
   const defaults = {
     enabled: Boolean(config.autoAssign),
     strategy: config.autoAssignStrategy || "least_active",
-    maxActive: Math.max(Number(config.agentMaxActive) || 0, 0)
+    maxActive: normalizeMaxActive(config.agentMaxActive, 1)
   };
   if (!raw) return defaults;
   try {
@@ -41,7 +48,7 @@ function parseGroupSettings(raw, config = {}) {
     return {
       enabled: Boolean(parsed.enabled),
       strategy: ["least_active", "round_robin"].includes(parsed.strategy) ? parsed.strategy : "least_active",
-      maxActive: Math.max(Number(parsed.maxActive) || 0, 0)
+      maxActive: normalizeMaxActive(parsed.maxActive, defaults.maxActive)
     };
   } catch {
     return defaults;
@@ -54,7 +61,7 @@ function saveSettings(db, settings) {
     strategy: ["least_active", "round_robin"].includes(settings.strategy)
       ? settings.strategy
       : "least_active",
-    maxActive: Math.max(Number(settings.maxActive) || 0, 0)
+    maxActive: normalizeMaxActive(settings.maxActive, 1)
   };
   setSetting(db, SETTING_KEY, JSON.stringify(next));
   return next;
@@ -76,7 +83,7 @@ function autoAssignConversation(db, conversationId, config = {}) {
      FROM users u
      WHERE u.active = 1 AND u.role = 'agent' ${groupFilter}
      ORDER BY ${order}`
-  ).all(...(groupId ? [groupId] : [])).filter(agent => !settings.maxActive || Number(agent.active) < settings.maxActive);
+  ).all(...(groupId ? [groupId] : [])).filter(agent => Number(agent.active) < settings.maxActive);
 
   if (!agents.length) return null;
 
@@ -101,7 +108,26 @@ function autoAssignConversation(db, conversationId, config = {}) {
   return { id: chosen.id, displayName: chosen.display_name };
 }
 
+function agentCapacity(db, agentId, excludeIds = []) {
+  const exclude = excludeIds.map(Number).filter(Boolean);
+  const placeholders = exclude.map(() => "?").join(", ");
+  const row = db.prepare(
+    `SELECT COUNT(*) AS c FROM conversations
+     WHERE assignee_id = ? AND status != 'closed'
+       ${exclude.length ? `AND id NOT IN (${placeholders})` : ""}`
+  ).get(agentId, ...exclude);
+  return Number(row?.c || 0);
+}
+
+function capacityLimitFor(db, config = {}, agent) {
+  const settings = readSettings(db, config, agent?.group_id || null);
+  return settings.maxActive;
+}
+
 module.exports = {
+  agentCapacity,
+  capacityLimitFor,
+  normalizeMaxActive,
   readSettings,
   saveSettings,
   autoAssignConversation

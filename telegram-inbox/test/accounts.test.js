@@ -10,6 +10,7 @@ const { hashPassword } = require("../src/auth");
 const { createLogger, nowIso } = require("../src/util");
 const { createAccountsService } = require("../src/accounts");
 const { listConversations, getConversationCounts } = require("../src/store");
+const { saveSettings } = require("../src/assignment");
 
 function setup() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "accounts-test-"));
@@ -667,6 +668,7 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
   }
   assert.ok(diagnostics.data.diagnostics.accountConversations.some(item => item.id === accountUnassigned));
 
+  saveSettings(ctx.db, { enabled: false, strategy: "least_active", maxActive: 5 });
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
     method: "PATCH", cookie: adminCookie,
     body: { assigneeId: ctx.alice.id }

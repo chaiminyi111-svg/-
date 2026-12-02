@@ -126,7 +126,7 @@ const state = {
   viewerDays: 1,
   translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
   replyLanguages: {},
-  assignment: { enabled: false, strategy: "least_active", maxActive: 0 },
+  assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
   channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null },
   admin: { system: null, users: [], audit: null, backups: [], diagnostics: null, security: null, tab: "overview" },
   whatsappWebPollTimer: null,
@@ -4400,7 +4400,7 @@ function renderGroups() {
           </label>
           <label>
             每人上限
-            <input type="number" min="0" max="999" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 0}">
+            <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}">
           </label>
           <button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>
           ${canManage ? `
@@ -4441,7 +4441,7 @@ async function handleGroupAction(button) {
         body: {
           enabled: card.querySelector('[data-group-field="enabled"]').checked,
           strategy: card.querySelector('[data-group-field="strategy"]').value,
-          maxActive: Number(card.querySelector('[data-group-field="maxActive"]').value) || 0
+          maxActive: Number(card.querySelector('[data-group-field="maxActive"]').value) || 1
         }
       });
       if (group) group.assignment = data.assignment;
@@ -4492,7 +4492,7 @@ function renderAssignmentSettings(settings) {
   state.assignment = settings || state.assignment;
   $("#autoAssignEnabled").checked = Boolean(state.assignment.enabled);
   $("#autoAssignStrategy").value = state.assignment.strategy || "least_active";
-  $("#autoAssignMax").value = Number(state.assignment.maxActive || 0);
+  $("#autoAssignMax").value = Number(state.assignment.maxActive || 1);
 }
 
 async function loadTicketAssignmentSettings() {
@@ -4560,7 +4560,7 @@ async function saveAssignmentSettings(event) {
       body: {
         enabled: $("#autoAssignEnabled").checked,
         strategy: $("#autoAssignStrategy").value,
-        maxActive: Number($("#autoAssignMax").value) || 0
+        maxActive: Number($("#autoAssignMax").value) || 1
       }
     });
     renderAssignmentSettings(data.assignment);

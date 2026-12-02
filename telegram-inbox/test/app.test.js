@@ -2203,7 +2203,7 @@ test("auto assignment respects capacity and stats track SLA", async t => {
   const c3 = Number(insertConversation.run("c3", "C3", now, now, now).lastInsertRowid);
   const c4 = Number(insertConversation.run("c4", "C4", now, now, now).lastInsertRowid);
 
-  saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
+  saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 5 });
   assert.equal(autoAssignConversation(db, c1, config).id, a1);
   assert.equal(autoAssignConversation(db, c2, config).id, a2);
   assert.equal(autoAssignConversation(db, c3, config).id, a1);
@@ -2383,6 +2383,7 @@ test("AI auto reply respects permissions, suggestions and modes", async t => {
   assert.equal(outbound.meta.via, "ai");
   assert.equal(outbound.meta.ai, true);
 
+  saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 5 });
   const second = await ingest(9002, 3, "请问在吗");
   await new Promise(resolve => setTimeout(resolve, 30));
   const secondId = second.conversation.id;

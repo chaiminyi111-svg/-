@@ -80,7 +80,7 @@ const config = {
   aiMaxContext: Math.min(Math.max(readInt("AI_MAX_CONTEXT", 12), 2), 40),
   autoAssign: readBool("AUTO_ASSIGN", false),
   autoAssignStrategy: (process.env.AUTO_ASSIGN_STRATEGY || "least_active").trim(),
-  agentMaxActive: Math.max(readInt("AGENT_MAX_ACTIVE", 0), 0),
+  agentMaxActive: Math.min(Math.max(readInt("AGENT_MAX_ACTIVE", 1), 1), 50),
   slaFirstResponseMinutes: Math.max(readInt("SLA_FIRST_RESPONSE_MINUTES", 15), 1),
   sessionDays: Math.max(readInt("SESSION_DAYS", 7), 1),
   trustProxy: readBool("TRUST_PROXY", true),

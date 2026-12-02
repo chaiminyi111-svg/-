@@ -75,7 +75,12 @@ const {
   toPublicMessage,
   toCannedReply
 } = require("./util");
-const { readSettings, saveSettings } = require("./assignment");
+const {
+  agentCapacity,
+  capacityLimitFor,
+  readSettings,
+  saveSettings
+} = require("./assignment");
 const {
   listGroups,
   getGroup,
@@ -989,9 +994,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (body.assigneeId !== null && body.assigneeId !== undefined && body.assigneeId !== "") {
       assigneeId = parseId(body.assigneeId);
       if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
-      const assignee = db.prepare("SELECT id, active, role FROM users WHERE id = ?").get(assigneeId);
+      const assignee = db.prepare(
+        "SELECT id, active, role, group_id, username, display_name FROM users WHERE id = ?"
+      ).get(assigneeId);
       if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
         return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
+      }
+      const capacityLimit = capacityLimitFor(db, config, assignee);
+      if (agentCapacity(db, assignee.id, ids) + ids.length > capacityLimit) {
+        return capacityError(res, assignee, capacityLimit);
       }
     }
 
@@ -1637,6 +1648,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
+  function capacityError(res, agent, limit) {
+    return jsonError(
+      res,
+      409,
+      `${agent.display_name || agent.username || "该客服"}手上还有未结束的客户（同时最多 ${limit} 个），请先结束当前会话或转给别人`
+    );
+  }
+
   function accountErrorResponse(res, error) {
     const status = error?.code === "NOT_FOUND" ? 404
       : error?.code === "FORBIDDEN" ? 403
@@ -2227,10 +2246,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         assigneeId = parseId(body.assigneeId);
         if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
         const assignee = db.prepare(
-          "SELECT id, active, role, group_id FROM users WHERE id = ?"
+          "SELECT id, active, role, group_id, username, display_name FROM users WHERE id = ?"
         ).get(assigneeId);
         if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
           return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
+        }
+        const capacityLimit = capacityLimitFor(db, config, assignee);
+        if (agentCapacity(db, assignee.id, [id]) >= capacityLimit) {
+          return capacityError(res, assignee, capacityLimit);
         }
         if (assignee.group_id) {
           sets.push("group_id = ?");

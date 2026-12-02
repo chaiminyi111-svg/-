@@ -6,6 +6,7 @@ const path = require("node:path");
 
 const { openDatabase, bootstrapAdmin } = require("../src/db");
 const { createApp } = require("../src/app");
+const { saveSettings } = require("../src/assignment");
 const { createLogger } = require("../src/util");
 
 function apiRequest(base, pathname, options = {}) {
@@ -89,6 +90,7 @@ test("admin can bulk dispatch conversations across accounts", async t => {
     Number(insertConversation.run("tg:dispatch-3", "客户三", now, now).lastInsertRowid)
   ];
 
+  saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 5 });
   const assigned = await apiRequest(base, "/api/admin/conversations/bulk-assign", {
     method: "POST",
     cookie: adminCookie,
