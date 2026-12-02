@@ -494,10 +494,17 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(data.telegramConfigured, true);
   });
 
-  await t.test("root serves the customer page and /app serves the workbench", async () => {
+  await t.test("root opens the workbench login and /go stays the customer page", async () => {
     const root = await fetch(base + "/", { redirect: "manual" });
     assert.equal(root.status, 302);
-    assert.equal(root.headers.get("location"), "/go");
+    assert.equal(root.headers.get("location"), "/app");
+
+    const rootWithInvite = await fetch(base + "/?invite=ABCD1234", { redirect: "manual" });
+    assert.equal(rootWithInvite.status, 302);
+    assert.equal(rootWithInvite.headers.get("location"), "/app?invite=ABCD1234");
+
+    const customerPage = await fetch(base + "/go");
+    assert.equal(customerPage.status, 200);
 
     const appPage = await fetch(base + "/app");
     assert.equal(appPage.status, 200);

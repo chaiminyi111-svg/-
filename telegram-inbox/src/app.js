@@ -2623,7 +2623,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.get("/", (req, res) => {
     const queryIndex = req.originalUrl.indexOf("?");
     const suffix = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : "";
-    res.redirect(302, `/go${suffix}`);
+    res.redirect(302, `/app${suffix}`);
   });
 
   app.get(["/app", "/app/"], (req, res) => {
