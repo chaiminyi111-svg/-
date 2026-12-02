@@ -61,6 +61,7 @@
         <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
         <button id="accountsBtn" class="ghost" type="button" hidden title="飞机号 / WS 号账号池">账号池</button>
         <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
+        <button id="dispatchBtn" class="ghost" type="button" hidden title="调配所有组的会话窗口">调配</button>
         <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
         <button id="passwordBtn" class="ghost" type="button">修改密码</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
@@ -333,6 +334,41 @@
   </section>
 
   <div id="toast" class="toast" hidden></div>
+
+  <div id="dispatchModal" class="modal" hidden>
+    <div class="modal-card dispatch-card" role="dialog" aria-modal="true" aria-labelledby="dispatchTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="dispatchTitle">会话调配</h3>
+          <p>跨组查看全部窗口，批量指派给客服，或收回成未分配。</p>
+        </div>
+        <button id="dispatchClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <div class="dispatch-toolbar">
+        <input id="dispatchSearch" type="search" placeholder="搜索客户、账号或备注">
+        <select id="dispatchStatus">
+          <option value="open">进行中</option>
+          <option value="unassigned">未分配</option>
+          <option value="pending">待处理</option>
+          <option value="closed">已关闭</option>
+          <option value="all">全部状态</option>
+        </select>
+        <button id="dispatchReload" class="ghost" type="button">刷新</button>
+        <span id="dispatchTotal" class="dispatch-total"></span>
+      </div>
+
+      <div id="dispatchList" class="dispatch-list"></div>
+
+      <footer class="dispatch-foot">
+        <label class="dispatch-selectall"><input id="dispatchSelectAll" type="checkbox"> 全选</label>
+        <span id="dispatchSelected" class="dispatch-selected">已选 0 个</span>
+        <select id="dispatchAssignee"></select>
+        <button id="dispatchAssign" class="primary" type="button" disabled>分配</button>
+        <button id="dispatchUnassign" class="ghost" type="button" disabled>取消分配</button>
+      </footer>
+    </div>
+  </div>
 
   <div id="teamModal" class="modal" hidden>
     <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="teamTitle">

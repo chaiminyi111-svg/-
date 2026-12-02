@@ -807,6 +807,43 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
+  app.post("/api/admin/conversations/bulk-assign", requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(parseId).filter(Boolean))];
+    if (!ids.length) return jsonError(res, 400, "请选择要调配的会话");
+    if (ids.length > 200) return jsonError(res, 400, "一次最多调配 200 个会话");
+
+    let assigneeId = null;
+    if (body.assigneeId !== null && body.assigneeId !== undefined && body.assigneeId !== "") {
+      assigneeId = parseId(body.assigneeId);
+      if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
+      const assignee = db.prepare("SELECT id, active, role FROM users WHERE id = ?").get(assigneeId);
+      if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
+        return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
+      }
+    }
+
+    const timestamp = nowIso();
+    const placeholders = ids.map(() => "?").join(", ");
+    const result = db.prepare(
+      `UPDATE conversations
+          SET assignee_id = ?,
+              assigned_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(assigned_at, ?) END,
+              updated_at = ?
+        WHERE id IN (${placeholders})`
+    ).run(assigneeId, assigneeId, timestamp, timestamp, ...ids);
+    const updated = Number(result.changes || 0);
+    audit(
+      db,
+      req.user.id,
+      "conversation.bulk_assigned",
+      "conversation",
+      ids.join(","),
+      JSON.stringify({ assigneeId, updated })
+    );
+    res.json({ ok: true, updated, assigneeId });
+  });
+
   app.get("/api/admin/assignment", requireAdmin, (req, res) => {
     res.json({ assignment: readSettings(db, config) });
   });
