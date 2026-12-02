@@ -2101,7 +2101,7 @@ function renderSidebarStats() {
   $("#sidebarFirstResponse").textContent = formatMinutes(summary.avgFirstResponseMinutes);
   $("#sidebarSla").textContent = slaBreaches.toLocaleString("zh-CN");
   $("#sidebarSla").classList.toggle("danger", slaBreaches > 0);
-  $("#sidebarStatsHint").textContent = isAdmin ? "全团队 · 今日" : "我的 · 今日";
+  $("#sidebarStatsHint").textContent = isAdmin ? "全团队 · 今日（12:00 起）" : "我的 · 今日（12:00 起）";
   $("#sidebarStats").classList.toggle("agent", !isAdmin);
 
   const rows = $("#sidebarAgentRows");

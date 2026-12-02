@@ -1,5 +1,6 @@
 const { nowIso, parseTags, messagePreview } = require("./util");
 const { audit, withTransaction, getSetting, setSetting } = require("./db");
+const { dayKey } = require("./day");
 
 const STATUSES = ["new", "in_progress", "waiting_customer", "resolved", "closed"];
 const OPEN_STATUSES = ["new", "in_progress", "waiting_customer"];
@@ -863,14 +864,14 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const firstResponse = [];
     const resolution = [];
     let resolvedToday = 0;
-    const today = nowIso().slice(0, 10);
+    const today = dayKey(new Date(), config.dayStartHour);
     for (const row of rows) {
       if (row.first_responded_at) {
         firstResponse.push((new Date(row.first_responded_at) - new Date(row.created_at)) / 60000);
       }
       if (row.resolved_at) {
         resolution.push((new Date(row.resolved_at) - new Date(row.created_at)) / 60000);
-        if (String(row.resolved_at).slice(0, 10) === today) resolvedToday += 1;
+        if (dayKey(new Date(row.resolved_at), config.dayStartHour) === today) resolvedToday += 1;
       }
     }
     const average = values => values.length

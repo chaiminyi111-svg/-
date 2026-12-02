@@ -43,6 +43,7 @@ const config = {
     process.env.WHATSAPP_WEB_SESSION_PATH || path.join(dataDir, "whatsapp-web")
   ),
   personalAccountsEnabled: readBool("PERSONAL_ACCOUNTS_ENABLED", true),
+  dayStartHour: Math.min(Math.max(readInt("DAY_START_HOUR", 12), 0), 23),
   accountsDir: path.resolve(process.env.ACCOUNTS_DIR || path.join(dataDir, "accounts")),
   snapchatEnabled: readBool("SNAPCHAT_ENABLED", false),
   snapchatBrowserExecutable: (process.env.SNAPCHAT_BROWSER_EXECUTABLE || "").trim(),

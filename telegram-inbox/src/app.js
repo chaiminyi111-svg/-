@@ -2318,22 +2318,28 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({
       stats: getStats(db, req.query.days, {
         ...statsScope(req),
+        dayStartHour: config.dayStartHour,
         slaFirstResponseMinutes: config.slaFirstResponseMinutes
       })
     });
   });
 
   app.get("/api/stats/leads", requireAuth, (req, res) => {
-    res.json({ leads: getLeadStats(db, req.query.days, statsScope(req)) });
+    res.json({
+      leads: getLeadStats(db, req.query.days, { ...statsScope(req), dayStartHour: config.dayStartHour })
+    });
   });
 
   app.get("/api/stats/team-daily", requireAuth, (req, res) => {
-    res.json({ stats: getTeamDailyStats(db, req.query.days, statsScope(req)) });
+    res.json({
+      stats: getTeamDailyStats(db, req.query.days, { ...statsScope(req), dayStartHour: config.dayStartHour })
+    });
   });
 
   app.get("/api/stats/export.csv", requireAuth, (req, res) => {
     const stats = getStats(db, req.query.days, {
       ...statsScope(req),
+      dayStartHour: config.dayStartHour,
       slaFirstResponseMinutes: config.slaFirstResponseMinutes
     });
     const quote = value => `"${String(value ?? "").replace(/"/g, '""')}"`;

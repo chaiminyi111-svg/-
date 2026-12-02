@@ -6,6 +6,7 @@ const {
   toPublicAiSuggestion,
   toCannedReply
 } = require("./util");
+const { dayKey, rangeStart, sqlDay } = require("./day");
 
 const CONVERSATION_SELECT = `
   SELECT c.*,
@@ -215,12 +216,9 @@ function roundMinutes(value) {
 
 function getStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
+  const dayStartHour = options.dayStartHour;
   const now = new Date();
-  const startDate = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - (rangeDays - 1)
-  ));
+  const startDate = rangeStart(rangeDays, now, dayStartHour);
   const startIso = startDate.toISOString();
   const scopeUserId = options.userId ? Number(options.userId) : null;
   const scopeGroupId = options.groupId ? Number(options.groupId) : null;
@@ -272,7 +270,7 @@ function getStats(db, days = 7, options = {}) {
   );
 
   const dailyRows = db.prepare(
-    `SELECT substr(m.created_at, 1, 10) AS day,
+    `SELECT ${sqlDay("m.created_at", dayStartHour)} AS day,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
@@ -281,7 +279,7 @@ function getStats(db, days = 7, options = {}) {
      GROUP BY day`
   ).all(startIso, ...scopeParams);
   const newRows = db.prepare(
-    `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c
+    `SELECT ${sqlDay("created_at", dayStartHour)} AS day, COUNT(*) AS c
      FROM conversations
      WHERE created_at >= ?${convScope}
      GROUP BY day`
@@ -302,9 +300,7 @@ function getStats(db, days = 7, options = {}) {
 
   const daily = [];
   for (let index = 0; index < rangeDays; index++) {
-    const day = new Date(startDate);
-    day.setUTCDate(startDate.getUTCDate() + index);
-    const key = day.toISOString().slice(0, 10);
+    const key = dayKey(new Date(startDate.getTime() + index * 86400000), dayStartHour);
     const item = dailyMap.get(key) || { inbound: 0, outbound: 0, newConversations: 0 };
     daily.push({ date: key, ...item });
   }
@@ -432,13 +428,7 @@ function getStats(db, days = 7, options = {}) {
 
 function getLeadStats(db, days = 1, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 1, 1), 90);
-  const now = new Date();
-  const startDate = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - (rangeDays - 1)
-  ));
-  const startIso = startDate.toISOString();
+  const startIso = rangeStart(rangeDays, new Date(), options.dayStartHour).toISOString();
   const scopeUserId = options.userId ? Number(options.userId) : null;
   const scopeGroupId = options.groupId ? Number(options.groupId) : null;
   const scope = scopeUserId
@@ -469,12 +459,9 @@ function getTeamDailyStats(db, days = 7, options = {}) {
   const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
   const userScope = scopeUserId ? " AND id = ?" : scopeGroupId ? " AND group_id = ?" : "";
   const convScope = scopeUserId ? " AND c.assignee_id = ?" : scopeGroupId ? " AND c.group_id = ?" : "";
+  const dayStartHour = options.dayStartHour;
   const now = new Date();
-  const startDate = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - (rangeDays - 1)
-  ));
+  const startDate = rangeStart(rangeDays, now, dayStartHour);
   const startIso = startDate.toISOString();
 
   const users = db.prepare(
@@ -498,39 +485,37 @@ function getTeamDailyStats(db, days = 7, options = {}) {
 
   const createdRows = db.prepare(
     `SELECT c.id AS conversation_id, c.assignee_id, c.username, c.title,
-            c.channel, c.account_id, substr(c.created_at, 1, 10) AS day
+            c.channel, c.account_id, ${sqlDay("c.created_at", dayStartHour)} AS day
      FROM conversations c
      WHERE c.created_at >= ? AND c.assignee_id IS NOT NULL${convScope}`
   ).all(startIso, ...scopeParams);
 
   const effectiveRows = db.prepare(
     `SELECT c.id AS conversation_id, c.assignee_id, c.username, c.title,
-            c.channel, c.account_id, substr(m.created_at, 1, 10) AS day,
+            c.channel, c.account_id, ${sqlDay("m.created_at", dayStartHour)} AS day,
             COUNT(*) AS message_count,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound_count,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound_count
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
-     GROUP BY c.id, substr(m.created_at, 1, 10)
+     GROUP BY c.id, ${sqlDay("m.created_at", dayStartHour)}
      HAVING SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) >= 1`
   ).all(startIso, ...scopeParams);
 
   const messageRows = db.prepare(
-    `SELECT c.assignee_id, substr(m.created_at, 1, 10) AS day,
+    `SELECT c.assignee_id, ${sqlDay("m.created_at", dayStartHour)} AS day,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
-     GROUP BY c.assignee_id, substr(m.created_at, 1, 10)`
+     GROUP BY c.assignee_id, ${sqlDay("m.created_at", dayStartHour)}`
   ).all(startIso, ...scopeParams);
 
   const daysList = [];
   for (let index = 0; index < rangeDays; index += 1) {
-    const day = new Date(startDate);
-    day.setUTCDate(startDate.getUTCDate() + index);
-    daysList.push(day.toISOString().slice(0, 10));
+    daysList.push(dayKey(new Date(startDate.getTime() + index * 86400000), dayStartHour));
   }
 
   const perDay = new Map();
