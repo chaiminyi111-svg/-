@@ -185,14 +185,14 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
 
   function canView(user, row) {
     if (!user || !row) return false;
-    if (user.role === "admin") return true;
+    if (user.role === "admin" || user.role === "super_admin") return true;
     if (user.role !== "agent") return false;
     return row.assignee_id === null || row.assignee_id === user.id;
   }
 
   function canEdit(user, row) {
     if (!user || !row) return false;
-    if (user.role === "admin") return true;
+    if (user.role === "admin" || user.role === "super_admin") return true;
     if (user.role !== "agent") return false;
     return row.assignee_id === null || row.assignee_id === user.id;
   }
@@ -212,7 +212,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const user = db.prepare(
       "SELECT id, active, role FROM users WHERE id = ?"
     ).get(value);
-    if (!user || !user.active || !["admin", "agent"].includes(user.role)) {
+    if (!user || !user.active || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("负责人不存在、已停用或不是客服账号");
     }
     return user.id;
@@ -287,7 +287,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function scopedWhere(user, alias = "t") {
-    if (user.role === "admin") return { sql: "1 = 1", params: [] };
+    if (user.role === "admin" || user.role === "super_admin") return { sql: "1 = 1", params: [] };
     if (user.role === "agent") {
       return { sql: `(${alias}.assignee_id = ? OR ${alias}.assignee_id IS NULL)`, params: [user.id] };
     }
@@ -318,7 +318,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function list(user, options = {}) {
-    if (!user || !["admin", "agent"].includes(user.role)) {
+    if (!user || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限访问工单", "FORBIDDEN");
     }
     const view = ["mine", "unassigned", "all", "overdue", "resolved"].includes(options.view)
@@ -407,7 +407,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function create(user, input = {}) {
-    if (!user || !["admin", "agent"].includes(user.role)) {
+    if (!user || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限创建工单", "FORBIDDEN");
     }
     const now = nowIso();
@@ -418,7 +418,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
         ? db.prepare("SELECT * FROM conversations WHERE id = ?").get(conversationId)
         : null;
       if (!conversation) throw new TicketError("关联会话不存在", "NOT_FOUND");
-      if (user.role !== "admin" && conversation.assignee_id !== user.id) {
+      if (!["admin", "super_admin"].includes(user.role) && conversation.assignee_id !== user.id) {
         throw new TicketError("只能从分配给自己的会话创建工单", "FORBIDDEN");
       }
     }
@@ -442,7 +442,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     let assigneeId = null;
     if (hasAssigneeInput && input.assigneeId !== null && input.assigneeId !== "") {
       assigneeId = validateAssignee(input.assigneeId);
-      if (user.role !== "admin" && assigneeId !== user.id) {
+      if (!["admin", "super_admin"].includes(user.role) && assigneeId !== user.id) {
         throw new TicketError("客服只能把工单分配给自己", "FORBIDDEN");
       }
     }
@@ -569,7 +569,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
       let assigneeId = null;
       if (body.assigneeId !== null && body.assigneeId !== "") {
         assigneeId = validateAssignee(body.assigneeId);
-        if (user.role !== "admin" && assigneeId !== user.id) {
+        if (!["admin", "super_admin"].includes(user.role) && assigneeId !== user.id) {
           throw new TicketError("客服只能把工单分配给自己", "FORBIDDEN");
         }
       }
@@ -693,7 +693,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function remove(user, id) {
-    if (user.role !== "admin") throw new TicketError("只有管理员可以删除工单", "FORBIDDEN");
+    if (!["admin", "super_admin"].includes(user.role)) throw new TicketError("只有管理员可以删除工单", "FORBIDDEN");
     const row = requireTicket(user, id);
     const ticket = toTicket(row);
     db.prepare("DELETE FROM tickets WHERE id = ?").run(id);
@@ -703,7 +703,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function claim(user, id) {
-    if (!user || !["admin", "agent"].includes(user.role)) {
+    if (!user || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限领取工单", "FORBIDDEN");
     }
     const row = requireTicket(user, id, { edit: true });
@@ -726,7 +726,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function batchAssign(user, ticketIds, assigneeId) {
-    if (!user || user.role !== "admin") {
+    if (!user || !["admin", "super_admin"].includes(user.role)) {
       throw new TicketError("只有管理员可以批量派单", "FORBIDDEN");
     }
     if (!Array.isArray(ticketIds) || !ticketIds.length) {
@@ -766,7 +766,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const settings = readTicketAssignmentSettings(db);
     if (!settings.escalateOverdue) return { count: 0, ticketIds: [] };
     const admin = db.prepare(
-      "SELECT id, display_name FROM users WHERE role = 'admin' AND active = 1 ORDER BY id ASC LIMIT 1"
+      "SELECT id, display_name FROM users WHERE role IN ('admin', 'super_admin') AND active = 1 ORDER BY id ASC LIMIT 1"
     ).get();
     if (!admin) return { count: 0, ticketIds: [] };
     const now = nowIso();
@@ -813,7 +813,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function assignees(user) {
-    if (!user || !["admin", "agent"].includes(user.role)) {
+    if (!user || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限查看负责人列表", "FORBIDDEN");
     }
     return db.prepare(

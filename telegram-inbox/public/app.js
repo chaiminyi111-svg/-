@@ -287,7 +287,7 @@ async function enterInbox() {
   showInbox();
   ensureNotificationPermission();
   updateSoundButton();
-  if (state.me.role === "admin") await loadUsers();
+  if (isAdminUser()) await loadUsers();
   await Promise.all([
     loadTranslateConfig(),
     loadAiPreferences(),
@@ -301,11 +301,19 @@ async function enterInbox() {
 }
 
 function roleLabel(role) {
-  return { admin: "管理员", agent: "客服", viewer: "统计员" }[role] || role;
+  return { super_admin: "超级管理员", admin: "组长", agent: "客服", viewer: "统计员" }[role] || role;
+}
+
+function isSuperAdminUser() {
+  return state.me?.role === "super_admin";
+}
+
+function isAdminUser() {
+  return state.me?.role === "admin" || isSuperAdminUser();
 }
 
 function applyRoleScope() {
-  const isAdmin = state.me?.role === "admin";
+  const isAdmin = isAdminUser();
   for (const tab of $$(".scope-tab")) {
     if (tab.dataset.scope === "mine") continue;
     tab.hidden = !isAdmin;
@@ -331,13 +339,14 @@ function showInbox() {
   $("#viewerView").hidden = true;
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-  $("#channelsBtn").hidden = state.me.role !== "admin";
-  $("#accountsBtn").hidden = state.me.role !== "admin";
-  $("#teamBtn").hidden = state.me.role !== "admin";
-$("#dispatchBtn").hidden = state.me.role !== "admin";
-  $("#adminBtn").hidden = state.me.role !== "admin";
+  $("#channelsBtn").hidden = !isSuperAdminUser();
+  $("#accountsBtn").hidden = !isSuperAdminUser();
+  $("#teamBtn").hidden = !isAdminUser();
+  $("#groupsBtn").hidden = !isAdminUser();
+$("#dispatchBtn").hidden = !isSuperAdminUser();
+  $("#adminBtn").hidden = !isSuperAdminUser();
   $("#ticketsBtn").hidden = state.me.role === "viewer";
-  $("#passwordBtn").hidden = state.me.role === "admin";
+  $("#passwordBtn").hidden = isAdminUser();
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
   applyRoleScope();
@@ -418,7 +427,7 @@ function showLogin() {
 }
 
 async function loadUsers() {
-  const data = await api(`/api/users${state.me.role === "admin" ? "?includeInactive=1" : ""}`);
+  const data = await api(`/api/users${isAdminUser() ? "?includeInactive=1" : ""}`);
   state.users = data.users.filter(user => user.active);
   if (state.active) renderChatHeader();
 }
@@ -1185,7 +1194,7 @@ function renderChatHeader() {
   const markUnreadBtn = $("#markUnreadBtn");
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
-  $("#deleteConversationBtn").hidden = state.me?.role !== "admin";
+  $("#deleteConversationBtn").hidden = !isAdminUser();
   const ticketBtn = $("#conversationTicketBtn");
   if (ticketBtn) {
     ticketBtn.hidden = state.me?.role === "viewer";
@@ -1247,7 +1256,7 @@ function renderAssigneeOptions(conversation) {
     select.appendChild(option);
   };
 
-  const isAdmin = state.me.role === "admin";
+  const isAdmin = isAdminUser();
   select.disabled = !isAdmin;
 
   if (isAdmin) {
@@ -1376,7 +1385,7 @@ async function markConversationUnread() {
 
 async function deleteActiveConversation() {
   const conversation = state.active;
-  if (!conversation || state.me?.role !== "admin") return;
+  if (!conversation || !isAdminUser()) return;
   const title = conversation.title || "未命名会话";
   const confirmed = window.confirm(
     `确定删除「${title}」吗？\n\n` +
@@ -2071,7 +2080,7 @@ async function loadSidebarStats() {
 function renderSidebarStats() {
   const stats = state.sidebarStats;
   if (!stats) return;
-  const isAdmin = state.me.role === "admin";
+  const isAdmin = isAdminUser();
   const agents = (isAdmin
     ? stats.agents.slice()
     : stats.agents.filter(agent => agent.id === state.me.id))
@@ -2111,7 +2120,7 @@ function renderSidebarStats() {
 
 /* ---------- Stats ---------- */
 async function openStatsModal() {
-  const isAdmin = state.me.role === "admin";
+  const isAdmin = isAdminUser();
   $("#statsTitle").textContent = isAdmin ? "统计看板" : "我的数据";
   $("#statsSubtitle").textContent = isAdmin
     ? "会话、消息和客服工作量概览。"
@@ -2186,7 +2195,7 @@ function renderStats() {
   if (!stats) return;
   const totals = stats.totals;
 
-  const isAdmin = state.me.role === "admin";
+  const isAdmin = isAdminUser();
   const cards = [
     ["区间进人", totals.newConversations, rangeLabel(stats.rangeDays)],
     ["新分配", totals.newAssigned, "管理员分配"],
@@ -2592,7 +2601,7 @@ function renderCannedReplies() {
     insert.addEventListener("click", () => insertCannedReply(reply));
     actions.appendChild(insert);
 
-    const canManage = state.me.role === "admin" || reply.createdBy === state.me.id;
+    const canManage = isAdminUser() || reply.createdBy === state.me.id;
     if (canManage) {
       const edit = document.createElement("button");
       edit.type = "button";
@@ -3831,7 +3840,7 @@ async function handleShareCardAction(event) {
     return;
   }
   if (action === "delete") {
-    if (state.me?.role !== "admin") return;
+    if (!isAdminUser()) return;
     if (!window.confirm(`确定删除分享卡 ${card.code}？删除后链接会立即失效。`)) return;
     try {
       await api(`/api/admin/share-cards/${card.id}`, { method: "DELETE" });
@@ -3844,7 +3853,7 @@ async function handleShareCardAction(event) {
 }
 
 async function openChannelsModal() {
-  if (state.me?.role !== "admin") return;
+  if (!isAdminUser()) return;
   stopWhatsAppWebPolling();
   $("#channelsModal").hidden = false;
   $("#telegramTokenInput").value = "";
@@ -4231,7 +4240,7 @@ function renderAiUserPreferences() {
   $("#aiUserMode").disabled = !usable || !data.enabled;
   $("#aiUserMode").value = data.mode || "auto";
   $("#aiPrefsSave").disabled = !usable;
-  $("#openAiAdminBtn").hidden = state.me?.role !== "admin";
+  $("#openAiAdminBtn").hidden = !isSuperAdminUser();
   let hint = "保存后只影响分配给你的会话。";
   if (!data.allowed) hint = "请联系管理员在「团队」中给你开通 AI 权限。";
   else if (!data.configured) hint = "请联系管理员在「渠道 → AI 自动回复」中配置服务。";
@@ -4337,18 +4346,142 @@ function dismissAiSuggestion() {
 }
 
 /* ---------- Team ---------- */
+async function openGroupsModal() {
+  if (!isAdminUser()) return;
+  $("#groupsModal").hidden = false;
+  $("#createGroupError").hidden = true;
+  $("#createGroupForm").hidden = !isSuperAdminUser();
+  await loadGroups();
+}
+
+async function loadGroups() {
+  try {
+    const data = await api("/api/groups");
+    state.groups = data.groups || [];
+    renderGroups();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+function renderGroups() {
+  const list = $("#groupList");
+  if (!list) return;
+  const groups = state.groups || [];
+  if (!groups.length) {
+    list.innerHTML = `<p class="channel-note">还没有分组。${isSuperAdminUser() ? "先创建分组，再生成邀请码发给组长。" : "请联系超级管理员把你加入分组。"}</p>`;
+    return;
+  }
+  const canManage = isSuperAdminUser();
+  list.innerHTML = groups.map(group => {
+    const assignment = group.assignment || {};
+    const leader = group.leaderName
+      ? `组长：${escapeHtml(group.leaderName)}`
+      : "组长：待邀请";
+    return `
+      <div class="group-card" data-group-id="${group.id}">
+        <div class="group-card-head">
+          <strong>${escapeHtml(group.name)}</strong>
+          <span class="group-tag">${leader}</span>
+          <span class="group-tag">成员 ${group.memberCount} · 客服 ${group.agentCount}</span>
+          <span class="group-tag ${group.active ? "" : "warn"}">${group.active ? "启用" : "已停用"}</span>
+        </div>
+        <div class="group-assign">
+          <label class="checkline">
+            <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}>
+            新客户会话自动分配给本组客服
+          </label>
+          <label>
+            策略
+            <select data-group-field="strategy">
+              <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
+              <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
+            </select>
+          </label>
+          <label>
+            每人上限
+            <input type="number" min="0" max="999" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 0}">
+          </label>
+          <button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>
+          ${canManage ? `
+            <button class="ghost" type="button" data-group-action="invite">生成组长邀请码</button>
+            <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
+          ` : ""}
+        </div>
+        <div class="group-invite" hidden></div>
+      </div>`;
+  }).join("");
+}
+
+async function handleGroupAction(button) {
+  const card = button.closest("[data-group-id]");
+  if (!card) return;
+  const groupId = Number(card.dataset.groupId);
+  const group = (state.groups || []).find(item => item.id === groupId);
+  const action = button.dataset.groupAction;
+  try {
+    if (action === "invite") {
+      const data = await api(`/api/groups/${groupId}/invites`, { method: "POST" });
+      const box = card.querySelector(".group-invite");
+      box.hidden = false;
+      box.innerHTML = `邀请码 <code>${escapeHtml(data.invite.code)}</code>
+        <button class="link-button" type="button" data-copy-code="${escapeHtml(data.invite.code)}">复制</button>
+        <span class="channel-note">一次性使用，组长注册成功后自动作废。</span>`;
+      showToast("邀请码已生成", "success");
+      return;
+    }
+    if (action === "toggle") {
+      await api(`/api/groups/${groupId}`, { method: "PATCH", body: { active: !group?.active } });
+      await loadGroups();
+      return;
+    }
+    if (action === "save-assignment") {
+      const data = await api(`/api/groups/${groupId}/assignment`, {
+        method: "PUT",
+        body: {
+          enabled: card.querySelector('[data-group-field="enabled"]').checked,
+          strategy: card.querySelector('[data-group-field="strategy"]').value,
+          maxActive: Number(card.querySelector('[data-group-field="maxActive"]').value) || 0
+        }
+      });
+      if (group) group.assignment = data.assignment;
+      showToast("分配规则已保存", "success");
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function copyInviteCode(code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast("邀请码已复制", "success");
+  } catch {
+    showToast(`邀请码：${code}`, "info");
+  }
+}
+
 async function openTeamModal() {
-  if (state.me.role !== "admin") return;
+  if (!isAdminUser()) return;
   $("#teamModal").hidden = false;
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   setChannelError("ticketAssignmentError", "");
-  await Promise.all([loadTeamUsers(), loadAssignmentSettings(), loadTicketAssignmentSettings()]);
+  const ticketBox = $("#ticketAssignmentForm");
+  if (ticketBox) ticketBox.closest(".team-auto")?.toggleAttribute("hidden", !isSuperAdminUser());
+  await Promise.all([
+    loadTeamUsers(),
+    loadAssignmentSettings(),
+    isSuperAdminUser() ? loadTicketAssignmentSettings() : Promise.resolve()
+  ]);
 }
 
 async function loadAssignmentSettings() {
   try {
-    const data = await api("/api/admin/assignment");
+    const groupId = assignmentScopeGroupId();
+    const data = groupId
+      ? await api(`/api/groups/${groupId}/assignment`)
+      : await api("/api/admin/assignment");
     renderAssignmentSettings(data.assignment);
   } catch (error) {
     setChannelError("assignmentError", error.message);
@@ -4407,6 +4540,10 @@ async function saveTicketAssignmentSettings(event) {
   }
 }
 
+function assignmentScopeGroupId() {
+  return isSuperAdminUser() ? null : state.me?.groupId || null;
+}
+
 async function saveAssignmentSettings(event) {
   event.preventDefault();
   const button = $("#autoAssignSaveBtn");
@@ -4414,7 +4551,11 @@ async function saveAssignmentSettings(event) {
   button.textContent = "保存中…";
   setChannelError("assignmentError", "");
   try {
-    const data = await api("/api/admin/assignment", {
+    const groupId = assignmentScopeGroupId();
+    const endpoint = groupId ? `/api/groups/${groupId}/assignment` : "/api/admin/assignment";
+    const method = groupId ? "PUT" : "POST";
+    const data = await api(endpoint, {
+      method,
       method: "POST",
       body: {
         enabled: $("#autoAssignEnabled").checked,
@@ -4471,8 +4612,8 @@ function renderTeamUsers() {
     aiPermission.title = "允许该员工使用 AI 助手";
     const aiPermissionBox = document.createElement("input");
     aiPermissionBox.type = "checkbox";
-    aiPermissionBox.checked = user.role === "admin" ? true : Boolean(user.aiAllowed);
-    aiPermissionBox.disabled = user.role === "admin" || !user.active;
+    aiPermissionBox.checked = ["admin", "super_admin"].includes(user.role) ? true : Boolean(user.aiAllowed);
+    aiPermissionBox.disabled = ["admin", "super_admin"].includes(user.role) || !user.active;
     aiPermissionBox.addEventListener("change", () => {
       updateTeamUser(user.id, { aiAllowed: aiPermissionBox.checked });
     });
@@ -4517,11 +4658,12 @@ async function updateTeamUser(id, payload) {
     if (data.user.id === state.me.id) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-      $("#channelsBtn").hidden = state.me.role !== "admin";
-      $("#accountsBtn").hidden = state.me.role !== "admin";
-      $("#teamBtn").hidden = state.me.role !== "admin";
-$("#dispatchBtn").hidden = state.me.role !== "admin";
-      $("#adminBtn").hidden = state.me.role !== "admin";
+      $("#channelsBtn").hidden = !isSuperAdminUser();
+      $("#accountsBtn").hidden = !isSuperAdminUser();
+      $("#teamBtn").hidden = !isAdminUser();
+  $("#groupsBtn").hidden = !isAdminUser();
+$("#dispatchBtn").hidden = !isSuperAdminUser();
+      $("#adminBtn").hidden = !isSuperAdminUser();
       $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
@@ -4774,13 +4916,13 @@ function renderAdminCards(container, cards) {
 }
 
 function openAdminModal(tab = "overview") {
-  if (state.me?.role !== "admin") return;
+  if (!isAdminUser()) return;
   $("#adminModal").hidden = false;
   switchAdminTab(tab);
 }
 
 function openAccountsModal() {
-  if (state.me?.role !== "admin") return;
+  if (!isAdminUser()) return;
   $("#accountsModal").hidden = false;
   const message = $("#accountsAddMessage");
   if (message) message.hidden = true;
@@ -6114,6 +6256,72 @@ function bindEvents() {
   });
 
   $("#teamBtn").addEventListener("click", openTeamModal);
+  $("#groupsBtn").addEventListener("click", openGroupsModal);
+  $("#groupsClose").addEventListener("click", () => { $("#groupsModal").hidden = true; });
+  $("#groupList").addEventListener("click", event => {
+    const copyBtn = event.target.closest("[data-copy-code]");
+    if (copyBtn) {
+      copyInviteCode(copyBtn.dataset.copyCode);
+      return;
+    }
+    const actionBtn = event.target.closest("[data-group-action]");
+    if (actionBtn) handleGroupAction(actionBtn);
+  });
+  $("#createGroupForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const errorBox = $("#createGroupError");
+    errorBox.hidden = true;
+    try {
+      await api("/api/groups", { method: "POST", body: { name: $("#newGroupName").value.trim() } });
+      $("#newGroupName").value = "";
+      await loadGroups();
+      showToast("分组已创建", "success");
+    } catch (error) {
+      errorBox.hidden = false;
+      errorBox.textContent = error.message;
+    }
+  });
+  $("#registerToggleBtn").addEventListener("click", () => {
+    $("#loginForm").hidden = true;
+    $("#registerForm").hidden = false;
+    setLoginError("");
+    $("#registerCode").focus();
+  });
+  $("#registerBackBtn").addEventListener("click", () => {
+    $("#registerForm").hidden = true;
+    $("#loginForm").hidden = false;
+  });
+  $("#registerForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("#registerButton");
+    const errorBox = $("#registerError");
+    errorBox.hidden = true;
+    button.disabled = true;
+    button.textContent = "创建中…";
+    try {
+      const data = await api("/api/auth/register", {
+        method: "POST",
+        body: {
+          code: $("#registerCode").value.trim(),
+          username: $("#registerUsername").value.trim(),
+          displayName: $("#registerDisplayName").value.trim(),
+          password: $("#registerPassword").value
+        }
+      });
+      state.me = data.user;
+      $("#registerForm").reset();
+      $("#registerForm").hidden = true;
+      $("#loginForm").hidden = false;
+      showToast("账号已创建，邀请码已作废", "success");
+      await enterInbox();
+    } catch (error) {
+      errorBox.hidden = false;
+      errorBox.textContent = error.message;
+    } finally {
+      button.disabled = false;
+      button.textContent = "创建组长账号";
+    }
+  });
   $("#accountsBtn").addEventListener("click", openAccountsModal);
   $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
   $("#accountsRefresh").addEventListener("click", loadAdminChannels);

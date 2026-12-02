@@ -25,7 +25,7 @@ function createBroadcaster(logger) {
       for (const res of clients) {
         const user = res.__user;
         if (targetUserId !== null && user?.id !== targetUserId) continue;
-        if (targetUserId === null && user && user.role !== "admin") {
+        if (targetUserId === null && user && user.role !== "admin" && user.role !== "super_admin") {
           const assigneeId = event.conversation
             ? event.conversation.assigneeId
             : event.assigneeId;

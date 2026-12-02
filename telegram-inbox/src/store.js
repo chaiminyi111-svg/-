@@ -54,6 +54,10 @@ function applyModeFilter(where, params, options) {
   if (mode === "personal") {
     where.push("c.account_id IS NOT NULL");
   }
+  if (options.groupId) {
+    where.push("c.group_id = ?");
+    params.push(Number(options.groupId));
+  }
 }
 
 function listConversations(db, options) {
@@ -219,43 +223,51 @@ function getStats(db, days = 7, options = {}) {
   ));
   const startIso = startDate.toISOString();
   const scopeUserId = options.userId ? Number(options.userId) : null;
-  const counts = getConversationCounts(db, scopeUserId ? { isAdmin: false, userId: scopeUserId } : {});
-  const scopeParams = scopeUserId ? [scopeUserId] : [];
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const counts = getConversationCounts(db, {
+    isAdmin: !scopeUserId,
+    userId: scopeUserId || undefined,
+    groupId: scopeGroupId || undefined
+  });
+  const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
+  const convScope = scopeUserId ? " AND assignee_id = ?" : scopeGroupId ? " AND group_id = ?" : "";
+  const convWhere = scopeUserId ? " WHERE assignee_id = ?" : scopeGroupId ? " WHERE group_id = ?" : "";
+  const msgScope = scopeUserId ? " AND c.assignee_id = ?" : scopeGroupId ? " AND c.group_id = ?" : "";
 
   const messageTotals = db.prepare(
     `SELECT SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}`
+     WHERE m.created_at >= ? AND m.deleted_at IS NULL${msgScope}`
   ).get(startIso, ...scopeParams);
 
   const newConversations = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
+       WHERE created_at >= ?${convScope}`
     ).get(startIso, ...scopeParams).c
   );
   const assignedTotals = db.prepare(
     `SELECT COUNT(*) AS assigned FROM conversations
-     WHERE assignee_id IS NOT NULL${scopeUserId ? " AND assignee_id = ?" : ""}`
+     WHERE assignee_id IS NOT NULL${convScope}`
   ).get(...scopeParams);
   const totalUnread = Number(
     db.prepare(
       `SELECT COALESCE(SUM(unread_count), 0) AS unread FROM conversations
-       ${scopeUserId ? "WHERE assignee_id = ?" : ""}`
+       ${convWhere}`
     ).get(...scopeParams).unread || 0
   );
   const unanswered = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE status != 'closed' AND last_message_direction = 'in'${scopeUserId ? " AND assignee_id = ?" : ""}`
+       WHERE status != 'closed' AND last_message_direction = 'in'${convScope}`
     ).get(...scopeParams).c || 0
   );
   const newAssigned = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE assignee_id IS NOT NULL AND assigned_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
+       WHERE assignee_id IS NOT NULL AND assigned_at >= ?${convScope}`
     ).get(startIso, ...scopeParams).c
   );
 
@@ -265,13 +277,13 @@ function getStats(db, days = 7, options = {}) {
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
+     WHERE m.created_at >= ? AND m.deleted_at IS NULL${msgScope}
      GROUP BY day`
   ).all(startIso, ...scopeParams);
   const newRows = db.prepare(
     `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c
      FROM conversations
-     WHERE created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}
+     WHERE created_at >= ?${convScope}
      GROUP BY day`
   ).all(startIso, ...scopeParams);
   const dailyMap = new Map();
@@ -302,7 +314,7 @@ function getStats(db, days = 7, options = {}) {
       `SELECT sender_id, COUNT(*) AS c
        FROM messages
        WHERE direction = 'out' AND sender_id IS NOT NULL AND created_at >= ?
-         AND deleted_at IS NULL${scopeUserId ? " AND sender_id = ?" : ""}
+         AND deleted_at IS NULL${scopeUserId ? " AND sender_id = ?" : scopeGroupId ? " AND sender_id IN (SELECT id FROM users WHERE group_id = ?)" : ""}
        GROUP BY sender_id`
     ).all(startIso, ...scopeParams).map(row => [row.sender_id, Number(row.c || 0)])
   );
@@ -322,7 +334,7 @@ function getStats(db, days = 7, options = {}) {
                 THEN 1 ELSE 0 END) AS sla_breaches,
             COUNT(*) AS assigned_in_range
      FROM conversations
-     WHERE assignee_id IS NOT NULL AND created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}
+     WHERE assignee_id IS NOT NULL AND created_at >= ?${convScope}
      GROUP BY assignee_id`
   ).all(slaTargetMinutes, slaTargetMinutes, startIso, ...scopeParams);
   const responseByAgent = new Map(responseRows.map(row => [row.assignee_id, row]));
@@ -339,7 +351,7 @@ function getStats(db, days = 7, options = {}) {
                 THEN 1 ELSE 0 END) AS sla_breaches,
             COUNT(*) AS assigned_in_range
      FROM conversations
-     WHERE assignee_id IS NOT NULL AND created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
+     WHERE assignee_id IS NOT NULL AND created_at >= ?${convScope}`
   ).get(slaTargetMinutes, slaTargetMinutes, startIso, ...scopeParams);
 
   const agents = db.prepare(
@@ -359,7 +371,7 @@ function getStats(db, days = 7, options = {}) {
                AND w.last_message_direction = 'in') AS unanswered
      FROM users u
      LEFT JOIN conversations c ON c.assignee_id = u.id
-     WHERE u.active = 1 AND u.role IN ('admin', 'agent')${scopeUserId ? " AND u.id = ?" : ""}
+     WHERE u.active = 1 AND u.role IN ('admin', 'super_admin', 'agent')${scopeUserId ? " AND u.id = ?" : scopeGroupId ? " AND u.group_id = ?" : ""}
      GROUP BY u.id
      ORDER BY assigned DESC, u.display_name ASC`
   ).all(startIso, startIso, ...scopeParams).map(row => ({
@@ -428,10 +440,14 @@ function getLeadStats(db, days = 1, options = {}) {
   ));
   const startIso = startDate.toISOString();
   const scopeUserId = options.userId ? Number(options.userId) : null;
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
   const scope = scopeUserId
     ? " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.assignee_id = ?)"
-    : "";
-  const params = scopeUserId ? [startIso, scopeUserId] : [startIso];
+    : scopeGroupId
+      ? " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.group_id = ?)"
+      : "";
+  const scopeValue = scopeUserId || scopeGroupId;
+  const params = scopeValue ? [startIso, scopeValue] : [startIso];
   const rows = db.prepare(
     `SELECT l.status AS status, COUNT(*) AS c FROM leads l
       WHERE l.created_at >= ?${scope}
@@ -449,7 +465,10 @@ function getLeadStats(db, days = 1, options = {}) {
 function getTeamDailyStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
   const scopeUserId = options.userId ? Number(options.userId) : null;
-  const scopeParams = scopeUserId ? [scopeUserId] : [];
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
+  const userScope = scopeUserId ? " AND id = ?" : scopeGroupId ? " AND group_id = ?" : "";
+  const convScope = scopeUserId ? " AND c.assignee_id = ?" : scopeGroupId ? " AND c.group_id = ?" : "";
   const now = new Date();
   const startDate = new Date(Date.UTC(
     now.getUTCFullYear(),
@@ -461,7 +480,7 @@ function getTeamDailyStats(db, days = 7, options = {}) {
   const users = db.prepare(
     `SELECT id, username, display_name, role
      FROM users
-     WHERE active = 1 AND role IN ('admin', 'agent')${scopeUserId ? " AND id = ?" : ""}
+     WHERE active = 1 AND role IN ('admin', 'super_admin', 'agent')${userScope}
      ORDER BY display_name ASC, id ASC`
   ).all(...scopeParams).map(row => ({
     id: row.id,
@@ -481,7 +500,7 @@ function getTeamDailyStats(db, days = 7, options = {}) {
     `SELECT c.id AS conversation_id, c.assignee_id, c.username, c.title,
             c.channel, c.account_id, substr(c.created_at, 1, 10) AS day
      FROM conversations c
-     WHERE c.created_at >= ? AND c.assignee_id IS NOT NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}`
+     WHERE c.created_at >= ? AND c.assignee_id IS NOT NULL${convScope}`
   ).all(startIso, ...scopeParams);
 
   const effectiveRows = db.prepare(
@@ -492,7 +511,7 @@ function getTeamDailyStats(db, days = 7, options = {}) {
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound_count
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
+     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
      GROUP BY c.id, substr(m.created_at, 1, 10)
      HAVING SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) >= 1`
   ).all(startIso, ...scopeParams);
@@ -503,7 +522,7 @@ function getTeamDailyStats(db, days = 7, options = {}) {
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
+     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
      GROUP BY c.assignee_id, substr(m.created_at, 1, 10)`
   ).all(startIso, ...scopeParams);
 

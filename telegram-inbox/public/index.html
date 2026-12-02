@@ -37,7 +37,29 @@
         <button id="loginButton" class="primary" type="submit">登录</button>
         <div id="loginError" class="form-error" hidden></div>
       </form>
-      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      <form id="registerForm" class="login-form" hidden>
+        <p class="login-desc">首次使用组长邀请码开通账号：输入超级管理员发给你的邀请码，自己设置用户名和密码。邀请码只能用一次。</p>
+        <label>
+          邀请码
+          <input id="registerCode" name="code" autocomplete="one-time-code" maxlength="16" placeholder="8 位邀请码" required>
+        </label>
+        <label>
+          用户名
+          <input id="registerUsername" name="username" autocomplete="username" placeholder="3-32 位字母或数字" required>
+        </label>
+        <label>
+          显示名称
+          <input id="registerDisplayName" name="displayName" maxlength="40" placeholder="例如：华东一组组长">
+        </label>
+        <label>
+          密码
+          <input id="registerPassword" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required>
+        </label>
+        <button id="registerButton" class="primary" type="submit">创建组长账号</button>
+        <div id="registerError" class="form-error" hidden></div>
+        <button id="registerBackBtn" class="link-button" type="button">返回登录</button>
+      </form>
+      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button> · <button id="registerToggleBtn" class="link-button" type="button">有邀请码？开通组长账号</button></p>
     </div>
   </section>
 
@@ -61,6 +83,7 @@
         <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
         <button id="accountsBtn" class="ghost" type="button" hidden title="飞机号 / WS 号账号池">账号池</button>
         <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
+        <button id="groupsBtn" class="ghost" type="button" hidden>分组</button>
         <button id="dispatchBtn" class="ghost" type="button" hidden title="调配所有组的会话窗口">调配</button>
         <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
         <button id="passwordBtn" class="ghost" type="button">修改密码</button>
@@ -1108,6 +1131,31 @@
           <div id="accountsList" class="accounts-list admin-account-list"></div>
         </section>
       </div>
+    </div>
+  </div>
+
+  <div id="groupsModal" class="modal" hidden>
+    <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="groupsTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="groupsTitle">分组与组长</h3>
+          <p>超级管理员建分组、发一次性邀请码；组长用邀请码自己开通账号，再管理本组客服和接待规则。</p>
+        </div>
+        <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <form id="createGroupForm" class="team-create" hidden>
+        <div class="section-label">新建分组</div>
+        <label>
+          分组名称
+          <input id="newGroupName" maxlength="40" placeholder="例如 华东一组" required>
+        </label>
+        <button class="primary" type="submit">创建分组</button>
+        <div id="createGroupError" class="form-error" hidden></div>
+      </form>
+
+      <div class="section-label">分组列表</div>
+      <div id="groupList" class="group-list"></div>
     </div>
   </div>
 

@@ -10,13 +10,34 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   display_name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'agent', 'viewer')),
+  role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('super_admin', 'admin', 'agent', 'viewer')),
   active INTEGER NOT NULL DEFAULT 1,
   ai_allowed INTEGER NOT NULL DEFAULT 0,
   ai_enabled INTEGER NOT NULL DEFAULT 0,
   ai_mode TEXT NOT NULL DEFAULT 'auto',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  leader_id INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  assignment_json TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  group_id INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'admin',
+  created_by INTEGER,
+  created_at TEXT NOT NULL,
+  used_at TEXT,
+  used_by INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -249,7 +270,9 @@ function openDatabase(dbPath) {
   ensureColumn(db, "messages", "ai_updated_at", "TEXT");
   migrateLeads(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_account ON conversations(account_id)");
-  db.exec("UPDATE users SET ai_allowed = 1 WHERE role = 'admin'");
+  db.exec("UPDATE users SET ai_allowed = 1 WHERE role IN ('admin', 'super_admin')");
+  migrateSuperAdminRole(db);
+  migrateGroups(db);
   db.exec(`
     UPDATE conversations
     SET assigned_at = COALESCE(last_message_at, created_at, updated_at)
@@ -324,6 +347,89 @@ function migrateLeads(db) {
       row.created_at
     );
   }
+}
+
+function migrateSuperAdminRole(db) {
+  const table = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+  ).get();
+  if (!table?.sql || table.sql.includes("'super_admin'")) return;
+
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.exec("BEGIN IMMEDIATE;");
+    db.exec("DROP TABLE IF EXISTS users_super;");
+    db.exec(`
+      CREATE TABLE users_super (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('super_admin', 'admin', 'agent', 'viewer')),
+        active INTEGER NOT NULL DEFAULT 1,
+        ai_allowed INTEGER NOT NULL DEFAULT 0,
+        ai_enabled INTEGER NOT NULL DEFAULT 0,
+        ai_mode TEXT NOT NULL DEFAULT 'auto',
+        totp_secret TEXT,
+        totp_enabled INTEGER NOT NULL DEFAULT 0,
+        group_id INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    db.exec(`
+      INSERT INTO users_super
+        (id, username, display_name, password_hash, role, active, ai_allowed, ai_enabled, ai_mode,
+         totp_secret, totp_enabled, created_at, updated_at)
+      SELECT id, username, display_name, password_hash,
+             CASE WHEN role IN ('admin', 'super_admin') THEN 'super_admin' ELSE role END,
+             active, ai_allowed, ai_enabled, ai_mode,
+             totp_secret, totp_enabled, created_at, updated_at
+      FROM users
+    `);
+    db.exec("DROP TABLE users;");
+    db.exec("ALTER TABLE users_super RENAME TO users;");
+    db.exec("COMMIT;");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {}
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
+function migrateGroups(db) {
+  ensureColumn(db, "users", "group_id", "INTEGER");
+  ensureColumn(db, "conversations", "group_id", "INTEGER");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_users_group ON users(group_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_group ON conversations(group_id)");
+
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS conversations_set_group
+    AFTER INSERT ON conversations
+    WHEN NEW.group_id IS NULL AND NEW.account_id IS NOT NULL
+    BEGIN
+      UPDATE conversations
+         SET group_id = (
+           SELECT u.group_id FROM channel_accounts a
+             JOIN users u ON u.id = a.owner_id
+            WHERE a.id = NEW.account_id
+         )
+       WHERE id = NEW.id;
+    END
+  `);
+
+  db.exec(`
+    UPDATE conversations
+       SET group_id = (
+         SELECT u.group_id FROM channel_accounts a
+           JOIN users u ON u.id = a.owner_id
+          WHERE a.id = conversations.account_id
+       )
+     WHERE group_id IS NULL AND account_id IS NOT NULL
+  `);
 }
 
 function migrateUserRoles(db) {
@@ -422,7 +528,7 @@ function migrateChannelAccounts(db) {
 
 function migrateAccountOwnersToAdmin(db) {
   const admin = db.prepare(
-    "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+    "SELECT id FROM users WHERE role IN ('admin', 'super_admin') ORDER BY active DESC, id ASC LIMIT 1"
   ).get();
   if (!admin) return 0;
   const result = db.prepare(
@@ -472,7 +578,7 @@ function migrateLegacyWhatsAppAccount(db, config) {
   if (!fs.existsSync(path.join(sessionPath, "creds.json"))) return 0;
 
   const admin = db.prepare(
-    "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+    "SELECT id FROM users WHERE role IN ('admin', 'super_admin') ORDER BY active DESC, id ASC LIMIT 1"
   ).get();
   if (!admin) return 0;
 
@@ -541,7 +647,7 @@ function migrateLegacyTelegramBot(db, config) {
     accountId = Number(existing.id);
   } else {
     const admin = db.prepare(
-      "SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id ASC LIMIT 1"
+      "SELECT id FROM users WHERE role IN ('admin', 'super_admin') ORDER BY active DESC, id ASC LIMIT 1"
     ).get();
     if (!admin) return 0;
     const now = nowIso();
@@ -586,7 +692,7 @@ function bootstrapAdmin(db, config) {
 
   db.prepare(
     `INSERT INTO users (username, display_name, password_hash, role, active, ai_allowed, created_at, updated_at)
-     VALUES (?, ?, ?, 'admin', 1, 1, ?, ?)`
+     VALUES (?, ?, ?, 'super_admin', 1, 1, ?, ?)`
   ).run(username, config.adminDisplayName || "管理员", hashPassword(password), now, now);
 
   return {

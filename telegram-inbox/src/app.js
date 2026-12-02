@@ -8,6 +8,8 @@ const {
   attachUser,
   requireAuth,
   requireAdmin,
+  requireSuperAdmin,
+  isSuperAdmin,
   createSession,
   destroySession,
   destroyUserSessions,
@@ -68,13 +70,34 @@ const {
   nowIso,
   safeJsonParse,
   toPublicUser,
+  isAdminRole,
   toConversationSummary,
   toPublicMessage,
   toCannedReply
 } = require("./util");
 const { readSettings, saveSettings } = require("./assignment");
+const {
+  listGroups,
+  getGroup,
+  createGroup,
+  updateGroup,
+  readGroupAssignment,
+  saveGroupAssignment,
+  createInvite,
+  listInvites,
+  revokeInvite,
+  registerWithInvite
+} = require("./groups");
 
 const VERSION = "0.1.0";
+
+function isGroupAdminUser(user) {
+  return Boolean(user) && user.role === "admin";
+}
+
+function scopedGroupId(user) {
+  return isSuperAdmin(user) ? null : user.groupId || null;
+}
 
 function asyncRoute(handler) {
   return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
@@ -354,12 +377,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   function getUserById(id) {
     return db.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active,
+      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.group_id,
+              g.name AS group_name,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at,
               (SELECT COUNT(*) FROM channel_accounts a WHERE a.owner_id = u.id) AS account_count,
               (SELECT COUNT(*) FROM conversations c
                 WHERE c.assignee_id = u.id AND c.status != 'closed') AS active_conversation_count
-       FROM users u WHERE u.id = ?`
+       FROM users u
+       LEFT JOIN groups g ON g.id = u.group_id
+       WHERE u.id = ?`
     ).get(id);
   }
 
@@ -370,7 +396,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   function accessibleConversation(req, id) {
     const conversation = id ? getConversationById(db, id) : null;
     if (!conversation) return null;
-    if (req.user.role === "admin") return conversation;
+    if (isSuperAdmin(req.user)) return conversation;
+    if (req.user.role === "admin") {
+      return req.user.groupId && conversation.group_id === req.user.groupId ? conversation : null;
+    }
     if (req.user.role === "agent" && conversation.assignee_id === req.user.id) {
       return conversation;
     }
@@ -450,7 +479,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.use(attachUser(db));
 
   app.use((req, res, next) => {
-    if (req.user?.role !== "admin") return next();
+    if (!isAdminRole(req.user?.role)) return next();
     if (!req.path.startsWith("/api/")) return next();
     if (["/api/health", "/api/auth/me", "/api/auth/logout", "/api/auth/password"].includes(req.path)) {
       return next();
@@ -469,6 +498,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     next();
   });
 
+  app.use((req, res, next) => {
+    if (!isGroupAdminUser(req.user)) return next();
+    if (!req.path.startsWith("/api/")) return next();
+    const blocked = ["/api/admin/", "/api/accounts", "/api/channels"];
+    if (blocked.some(prefix => req.path.startsWith(prefix))) {
+      return jsonError(res, 403, "只有超级管理员可以操作渠道号码和系统设置");
+    }
+    next();
+  });
+
   const viewerAllowedPaths = new Set([
     "/api/health",
     "/api/auth/me",
@@ -476,6 +515,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/auth/password",
     "/api/stats",
     "/api/stats/team-daily",
+    "/api/stats/leads",
     "/api/stats/export.csv",
     "/api/share-cards"
   ]);
@@ -580,6 +620,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ user: toPublicUser(user) });
   });
 
+  app.post("/api/auth/register", (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    if (!loginAllowed(ip)) return jsonError(res, 429, "尝试次数过多，请稍后再试");
+    try {
+      const user = registerWithInvite(db, req.body || {});
+      const session = createSession(db, user.id, config.sessionDays);
+      setSessionCookie(req, res, session.token, config.sessionDays, config);
+      loginAttempts.delete(ip);
+      audit(db, user.id, "auth.registered", "user", user.id, JSON.stringify({ groupId: user.group_id }));
+      res.status(201).json({ user: toPublicUser(user) });
+    } catch (error) {
+      if (error.code === "INVALID") return jsonError(res, 400, error.message);
+      if (error.code === "DUPLICATE") return jsonError(res, 409, error.message);
+      throw error;
+    }
+  });
+
   app.post("/api/auth/logout", (req, res) => {
     const token = getSessionToken(req);
     if (token) destroySession(db, token);
@@ -622,18 +679,109 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
+  function groupError(res, error) {
+    if (error.code === "INVALID") return jsonError(res, 400, error.message);
+    if (error.code === "NOT_FOUND") return jsonError(res, 404, error.message);
+    if (error.code === "DUPLICATE") return jsonError(res, 409, error.message);
+    throw error;
+  }
+
+  function groupAccessible(req, id) {
+    if (isSuperAdmin(req.user)) return true;
+    return Boolean(req.user.groupId) && Number(req.user.groupId) === Number(id);
+  }
+
+  app.get("/api/groups", requireAdmin, (req, res) => {
+    const groups = listGroups(db);
+    res.json({
+      groups: isSuperAdmin(req.user) ? groups : groups.filter(group => group.id === req.user.groupId)
+    });
+  });
+
+  app.post("/api/groups", requireSuperAdmin, (req, res) => {
+    try {
+      res.status(201).json({ group: createGroup(db, req.user, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.patch("/api/groups/:id", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    try {
+      res.json({ group: updateGroup(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.get("/api/groups/:id/assignment", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!groupAccessible(req, id)) return jsonError(res, 403, "只能查看本组的分配规则");
+    res.json({ assignment: readGroupAssignment(db, id) });
+  });
+
+  app.put("/api/groups/:id/assignment", requireAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的分配规则");
+    try {
+      res.json({ assignment: saveGroupAssignment(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.get("/api/groups/:id/invites", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    res.json({ invites: listInvites(db, id) });
+  });
+
+  app.post("/api/groups/:id/invites", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    try {
+      res.status(201).json({ invite: createInvite(db, req.user, id) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.delete("/api/invites/:id", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "邀请码 ID 不合法");
+    try {
+      res.json(revokeInvite(db, req.user, id));
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
   app.get("/api/users", requireAdmin, (req, res) => {
-    const includeInactive = req.user.role === "admin" && req.query.includeInactive === "1";
+    const includeInactive = req.query.includeInactive === "1";
+    const groupId = scopedGroupId(req.user);
+    const where = [];
+    const params = [];
+    if (!includeInactive) where.push("u.active = 1");
+    if (groupId) {
+      where.push("u.group_id = ?");
+      params.push(groupId);
+    }
     const rows = db.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active,
+      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.group_id,
+              g.name AS group_name,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at,
               (SELECT COUNT(*) FROM channel_accounts a WHERE a.owner_id = u.id) AS account_count,
               (SELECT COUNT(*) FROM conversations c
                 WHERE c.assignee_id = u.id AND c.status != 'closed') AS active_conversation_count
        FROM users u
-       ${includeInactive ? "" : "WHERE u.active = 1"}
+       LEFT JOIN groups g ON g.id = u.group_id
+       ${where.length ? "WHERE " + where.join(" AND ") : ""}
        ORDER BY u.active DESC, u.role DESC, u.display_name ASC`
-    ).all();
+    ).all(...params);
     res.json({ users: rows.map(toPublicUser) });
   });
 
@@ -641,9 +789,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const username = String(req.body?.username || "").trim();
     const displayName = String(req.body?.displayName || "").trim();
     const password = String(req.body?.password || "");
-    const role = String(req.body?.role || "agent");
+    const superAdmin = isSuperAdmin(req.user);
+    const role = superAdmin ? String(req.body?.role || "agent") : "agent";
+    const groupId = superAdmin
+      ? (req.body?.groupId ? parseId(req.body.groupId) : null)
+      : req.user.groupId;
     const aiAllowed = [true, 1, "1", "true"].includes(req.body?.aiAllowed);
-    const effectiveAiAllowed = role === "admin" ? true : role === "viewer" ? false : aiAllowed;
+    const effectiveAiAllowed = ["admin", "super_admin"].includes(role) ? true : role === "viewer" ? false : aiAllowed;
 
     if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) {
       return jsonError(res, 400, "用户名需为 3-32 位字母、数字、下划线、点或短横线");
@@ -652,17 +804,21 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return jsonError(res, 400, "显示名称需为 1-40 个字符");
     }
     if (password.length < 8) return jsonError(res, 400, "密码至少 8 位");
-    if (!["admin", "agent", "viewer"].includes(role)) return jsonError(res, 400, "角色不合法");
+    if (!["super_admin", "admin", "agent", "viewer"].includes(role)) return jsonError(res, 400, "角色不合法");
+    if (role === "super_admin" && !superAdmin) return jsonError(res, 403, "只有超级管理员可以创建超级管理员");
+    if (groupId && !db.prepare("SELECT id FROM groups WHERE id = ?").get(groupId)) {
+      return jsonError(res, 400, "分组不存在");
+    }
 
     const now = nowIso();
     try {
       const result = db.prepare(
         `INSERT INTO users
-           (username, display_name, password_hash, role, active, ai_allowed, ai_enabled, ai_mode, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 1, ?, 0, 'auto', ?, ?)`
-      ).run(username, displayName, hashPassword(password), role, effectiveAiAllowed ? 1 : 0, now, now);
+           (username, display_name, password_hash, role, active, ai_allowed, ai_enabled, ai_mode, group_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?, 0, 'auto', ?, ?, ?)`
+      ).run(username, displayName, hashPassword(password), role, effectiveAiAllowed ? 1 : 0, groupId, now, now);
       const user = getUserById(Number(result.lastInsertRowid));
-      audit(db, req.user.id, "user.created", "user", user.id, JSON.stringify({ username, role, aiAllowed: effectiveAiAllowed }));
+      audit(db, req.user.id, "user.created", "user", user.id, JSON.stringify({ username, role, groupId, aiAllowed: effectiveAiAllowed }));
       res.status(201).json({ user: toPublicUser(user) });
     } catch (error) {
       if (String(error.message).includes("UNIQUE")) {
@@ -676,6 +832,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const target = id ? getUserById(id) : null;
     if (!target) return jsonError(res, 404, "用户不存在");
+    if (!isSuperAdmin(req.user)) {
+      if (target.group_id !== req.user.groupId) return jsonError(res, 403, "只能管理本组成员");
+      if (!["agent", "viewer"].includes(target.role)) return jsonError(res, 403, "只能管理本组的客服和统计员");
+      if (req.body?.role !== undefined && String(req.body.role) !== target.role) {
+        return jsonError(res, 403, "组长不能修改成员角色");
+      }
+      if (req.body?.groupId !== undefined) return jsonError(res, 403, "组长不能修改成员分组");
+    }
 
     const nextDisplayName = req.body?.displayName !== undefined
       ? String(req.body.displayName).trim()
@@ -695,14 +859,17 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!nextDisplayName || nextDisplayName.length > 40) {
       return jsonError(res, 400, "显示名称需为 1-40 个字符");
     }
-    if (!["admin", "agent", "viewer"].includes(nextRole)) return jsonError(res, 400, "角色不合法");
+    if (!["super_admin", "admin", "agent", "viewer"].includes(nextRole)) return jsonError(res, 400, "角色不合法");
+    if (nextRole === "super_admin" && !isSuperAdmin(req.user)) {
+      return jsonError(res, 403, "只有超级管理员可以授予超级管理员");
+    }
     if (target.id === req.user.id && !nextActive) {
       return jsonError(res, 400, "不能停用当前登录账号");
     }
 
-    if (target.role === "admin" && target.active && (nextRole !== "admin" || !nextActive)) {
+    if (isAdminRole(target.role) && target.active && (!isAdminRole(nextRole) || !nextActive)) {
       const activeAdmins = Number(
-        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1").get().c
+        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role IN ('admin', 'super_admin') AND active = 1").get().c
       );
       if (activeAdmins <= 1) return jsonError(res, 400, "至少保留一个启用的管理员");
     }
@@ -740,6 +907,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const target = id ? getUserById(id) : null;
     if (!target) return jsonError(res, 404, "用户不存在");
+    if (!isSuperAdmin(req.user)) {
+      if (target.group_id !== req.user.groupId) return jsonError(res, 403, "只能管理本组成员");
+      if (!["agent", "viewer"].includes(target.role)) return jsonError(res, 403, "只能重置本组客服和统计员的密码");
+    }
 
     const password = String(req.body?.password || "");
     if (password.length < 8) return jsonError(res, 400, "密码至少 8 位");
@@ -754,14 +925,14 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
-  app.delete("/api/users/:id", requireAdmin, (req, res) => {
+  app.delete("/api/users/:id", requireSuperAdmin, (req, res) => {
     const id = parseId(req.params.id);
     const target = id ? getUserById(id) : null;
     if (!target) return jsonError(res, 404, "用户不存在");
     if (target.id === req.user.id) return jsonError(res, 400, "不能删除当前登录账号");
-    if (target.role === "admin" && target.active) {
+    if (["admin", "super_admin"].includes(target.role) && target.active) {
       const activeAdmins = Number(
-        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1").get().c
+        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role IN ('admin', 'super_admin') AND active = 1").get().c
       );
       if (activeAdmins <= 1) return jsonError(res, 400, "至少保留一个启用的管理员");
     }
@@ -1758,14 +1929,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       q: req.query.q,
       mode,
       userId: req.user.id,
-      isAdmin: req.user.role === "admin",
+      isAdmin: isAdminRole(req.user.role),
+      groupId: scopedGroupId(req.user),
       limit: req.query.limit,
       offset: req.query.offset
     });
     const counts = getConversationCounts(db, {
       mode,
       userId: req.user.id,
-      isAdmin: req.user.role === "admin"
+      isAdmin: isAdminRole(req.user.role),
+      groupId: scopedGroupId(req.user)
     });
     const mineWhere = ["assignee_id = ?"];
     const mineParams = [req.user.id];
@@ -1883,7 +2056,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!conversation) return jsonError(res, 404, "消息不存在");
     if (message.deleted_at) return jsonError(res, 409, "消息已经删除");
 
-    if (message.direction === "out" && req.user.role !== "admin" && message.sender_id !== req.user.id) {
+    if (message.direction === "out" && !isAdminRole(req.user.role) && message.sender_id !== req.user.id) {
       return jsonError(res, 403, "只能撤回自己发送的消息");
     }
 
@@ -2033,7 +2206,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     let nextTags = null;
 
     if (hasAssignee) {
-      if (req.user.role !== "admin") {
+      if (!isAdminRole(req.user.role)) {
         return jsonError(res, 403, "只有管理员可以分配会话");
       }
       if (body.assigneeId !== null && body.assigneeId !== "") {
@@ -2117,7 +2290,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ conversation: summary });
   });
 
-  const statsScope = req => req.user.role === "agent" ? { userId: req.user.id } : {};
+  const statsScope = req => {
+    if (req.user.role === "agent") return { userId: req.user.id };
+    const groupId = scopedGroupId(req.user);
+    return groupId ? { groupId } : {};
+  };
 
   app.get("/api/stats", requireAuth, (req, res) => {
     res.json({
@@ -2129,8 +2306,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/stats/leads", requireAuth, (req, res) => {
-    const scope = req.user.role === "agent" ? { userId: req.user.id } : {};
-    res.json({ leads: getLeadStats(db, req.query.days, scope) });
+    res.json({ leads: getLeadStats(db, req.query.days, statsScope(req)) });
   });
 
   app.get("/api/stats/team-daily", requireAuth, (req, res) => {
@@ -2151,7 +2327,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       lines.push([
         agent.displayName,
         agent.username,
-        agent.role === "admin" ? "管理员" : "客服",
+        isAdminRole(agent.role) ? "管理员" : "客服",
         agent.newConversations,
         agent.newAssigned,
         agent.assigned,
@@ -2195,7 +2371,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const target = id ? getCannedReplyById(db, id) : null;
     if (!target) return jsonError(res, 404, "快捷回复不存在");
-    if (req.user.role !== "admin" && target.created_by !== req.user.id) {
+    if (!isAdminRole(req.user.role) && target.created_by !== req.user.id) {
       return jsonError(res, 403, "只能修改自己创建的快捷回复");
     }
 
@@ -2218,7 +2394,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const target = id ? getCannedReplyById(db, id) : null;
     if (!target) return jsonError(res, 404, "快捷回复不存在");
-    if (req.user.role !== "admin" && target.created_by !== req.user.id) {
+    if (!isAdminRole(req.user.role) && target.created_by !== req.user.id) {
       return jsonError(res, 403, "只能删除自己创建的快捷回复");
     }
     db.prepare("DELETE FROM canned_replies WHERE id = ?").run(id);

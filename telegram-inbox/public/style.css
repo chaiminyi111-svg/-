@@ -4119,3 +4119,62 @@ body.image-viewer-open { overflow: hidden; }
   color: var(--text, #e6e8eb);
   font-weight: 600;
 }
+
+.group-list {
+  display: grid;
+  gap: 12px;
+}
+
+.group-card {
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.group-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-tag {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.group-tag.warn {
+  color: #d97706;
+}
+
+.group-assign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.group-assign input[type="number"] {
+  width: 72px;
+}
+
+.group-invite {
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-invite code {
+  font-size: 14px;
+  letter-spacing: 1px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.16);
+}

@@ -37,7 +37,7 @@ function setup() {
   );
   insertUser.run("alice", "Alice", hashPassword("alice-pass-123"), now, now);
   insertUser.run("bob", "Bob", hashPassword("bob-pass-123"), now, now);
-  const admin = db.prepare("SELECT * FROM users WHERE role = 'admin'").get();
+  const admin = db.prepare("SELECT * FROM users WHERE role IN ('admin', 'super_admin')").get();
   const alice = db.prepare("SELECT * FROM users WHERE username = 'alice'").get();
   const bob = db.prepare("SELECT * FROM users WHERE username = 'bob'").get();
   const logger = createLogger("error");

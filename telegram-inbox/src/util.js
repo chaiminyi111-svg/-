@@ -100,6 +100,10 @@ function createLogger(level = "info") {
   };
 }
 
+function isAdminRole(role) {
+  return role === "admin" || role === "super_admin";
+}
+
 function toPublicUser(row) {
   if (!row) return null;
   return {
@@ -107,6 +111,8 @@ function toPublicUser(row) {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    groupId: row.group_id || null,
+    groupName: row.group_name || "",
     active: Boolean(row.active),
     aiAllowed: Boolean(row.ai_allowed),
     aiEnabled: Boolean(row.ai_enabled),
@@ -161,6 +167,7 @@ function toConversationSummary(row) {
     accountName: row.account_display_name || "",
     accountOwnerId: row.account_owner_id || null,
     accountOwnerName: row.account_owner_name || "",
+    groupId: row.group_id || null,
     chatType: row.chat_type,
     title: row.title,
     username: row.username || "",
@@ -218,6 +225,7 @@ function toCannedReply(row) {
 }
 
 module.exports = {
+  isAdminRole,
   nowIso,
   randomToken,
   sha256,

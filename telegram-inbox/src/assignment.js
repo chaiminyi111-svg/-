@@ -3,7 +3,11 @@ const { nowIso } = require("./util");
 
 const SETTING_KEY = "assignment_settings";
 
-function readSettings(db, config = {}) {
+function readSettings(db, config = {}, groupId = null) {
+  if (groupId) {
+    const group = db.prepare("SELECT assignment_json FROM groups WHERE id = ?").get(groupId);
+    if (group) return parseGroupSettings(group.assignment_json, config);
+  }
   const defaults = {
     enabled: Boolean(config.autoAssign),
     strategy: config.autoAssignStrategy || "least_active",
@@ -25,6 +29,25 @@ function readSettings(db, config = {}) {
   }
 }
 
+function parseGroupSettings(raw, config = {}) {
+  const defaults = {
+    enabled: Boolean(config.autoAssign),
+    strategy: config.autoAssignStrategy || "least_active",
+    maxActive: Math.max(Number(config.agentMaxActive) || 0, 0)
+  };
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed.enabled),
+      strategy: ["least_active", "round_robin"].includes(parsed.strategy) ? parsed.strategy : "least_active",
+      maxActive: Math.max(Number(parsed.maxActive) || 0, 0)
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 function saveSettings(db, settings) {
   const next = {
     enabled: Boolean(settings.enabled),
@@ -38,26 +61,31 @@ function saveSettings(db, settings) {
 }
 
 function autoAssignConversation(db, conversationId, config = {}) {
-  const settings = readSettings(db, config);
+  const conversation = db.prepare("SELECT id, group_id FROM conversations WHERE id = ?").get(conversationId);
+  if (!conversation) return null;
+  const groupId = conversation.group_id || null;
+  const settings = groupId ? readSettings(db, config, groupId) : readSettings(db, config);
   if (!settings.enabled) return null;
 
   const order = settings.strategy === "round_robin" ? "u.id ASC" : "active ASC, u.id ASC";
+  const groupFilter = groupId ? "AND u.group_id = ?" : "";
   const agents = db.prepare(
     `SELECT u.id, u.display_name,
             (SELECT COUNT(*) FROM conversations c
              WHERE c.assignee_id = u.id AND c.status != 'closed') AS active
      FROM users u
-     WHERE u.active = 1 AND u.role = 'agent'
+     WHERE u.active = 1 AND u.role = 'agent' ${groupFilter}
      ORDER BY ${order}`
-  ).all().filter(agent => !settings.maxActive || Number(agent.active) < settings.maxActive);
+  ).all(...(groupId ? [groupId] : [])).filter(agent => !settings.maxActive || Number(agent.active) < settings.maxActive);
 
   if (!agents.length) return null;
 
   let chosen;
   if (settings.strategy === "round_robin") {
-    const cursor = Number(getSetting(db, "auto_assign_cursor", "0")) || 0;
+    const cursorKey = groupId ? `auto_assign_cursor_group_${groupId}` : "auto_assign_cursor";
+    const cursor = Number(getSetting(db, cursorKey, "0")) || 0;
     chosen = agents[cursor % agents.length];
-    setSetting(db, "auto_assign_cursor", String((cursor + 1) % agents.length));
+    setSetting(db, cursorKey, String((cursor + 1) % agents.length));
   } else {
     chosen = agents[0];
   }

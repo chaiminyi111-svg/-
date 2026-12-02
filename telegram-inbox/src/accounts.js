@@ -42,7 +42,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   function isAdmin(user) {
-    return user?.role === "admin";
+    return user?.role === "admin" || user?.role === "super_admin";
   }
 
   function channelAvailable(channel) {

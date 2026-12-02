@@ -302,7 +302,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     const user = db.prepare(
       "SELECT id, role, active, ai_allowed, ai_enabled, ai_mode FROM users WHERE id = ?"
     ).get(userId);
-    const allowed = Boolean(user && (user.role === "admin" || user.ai_allowed));
+    const allowed = Boolean(user && (["admin", "super_admin"].includes(user.role) || user.ai_allowed));
     const mode = normalizeMode(user?.ai_mode, defaultMode);
     const personalEnabled = Boolean(user?.ai_enabled);
     let reason = "ready";
@@ -543,7 +543,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
       return skip("负责客服不可用");
     }
-    if (assignee.role !== "admin" && !assignee.ai_allowed) return skip("客服没有 AI 权限");
+    if (!["admin", "super_admin"].includes(assignee.role) && !assignee.ai_allowed) return skip("客服没有 AI 权限");
     if (!assignee.ai_enabled) return skip("客服已关闭 AI");
 
     const mode = normalizeMode(assignee.ai_mode, defaultMode);

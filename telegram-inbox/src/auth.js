@@ -110,7 +110,7 @@ function attachUser(db) {
     const tokenHash = sha256(token);
     const row = db.prepare(
       `SELECT s.token_hash, s.expires_at,
-              u.id, u.username, u.display_name, u.role, u.active,
+              u.id, u.username, u.display_name, u.role, u.active, u.group_id,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -133,13 +133,35 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function isSuperAdmin(user) {
+  return Boolean(user) && user.role === "super_admin";
+}
+
+function isGroupAdmin(user) {
+  return Boolean(user) && user.role === "admin";
+}
+
+function isAdmin(user) {
+  return isSuperAdmin(user) || isGroupAdmin(user);
+}
+
 function requireAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: "请先登录" });
-  if (req.user.role !== "admin") return res.status(403).json({ error: "需要管理员权限" });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: "需要管理员权限" });
+  next();
+}
+
+function requireSuperAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isSuperAdmin(req.user)) return res.status(403).json({ error: "需要超级管理员权限" });
   next();
 }
 
 module.exports = {
+  isSuperAdmin,
+  isGroupAdmin,
+  isAdmin,
+  requireSuperAdmin,
   COOKIE_NAME,
   hashPassword,
   verifyPassword,

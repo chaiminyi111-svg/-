@@ -1,0 +1,351 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { openDatabase, bootstrapAdmin } = require("../src/db");
+const { createApp } = require("../src/app");
+const { createLogger } = require("../src/util");
+const { autoAssignConversation } = require("../src/assignment");
+
+function createConfig(tempDir) {
+  return {
+    root: path.resolve(__dirname, ".."),
+    dataDir: tempDir,
+    dbPath: path.join(tempDir, "test.db"),
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "root",
+    adminPassword: "root-pass-123",
+    adminDisplayName: "超级管理员",
+    sessionDays: 7,
+    trustProxy: false,
+    cookieSecure: false,
+    publicOrigin: "",
+    logLevel: "error"
+  };
+}
+
+async function startApp() {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-inbox-groups-"));
+  const config = createConfig(tempDir);
+  const db = openDatabase(config.dbPath);
+  bootstrapAdmin(db, config);
+  const app = createApp({ db, config, logger: createLogger("error") });
+  const server = await new Promise(resolve => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    db,
+    base,
+    async close() {
+      await new Promise(resolve => server.close(resolve));
+      db.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  };
+}
+
+async function request(base, pathname, options = {}) {
+  const headers = { "content-type": "application/json", ...(options.headers || {}) };
+  if (options.cookie) headers.cookie = options.cookie;
+  const response = await fetch(base + pathname, {
+    method: options.method || "GET",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {}
+  return { response, data, cookie: response.headers.getSetCookie()[0]?.split(";")[0] || "" };
+}
+
+async function login(base, username, password) {
+  const result = await request(base, "/api/auth/login", {
+    method: "POST",
+    body: { username, password }
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.data));
+  return result.cookie;
+}
+
+test("groups, leader invites and group scoped permissions", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "华东一组" }
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  const groupId = created.data.group.id;
+  assert.equal(created.data.group.name, "华东一组");
+  assert.equal(created.data.group.leaderId, null);
+
+  const duplicate = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "华东一组" }
+  });
+  assert.equal(duplicate.response.status, 409);
+
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  assert.equal(invite.response.status, 201);
+  const code = invite.data.invite.code;
+  assert.match(code, /^[0-9A-F]{8}$/);
+
+  const register = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code, username: "leader1", password: "leader-pass-1", displayName: "组长一" }
+  });
+  assert.equal(register.response.status, 201, JSON.stringify(register.data));
+  assert.equal(register.data.user.role, "admin");
+  assert.equal(register.data.user.groupId, groupId);
+  const leaderCookie = register.cookie;
+
+  const reuse = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code, username: "leader2", password: "leader-pass-2", displayName: "组长二" }
+  });
+  assert.equal(reuse.response.status, 400);
+
+  const groups = await request(ctx.base, "/api/groups", { cookie: leaderCookie });
+  assert.equal(groups.response.status, 200);
+  assert.equal(groups.data.groups.length, 1);
+  assert.equal(groups.data.groups[0].leaderId, register.data.user.id);
+
+  const agent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: leaderCookie,
+    body: { username: "kefu1", password: "kefu-pass-1", displayName: "客服一", role: "super_admin" }
+  });
+  assert.equal(agent.response.status, 201, JSON.stringify(agent.data));
+  assert.equal(agent.data.user.role, "agent");
+  assert.equal(agent.data.user.groupId, groupId);
+
+  const members = await request(ctx.base, "/api/users", { cookie: leaderCookie });
+  assert.equal(members.response.status, 200);
+  assert.deepEqual(
+    members.data.users.map(user => user.username).sort(),
+    ["kefu1", "leader1"]
+  );
+
+  const allMembers = await request(ctx.base, "/api/users", { cookie: rootCookie });
+  assert.deepEqual(
+    allMembers.data.users.map(user => user.username).sort(),
+    ["kefu1", "leader1", "root"]
+  );
+
+  const accountsDenied = await request(ctx.base, "/api/accounts", { cookie: leaderCookie });
+  assert.equal(accountsDenied.response.status, 403);
+
+  const settingsDenied = await request(ctx.base, "/api/admin/assignment", { cookie: leaderCookie });
+  assert.equal(settingsDenied.response.status, 403);
+
+  const assignment = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
+    method: "PUT",
+    cookie: leaderCookie,
+    body: { enabled: true, strategy: "round_robin", maxActive: 5 }
+  });
+  assert.equal(assignment.response.status, 200, JSON.stringify(assignment.data));
+  assert.equal(assignment.data.assignment.strategy, "round_robin");
+
+  const stored = await request(ctx.base, `/api/groups/${groupId}/assignment`, { cookie: leaderCookie });
+  assert.equal(stored.data.assignment.enabled, true);
+  assert.equal(stored.data.assignment.maxActive, 5);
+});
+
+test("other groups cannot be managed by a group leader", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const first = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "A 组" }
+  });
+  const second = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "B 组" }
+  });
+
+  const inviteA = await request(ctx.base, `/api/groups/${first.data.group.id}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leaderA = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: inviteA.data.invite.code, username: "leaderA", password: "leaderA-pass" }
+  });
+  const cookieA = leaderA.cookie;
+
+  const foreignUser = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "b-agent", password: "b-agent-pass", displayName: "B 客服", groupId: second.data.group.id }
+  });
+  assert.equal(foreignUser.response.status, 201);
+  const foreignId = foreignUser.data.user.id;
+
+  const patchForeign = await request(ctx.base, `/api/users/${foreignId}`, {
+    method: "PATCH",
+    cookie: cookieA,
+    body: { active: false }
+  });
+  assert.equal(patchForeign.response.status, 403);
+
+  const resetForeign = await request(ctx.base, `/api/users/${foreignId}/password`, {
+    method: "POST",
+    cookie: cookieA,
+    body: { password: "hacked-pass-1" }
+  });
+  assert.equal(resetForeign.response.status, 403);
+
+  const assignmentForeign = await request(ctx.base, `/api/groups/${second.data.group.id}/assignment`, {
+    method: "PUT",
+    cookie: cookieA,
+    body: { enabled: true }
+  });
+  assert.equal(assignmentForeign.response.status, 403);
+
+  const createGroupDenied = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: cookieA,
+    body: { name: "C 组" }
+  });
+  assert.equal(createGroupDenied.response.status, 403);
+});
+
+test("group assignment rules route new conversations to the group agents only", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "分配组" }
+  });
+  const groupId = group.data.group.id;
+
+  const inGroup = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "in-agent", password: "in-agent-pass", displayName: "组内客服", groupId }
+  });
+  await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "out-agent", password: "out-agent-pass", displayName: "组外客服" }
+  });
+
+  await request(ctx.base, `/api/groups/${groupId}/assignment`, {
+    method: "PUT",
+    cookie: rootCookie,
+    body: { enabled: true, strategy: "round_robin", maxActive: 0 }
+  });
+
+  const now = new Date().toISOString();
+  const conversationId = Number(
+    ctx.db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, status, group_id, created_at, updated_at)
+       VALUES ('tg:9001', 'telegram', '组内新客户', 'open', ?, ?, ?)`
+    ).run(groupId, now, now).lastInsertRowid
+  );
+
+  const assigned = autoAssignConversation(ctx.db, conversationId, {});
+  assert.ok(assigned);
+  assert.equal(assigned.id, inGroup.data.user.id);
+
+  const outConversation = Number(
+    ctx.db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, status, created_at, updated_at)
+       VALUES ('tg:9002', 'telegram', '无分组客户', 'open', ?, ?)`
+    ).run(now, now).lastInsertRowid
+  );
+  const unassigned = autoAssignConversation(ctx.db, outConversation, {});
+  assert.equal(unassigned, null);
+});
+
+test("group leaders only see their own group statistics", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const groupA = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "统计 A 组" }
+  });
+  const groupB = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "统计 B 组" }
+  });
+  const groupAId = groupA.data.group.id;
+  const groupBId = groupB.data.group.id;
+
+  const invite = await request(ctx.base, `/api/groups/${groupAId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leaderA = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "leaderA", password: "leaderA-pass" }
+  });
+
+  await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "agentA", password: "agentA-pass", displayName: "A 客服", groupId: groupAId }
+  });
+  await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "agentB", password: "agentB-pass", displayName: "B 客服", groupId: groupBId }
+  });
+
+  const now = new Date().toISOString();
+  ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, group_id, created_at, updated_at)
+     VALUES ('tg:8101', 'telegram', 'A 组客户', 'open', ?, ?, ?)`
+  ).run(groupAId, now, now);
+  ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, group_id, created_at, updated_at)
+     VALUES ('tg:8102', 'telegram', 'B 组客户', 'open', ?, ?, ?)`
+  ).run(groupBId, now, now);
+
+  const leaderStats = await request(ctx.base, "/api/stats?days=1", { cookie: leaderA.cookie });
+  assert.equal(leaderStats.response.status, 200);
+  assert.deepEqual(
+    leaderStats.data.stats.agents.map(agent => agent.username).sort(),
+    ["agentA", "leaderA"]
+  );
+  assert.equal(leaderStats.data.stats.totals.conversations, 1);
+
+  const leaderLeads = await request(ctx.base, "/api/stats/leads?days=1", { cookie: leaderA.cookie });
+  assert.equal(leaderLeads.response.status, 200);
+  assert.equal(leaderLeads.data.leads.total, 1);
+
+  const rootLeads = await request(ctx.base, "/api/stats/leads?days=1", { cookie: rootCookie });
+  assert.equal(rootLeads.data.leads.total, 2);
+
+  const rootStats = await request(ctx.base, "/api/stats?days=1", { cookie: rootCookie });
+  assert.equal(rootStats.data.stats.totals.conversations, 2);
+  assert.deepEqual(
+    rootStats.data.stats.agents.map(agent => agent.username).sort(),
+    ["agentA", "agentB", "leaderA", "root"]
+  );
+});
