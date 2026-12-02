@@ -273,6 +273,7 @@ async function boot() {
     state.whatsappWebConfigured = Boolean(health.whatsappWebConfigured && health.whatsappWebRunning);
     const data = await api("/api/auth/me");
     state.me = data.user;
+    state.agentLimit = Number(data.agentLimit) || 5;
     await enterInbox();
   } catch (error) {
     if (error.status !== 401) setLoginError(error.message);
@@ -5160,9 +5161,35 @@ async function loadAdminUsers() {
   }
 }
 
+function renderAgentQuota() {
+  const box = $("#adminAgentQuota");
+  if (!box) return;
+  const limit = Number(state.agentLimit) || 5;
+  if (isSuperAdminUser()) {
+    box.hidden = true;
+    return;
+  }
+  const mine = (state.admin.users || []).filter(user => user.role === "agent" && user.active);
+  const roleSelect = $("#adminNewRole");
+  if (roleSelect) {
+    for (const option of [...roleSelect.options]) {
+      option.hidden = option.value !== "agent";
+      if (option.value !== "agent") option.disabled = true;
+    }
+    roleSelect.value = "agent";
+  }
+  box.hidden = false;
+  const full = mine.length >= limit;
+  box.className = `admin-quota${full ? " full" : ""}`;
+  box.textContent = full
+    ? `本组客服 ${mine.length} / ${limit}，已满。要再加客服，请联系超级管理员开通。`
+    : `本组客服 ${mine.length} / ${limit}，还可以自己加 ${limit - mine.length} 个。`;
+}
+
 function renderAdminUsers() {
   const tbody = $("#adminUserRows");
   if (!tbody) return;
+  renderAgentQuota();
   tbody.replaceChildren();
   for (const user of state.admin.users) {
     const row = document.createElement("tr");

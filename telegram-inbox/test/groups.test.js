@@ -417,3 +417,52 @@ test("channel accounts carry their group onto conversations", async t => {
   });
   assert.equal(badGroup.response.status, 404);
 });
+
+test("group leader can create at most groupAgentLimit agents, super admin is unlimited", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "一号组" }
+  });
+  const groupId = created.data.group.id;
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const register = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "leader9", password: "leader-pass-9", displayName: "组长九" }
+  });
+  const leaderCookie = register.cookie;
+
+  const limit = 5;
+  for (let i = 1; i <= limit; i += 1) {
+    const ok = await request(ctx.base, "/api/users", {
+      method: "POST",
+      cookie: leaderCookie,
+      body: { username: `kehu${i}`, displayName: `客服${i}`, password: "agent-pass-123", role: "agent" }
+    });
+    assert.equal(ok.response.status, 201, JSON.stringify(ok.data));
+    assert.equal(ok.data.user.groupId, groupId);
+    assert.equal(ok.data.user.role, "agent");
+  }
+
+  const blocked = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: leaderCookie,
+    body: { username: "kehu6", displayName: "客服6", password: "agent-pass-123", role: "agent" }
+  });
+  assert.equal(blocked.response.status, 409);
+  assert.match(blocked.data.error, /上限/);
+
+  const byRoot = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "kehu6", displayName: "客服6", password: "agent-pass-123", role: "agent", groupId }
+  });
+  assert.equal(byRoot.response.status, 201, JSON.stringify(byRoot.data));
+
+  const me = await request(ctx.base, "/api/auth/me", { cookie: leaderCookie });
+  assert.equal(me.data.agentLimit, 5);
+});

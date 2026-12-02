@@ -665,7 +665,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/auth/me", requireAuth, (req, res) => {
-    res.json({ user: req.user });
+    res.json({ user: req.user, agentLimit: Number(config.groupAgentLimit) || 5 });
   });
 
   app.get("/api/translate/config", requireAuth, (req, res) => {
@@ -828,6 +828,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (groupId && !db.prepare("SELECT id FROM groups WHERE id = ?").get(groupId)) {
       return jsonError(res, 400, "分组不存在");
     }
+    if (!superAdmin && role === "agent") {
+      const limit = Number(config.groupAgentLimit) || 5;
+      const count = Number(
+        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?").get(groupId).c
+      );
+      if (count >= limit) {
+        return jsonError(res, 409, `本组客服已有 ${count} 个，达到上限 ${limit} 个；要再加请让超级管理员开通`);
+      }
+    }
 
     const now = nowIso();
     try {
@@ -884,6 +893,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
     if (target.id === req.user.id && !nextActive) {
       return jsonError(res, 400, "不能停用当前登录账号");
+    }
+    if (!isSuperAdmin(req.user) && nextRole === "agent" && nextActive && !target.active) {
+      const limit = Number(config.groupAgentLimit) || 5;
+      const count = Number(
+        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?")
+          .get(target.group_id).c
+      );
+      if (count >= limit) {
+        return jsonError(res, 409, `本组客服已有 ${count} 个，达到上限 ${limit} 个；要再加请让超级管理员开通`);
+      }
     }
 
     if (isAdminRole(target.role) && target.active && (!isAdminRole(nextRole) || !nextActive)) {
