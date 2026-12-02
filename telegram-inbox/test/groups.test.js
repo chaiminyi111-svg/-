@@ -157,6 +157,17 @@ test("groups, leader invites and group scoped permissions", async t => {
   const settingsDenied = await request(ctx.base, "/api/admin/assignment", { cookie: leaderCookie });
   assert.equal(settingsDenied.response.status, 403);
 
+  const leaderMembers = await request(ctx.base, "/api/users", { cookie: leaderCookie });
+  const agentUser = leaderMembers.data.users.find(user => user.username === "kefu1");
+  assert.ok(agentUser, "组长能看到本组客服");
+  const roleDenied = await request(ctx.base, `/api/users/${agentUser.id}`, {
+    method: "PATCH",
+    cookie: leaderCookie,
+    body: { role: "admin" }
+  });
+  assert.equal(roleDenied.response.status, 403, "组长不能修改成员角色");
+  assert.equal(roleDenied.data.error, "组长不能修改成员角色");
+
   const assignment = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
     method: "PUT",
     cookie: leaderCookie,

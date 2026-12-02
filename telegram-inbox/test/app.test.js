@@ -1270,7 +1270,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(viewerAsAssignee.response.status, 400);
   });
 
-  await t.test("viewer can read share cards but cannot manage them", async () => {
+  await t.test("viewer cannot read share cards (no account links or QR)", async () => {
     const anon = await apiRequest(base, "/api/share-cards");
     assert.equal(anon.response.status, 401);
 
@@ -1292,12 +1292,14 @@ test("Telegram support inbox end-to-end API", async t => {
     const card = createdData.card;
 
     const list = await apiRequest(base, "/api/share-cards", { cookie: viewerCookie });
-    assert.equal(list.response.status, 200);
-    assert.equal(list.data.cards.some(entry => entry.id === card.id), true);
+    assert.equal(list.response.status, 403, "统计员不能看到组长绑定的聊天账号");
 
     const qr = await apiRequest(base, `/api/share-cards/${card.id}/qr`, { cookie: viewerCookie });
-    assert.equal(qr.response.status, 200);
-    assert.match(qr.data.qrDataUrl, /^data:image\/png;base64,/);
+    assert.equal(qr.response.status, 403, "统计员不能拿到账号二维码");
+
+    const adminList = await apiRequest(base, "/api/share-cards", { cookie: adminCookie });
+    assert.equal(adminList.response.status, 200);
+    assert.equal(adminList.data.cards.some(entry => entry.id === card.id), true);
 
     const createDenied = await fetch(base + "/api/admin/share-cards", {
       method: "POST",

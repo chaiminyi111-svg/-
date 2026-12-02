@@ -151,6 +151,12 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+function requireStaff(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (req.user.role === "viewer") return res.status(403).json({ error: "统计员账号只能查看统计数据" });
+  next();
+}
+
 function requireSuperAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: "请先登录" });
   if (!isSuperAdmin(req.user)) return res.status(403).json({ error: "需要超级管理员权限" });
@@ -173,5 +179,6 @@ module.exports = {
   getSessionToken,
   attachUser,
   requireAuth,
-  requireAdmin
+  requireAdmin,
+  requireStaff
 };

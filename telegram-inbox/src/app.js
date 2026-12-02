@@ -8,6 +8,7 @@ const {
   attachUser,
   requireAuth,
   requireAdmin,
+  requireStaff,
   requireSuperAdmin,
   isSuperAdmin,
   createSession,
@@ -527,14 +528,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/stats",
     "/api/stats/team-daily",
     "/api/stats/leads",
-    "/api/stats/export.csv",
-    "/api/share-cards"
+    "/api/stats/export.csv"
   ]);
   app.use((req, res, next) => {
     if (req.user?.role !== "viewer") return next();
     if (!req.path.startsWith("/api/")) return next();
     if (viewerAllowedPaths.has(req.path)) return next();
-    if (/^\/api\/share-cards\/\d+\/qr$/.test(req.path)) return next();
     return jsonError(res, 403, "统计员账号只能查看统计数据");
   });
 
@@ -1190,11 +1189,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ cards: listShareCards(db) });
   });
 
-  app.get("/api/share-cards", requireAuth, (req, res) => {
+  app.get("/api/share-cards", requireStaff, (req, res) => {
     res.json({ cards: listShareCards(db) });
   });
 
-  app.get("/api/share-cards/:id/qr", requireAuth, asyncRoute(async (req, res) => {
+  app.get("/api/share-cards/:id/qr", requireStaff, asyncRoute(async (req, res) => {
     const id = parseId(req.params.id);
     const row = id ? getShareCardById(db, id) : null;
     if (!row) return jsonError(res, 404, "分享卡不存在");

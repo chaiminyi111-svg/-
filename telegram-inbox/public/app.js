@@ -154,7 +154,6 @@ const state = {
   supportHotspotDrag: null,
   supportImageDirty: false,
   shareCards: [],
-  viewerShareCards: [],
   ticketAssignment: null,
   tickets: {
     items: [],
@@ -286,7 +285,7 @@ async function boot() {
 async function enterInbox() {
   if (state.me.role === "viewer") {
     showViewer();
-    await Promise.all([loadViewerStats(), loadViewerShareCards()]);
+    await loadViewerStats();
     return;
   }
   showInbox();
@@ -443,7 +442,6 @@ function showLogin() {
   state.editingCannedId = null;
   state.customerTags = [];
   state.customerDirty = false;
-  state.viewerShareCards = [];
   $("#chatPanel").hidden = true;
   $("#chatEmpty").hidden = false;
   renderAiSuggestion();
@@ -3725,23 +3723,6 @@ async function loadShareCards() {
   }
 }
 
-async function loadViewerShareCards() {
-  try {
-    const data = await api("/api/share-cards");
-    state.viewerShareCards = Array.isArray(data.cards) ? data.cards : [];
-    renderViewerShareCards();
-  } catch (error) {
-    const list = $("#viewerShareCardList");
-    if (list) {
-      list.replaceChildren();
-      const empty = document.createElement("div");
-      empty.className = "share-card-empty";
-      empty.textContent = `读取分享卡失败：${error.message}`;
-      list.appendChild(empty);
-    }
-  }
-}
-
 function shareCardUrl(card) {
   return `${window.location.origin}${card.sharePath}`;
 }
@@ -3809,13 +3790,6 @@ function renderShareCards() {
   renderShareCardItems($("#shareCardList"), state.shareCards);
 }
 
-function renderViewerShareCards() {
-  renderShareCardItems($("#viewerShareCardList"), state.viewerShareCards, {
-    canManage: false,
-    emptyText: "管理员还没有生成分享卡。"
-  });
-}
-
 async function createShareCardFromAdmin(channel) {
   const isWhatsApp = channel === "whatsapp";
   const button = $(isWhatsApp ? "#shareCardWhatsappBtn" : "#shareCardTelegramBtn");
@@ -3873,8 +3847,7 @@ async function handleShareCardAction(event) {
   const button = event.target.closest("[data-share-action]");
   if (!button) return;
   const item = button.closest("[data-share-id]");
-  const card = [...state.shareCards, ...state.viewerShareCards]
-    .find(entry => String(entry.id) === item?.dataset.shareId);
+  const card = state.shareCards.find(entry => String(entry.id) === item?.dataset.shareId);
   if (!card) return;
   const action = button.dataset.shareAction;
 
@@ -4695,6 +4668,8 @@ async function openTeamModal() {
   setChannelError("ticketAssignmentError", "");
   const ticketBox = $("#ticketAssignmentForm");
   if (ticketBox) ticketBox.closest(".team-auto")?.toggleAttribute("hidden", !isSuperAdminUser());
+  const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
+  if (adminOption) adminOption.disabled = !isSuperAdminUser();
   await Promise.all([
     loadTeamUsers(),
     loadAssignmentSettings(),
@@ -4849,7 +4824,8 @@ function renderTeamUsers() {
     role.setAttribute("aria-label", "角色");
     role.innerHTML = '<option value="agent">客服</option><option value="viewer">统计员</option><option value="admin">管理员</option>';
     role.value = user.role;
-    role.disabled = !user.active;
+    role.disabled = !isSuperAdminUser() || !user.active;
+    if (!isSuperAdminUser()) role.title = "只有超级管理员可以修改成员角色";
     role.addEventListener("change", () => updateTeamUser(user.id, { role: role.value }));
 
     const toggle = document.createElement("button");
@@ -4869,6 +4845,7 @@ function renderTeamUsers() {
     remove.type = "button";
     remove.className = "mini-button danger";
     remove.textContent = "删除";
+    remove.hidden = !isSuperAdminUser();
     remove.disabled = user.id === state.me.id;
     remove.addEventListener("click", () => deleteUserAccount(user));
 
@@ -4885,7 +4862,7 @@ async function updateTeamUser(id, payload) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
       $("#channelsBtn").hidden = !isSuperAdminUser();
-      $("#accountsBtn").hidden = !isSuperAdminUser();
+      $("#accountsBtn").hidden = !isAdminUser();
       $("#teamBtn").hidden = !isAdminUser();
   $("#groupsBtn").hidden = !isAdminUser();
 $("#dispatchBtn").hidden = !isSuperAdminUser();
@@ -6353,9 +6330,7 @@ function bindEvents() {
   }, { capture: true });
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
-  $("#viewerRefresh").addEventListener("click", () => Promise.all([loadViewerStats(), loadViewerShareCards()]));
-  $("#viewerShareRefresh").addEventListener("click", loadViewerShareCards);
-  $("#viewerShareCardList").addEventListener("click", handleShareCardAction);
+  $("#viewerRefresh").addEventListener("click", loadViewerStats);
   $("#viewerRange").addEventListener("change", loadViewerStats);
   $("#viewerPasswordBtn").addEventListener("click", () => {
     $("#passwordModal").hidden = false;
@@ -6715,7 +6690,7 @@ function bindEvents() {
           username: $("#newUsername").value,
           displayName: $("#newDisplayName").value,
           password: $("#newPassword").value,
-          role: $("#newRole").value,
+          role: isSuperAdminUser() ? $("#newRole").value : "agent",
           aiAllowed: $("#newAiAllowed").checked
         }
       });
