@@ -662,6 +662,14 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(cleared.data.image.imageUrl, "");
   });
 
+  await t.test("workbench assets are not cached so client updates land immediately", async () => {
+    for (const asset of ["/app.js", "/style.css"]) {
+      const response = await fetch(base + asset);
+      assert.equal(response.status, 200, asset);
+      assert.equal(response.headers.get("cache-control"), "no-cache", asset);
+    }
+  });
+
   await t.test("download page is public", async () => {
     const response = await fetch(base + "/download");
     assert.equal(response.status, 200);

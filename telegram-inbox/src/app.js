@@ -2650,12 +2650,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.sendFile(path.join(config.root, "public", "download.html"));
   });
 
-  app.get("/downloads/ailis-agent-win-x64-1.3.0.zip", (req, res) => {
-    const localFile = path.join(config.root, "public", "downloads", "ailis-agent-win-x64-1.3.0.zip");
+  app.get(/^\/downloads\/ailis-agent-win-x64-(\d+\.\d+\.\d+)\.zip$/, (req, res) => {
+    const version = req.params[0];
+    const fileName = `ailis-agent-win-x64-${version}.zip`;
+    const localFile = path.join(config.root, "public", "downloads", fileName);
     if (fs.existsSync(localFile)) return res.download(localFile);
-    const releaseUrl = process.env.DESKTOP_DOWNLOAD_URL
-      || "https://github.com/chaiminyi111-svg/-/releases/download/desktop-v1.3.0/ailis-agent-win-x64-1.3.0.zip";
-    res.redirect(302, releaseUrl);
+    const fallback = version === "1.3.0" && process.env.DESKTOP_DOWNLOAD_URL
+      ? process.env.DESKTOP_DOWNLOAD_URL
+      : `https://github.com/chaiminyi111-svg/-/releases/download/desktop-v${version}/${fileName}`;
+    res.redirect(302, fallback);
   });
 
   app.get("/index.html", (req, res) => {
@@ -2735,7 +2738,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.use(express.static(publicDir, {
     index: "index.html",
     setHeaders(res, filePath) {
-      if (filePath.endsWith("index.html")) res.setHeader("Cache-Control", "no-cache");
+      if (/\.(html|js|css)$/i.test(filePath)) res.setHeader("Cache-Control", "no-cache");
     }
   }));
 

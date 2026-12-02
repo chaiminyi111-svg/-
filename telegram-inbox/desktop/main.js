@@ -7,6 +7,7 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { isNewerVersion, resolveUpdateUrl } = require("./update");
 const { createBadgePng } = require("./badge");
+const { isReloadShortcut } = require("./shortcuts");
 
 const APP_URL = String(process.env.AILIS_APP_URL || "https://ailis.cc.cd/app").trim();
 const APP_ORIGIN = new URL(APP_URL).origin;
@@ -65,6 +66,27 @@ function configureContents(contents) {
     event.preventDefault();
     openExternal(url);
   });
+
+  contents.on("before-input-event", (event, input) => {
+    const mode = isReloadShortcut(input);
+    if (!mode) return;
+    event.preventDefault();
+    reloadWindow(mode);
+  });
+}
+
+function reloadWindow(mode = "reload") {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const contents = mainWindow.webContents;
+  if (mode !== "force") {
+    contents.reload();
+    return;
+  }
+  session.fromPartition(PARTITION).clearCache()
+    .catch(() => {})
+    .finally(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reloadIgnoringCache();
+    });
 }
 
 function createWindow() {
@@ -174,6 +196,8 @@ function refreshTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "打开客服端", click: showWindow },
+    { label: "刷新界面 (F5)", click: () => reloadWindow("reload") },
+    { label: "清除缓存并刷新 (Ctrl+Shift+R)", click: () => reloadWindow("force") },
     { type: "separator" },
     { label: "检查更新", click: () => checkForUpdates({ manual: true }) },
     {
@@ -194,7 +218,7 @@ function createTray() {
   } catch {
     return;
   }
-  tray.setToolTip("AILIS 客服端");
+  tray.setToolTip(`AILIS 客服端 v${app.getVersion()}`);
   refreshTrayMenu();
   tray.on("double-click", showWindow);
   tray.on("click", () => {
@@ -351,6 +375,7 @@ if (!gotLock) {
     ipcMain.on("ailis:unread-count", (_event, count) => applyUnreadBadge(count));
 
     const appSession = session.fromPartition(PARTITION);
+    appSession.clearCache().catch(() => {});
     appSession.setPermissionRequestHandler((_contents, permission, callback) => {
       callback(["notifications", "clipboard-read", "clipboard-sanitized-write", "media"].includes(permission));
     });
