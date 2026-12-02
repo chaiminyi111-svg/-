@@ -2655,9 +2655,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.redirect(302, `/app${suffix}`);
   });
 
+  const appShellPath = path.join(config.root, "public", "index.html");
+  let appShellCache = null;
+  function renderAppShell() {
+    const mtime = fs.statSync(path.join(config.root, "public", "app.js")).mtimeMs;
+    const version = String(Math.round(mtime));
+    if (appShellCache?.version === version) return appShellCache.html;
+    const html = fs
+      .readFileSync(appShellPath, "utf8")
+      .replace('/app.js"', `/app.js?v=${version}"`)
+      .replace('/style.css"', `/style.css?v=${version}"`);
+    appShellCache = { version, html };
+    return html;
+  }
+
   app.get(["/app", "/app/"], (req, res) => {
     res.setHeader("Cache-Control", "no-cache");
-    res.sendFile(path.join(config.root, "public", "index.html"));
+    res.type("html").send(renderAppShell());
   });
 
   app.get(["/download", "/download/"], (req, res) => {

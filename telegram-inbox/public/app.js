@@ -4417,6 +4417,7 @@ async function openGroupsModal() {
   $("#createGroupError").hidden = true;
   $("#createGroupForm").hidden = !isSuperAdminUser();
   state.generatedInvites.clear();
+  renderBuildStamp();
   if (isSuperAdminUser()) {
     if (!(state.admin?.users || []).length) await loadUsers();
     await loadGroupAccounts();
@@ -4505,6 +4506,14 @@ function inviteBoxHtml(invite) {
         <span class="channel-note">${invite.asLeader
           ? "换组长码：新注册的人自动接任组长，原组长降为普通客服。一次性使用。"
           : "一次性使用；生成新码会让这张码作废。"}</span>`;
+}
+
+function renderBuildStamp() {
+  const target = document.querySelector("[data-build-stamp]");
+  if (!target) return;
+  const src = document.querySelector('script[src*="/app.js"]')?.getAttribute("src") || "";
+  const version = new URLSearchParams(src.split("?")[1] || "").get("v") || "无版本号";
+  target.textContent = version;
 }
 
 function renderGroups() {

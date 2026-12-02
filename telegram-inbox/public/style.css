@@ -4418,3 +4418,9 @@ body.image-viewer-open { overflow: hidden; }
 }
 
 .group-account-bind select { flex: 1; min-width: 160px; }
+
+.build-stamp {
+  font-size: 11px;
+  opacity: 0.6;
+  margin-top: 4px;
+}
