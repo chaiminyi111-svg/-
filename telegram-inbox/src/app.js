@@ -90,6 +90,7 @@ const {
   saveGroupAssignment,
   createInvite,
   deleteGroup,
+  setGroupLeader,
   listInvites,
   revokeInvite,
   registerWithInvite
@@ -731,6 +732,20 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
     try {
       res.json({ group: updateGroup(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.post("/api/groups/:id/leader", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    const raw = req.body?.userId;
+    if (raw !== null && raw !== undefined && raw !== "" && !parseId(raw)) {
+      return jsonError(res, 400, "账号 ID 不合法");
+    }
+    try {
+      res.json({ group: setGroupLeader(db, req.user, id, raw === undefined ? null : raw) });
     } catch (error) {
       groupError(res, error);
     }

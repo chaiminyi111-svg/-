@@ -98,6 +98,45 @@ function updateGroup(db, actor, id, input) {
   return listGroups(db).find(item => item.id === id);
 }
 
+function setGroupLeader(db, actor, groupId, userId) {
+  const group = getGroup(db, groupId);
+  if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+  const now = nowIso();
+  const previousLeaderId = group.leader_id ? Number(group.leader_id) : null;
+  const targetId = userId === null || userId === undefined || userId === "" ? null : Number(userId);
+
+  if (targetId) {
+    const target = db.prepare("SELECT * FROM users WHERE id = ?").get(targetId);
+    if (!target) throw Object.assign(new Error("账号不存在"), { code: "INVALID" });
+    if (!target.active) throw Object.assign(new Error("该账号已停用，请先启用"), { code: "INVALID" });
+    if (target.role === "super_admin") {
+      throw Object.assign(new Error("超级管理员不能兼任组长"), { code: "INVALID" });
+    }
+  }
+
+  withTransaction(db, () => {
+    db.prepare("UPDATE groups SET leader_id = ?, updated_at = ? WHERE id = ?").run(targetId, now, groupId);
+    if (targetId) {
+      db.prepare("UPDATE users SET role = 'admin', group_id = ?, updated_at = ? WHERE id = ?")
+        .run(groupId, now, targetId);
+    }
+    if (previousLeaderId && previousLeaderId !== targetId) {
+      const prev = db.prepare("SELECT role FROM users WHERE id = ?").get(previousLeaderId);
+      if (prev && prev.role === "admin") {
+        db.prepare("UPDATE users SET role = 'agent', updated_at = ? WHERE id = ?").run(now, previousLeaderId);
+        destroyUserSessions(db, previousLeaderId);
+      }
+    }
+  });
+
+  audit(db, actor.id, "group.leader_assigned", "group", groupId, JSON.stringify({
+    groupId,
+    previousLeaderId,
+    leaderId: targetId
+  }));
+  return listGroups(db).find(item => item.id === groupId);
+}
+
 function readGroupAssignment(db, groupId) {
   const group = getGroup(db, groupId);
   return parseAssignment(group?.assignment_json);
@@ -255,6 +294,7 @@ module.exports = {
   saveGroupAssignment,
   createInvite,
   deleteGroup,
+  setGroupLeader,
   listInvites,
   revokeInvite,
   registerWithInvite

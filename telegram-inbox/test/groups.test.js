@@ -608,3 +608,75 @@ test("super admin deletes a group with name confirmation, leader cannot", async 
   const invites = await request(ctx.base, `/api/groups/${groupId}/invites`, { cookie: rootCookie });
   assert.equal(invites.response.status, 404);
 });
+
+test("super admin can assign a group leader directly without an invite", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "五号组" }
+  });
+  const groupId = created.data.group.id;
+
+  const agent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "promote-me", displayName: "小张", password: "agent-pass-1", role: "agent" }
+  });
+  assert.equal(agent.response.status, 201, JSON.stringify(agent.data));
+  const agentId = agent.data.user.id;
+  assert.equal(agent.data.user.role, "agent");
+
+  const assigned = await request(ctx.base, `/api/groups/${groupId}/leader`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { userId: agentId }
+  });
+  assert.equal(assigned.response.status, 200, JSON.stringify(assigned.data));
+  assert.equal(assigned.data.group.leaderId, agentId);
+
+  let users = await request(ctx.base, "/api/users", { cookie: rootCookie });
+  let promoted = users.data.users.find(user => user.id === agentId);
+  assert.equal(promoted.role, "admin");
+  assert.equal(promoted.groupId, groupId);
+
+  const leaderCookie = await login(ctx.base, "promote-me", "agent-pass-1");
+  const leaderMe = await request(ctx.base, "/api/auth/me", { cookie: leaderCookie });
+  assert.equal(leaderMe.data.user.role, "admin");
+
+  const agent2 = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "promote-two", displayName: "小李", password: "agent-pass-2", role: "agent" }
+  });
+  const swapped = await request(ctx.base, `/api/groups/${groupId}/leader`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { userId: agent2.data.user.id }
+  });
+  assert.equal(swapped.response.status, 200, JSON.stringify(swapped.data));
+
+  users = await request(ctx.base, "/api/users", { cookie: rootCookie });
+  promoted = users.data.users.find(user => user.id === agentId);
+  assert.equal(promoted.role, "agent", "被替换的组长应降为客服");
+  const kicked = await request(ctx.base, "/api/auth/me", { cookie: leaderCookie });
+  assert.equal(kicked.response.status, 401, "被替换的组长应被踢下线");
+
+  const cleared = await request(ctx.base, `/api/groups/${groupId}/leader`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { userId: null }
+  });
+  assert.equal(cleared.response.status, 200, JSON.stringify(cleared.data));
+  assert.equal(cleared.data.group.leaderId, null);
+
+  const leaderDenied = await request(ctx.base, `/api/groups/${groupId}/leader`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { userId: 1 }
+  });
+  assert.equal(leaderDenied.response.status, 400, "超级管理员不能兼任组长");
+});

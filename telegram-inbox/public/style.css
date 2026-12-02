@@ -4367,3 +4367,17 @@ body.image-viewer-open { overflow: hidden; }
   font-size: 13px;
   padding: 6px 12px;
 }
+
+.group-leader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line, #d7dbe0);
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.group-leader select { min-width: 180px; }

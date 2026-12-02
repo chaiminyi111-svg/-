@@ -4414,6 +4414,7 @@ async function openGroupsModal() {
   $("#groupsModal").hidden = false;
   $("#createGroupError").hidden = true;
   $("#createGroupForm").hidden = !isSuperAdminUser();
+  if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadUsers();
   await loadGroups();
 }
 
@@ -4425,6 +4426,18 @@ async function loadGroups() {
   } catch (error) {
     showToast(error.message, "error");
   }
+}
+
+function leaderOptions(group) {
+  const users = (state.admin?.users || [])
+    .filter(user => user.active && user.role !== "super_admin")
+    .sort((a, b) => String(a.displayName || a.username).localeCompare(String(b.displayName || b.username), "zh"));
+  if (!users.length) return `<option value="" disabled>还没有可设为组长的账号</option>`;
+  return users.map(user => {
+    const label = `${user.displayName || user.username}（${user.username}${user.role === "admin" ? " · 组长" : ""}）`;
+    const selected = Number(user.id) === Number(group.leaderId) ? " selected" : "";
+    return `<option value="${user.id}"${selected}>${escapeHtml(label)}</option>`;
+  }).join("");
 }
 
 function renderGroups() {
@@ -4449,6 +4462,18 @@ function renderGroups() {
           <span class="group-tag">成员 ${group.memberCount} · 客服 ${group.agentCount}</span>
           <span class="group-tag ${group.active ? "" : "warn"}">${group.active ? "启用" : "已停用"}</span>
         </div>
+        ${canManage ? `
+        <div class="group-leader">
+          <label>
+            指定组长
+            <select data-group-leader>
+              <option value="">（不设组长）</option>
+              ${leaderOptions(group)}
+            </select>
+          </label>
+          <button class="ghost" type="button" data-group-action="set-leader">设为组长</button>
+          <span class="channel-note">直接把人提成组长，不用发邀请码；原组长自动降为客服。</span>
+        </div>` : ""}
         <div class="group-assign">
           <label class="checkline">
             <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}>
@@ -4507,6 +4532,21 @@ async function handleGroupAction(button) {
           : "一次性使用；生成新码会让这张码作废。"}</span>`;
       showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
+      return;
+    }
+    if (action === "set-leader") {
+      const select = card.querySelector("[data-group-leader]");
+      const raw = select ? select.value : "";
+      const userId = raw ? Number(raw) : null;
+      const target = userId ? (state.admin?.users || []).find(user => Number(user.id) === userId) : null;
+      const targetName = target ? (target.displayName || target.username) : "";
+      const message = userId
+        ? `把「${targetName}」设为「${group?.name}」的组长？\n\n· 他的角色会变成组长\n· 原组长（如有）降为普通客服并退出登录`
+        : `取消「${group?.name}」的组长设置？\n\n原组长会降为普通客服并退出登录。`;
+      if (!window.confirm(message)) return;
+      await api(`/api/groups/${groupId}/leader`, { method: "POST", body: { userId } });
+      showToast(userId ? `已设为组长：${targetName}` : "已取消组长", "success");
+      await Promise.all([loadGroups(), isAdminUser() ? loadUsers() : Promise.resolve()]);
       return;
     }
     if (action === "delete") {
