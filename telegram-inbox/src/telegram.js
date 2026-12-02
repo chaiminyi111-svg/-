@@ -360,6 +360,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     if (!message || !message.chat) return null;
     if (message.from?.is_bot) return null;
     if (!["private", "group", "supergroup", "channel"].includes(message.chat.type)) return null;
+    if (config.opsChatId && String(message.chat.id) === String(config.opsChatId)) return null;
 
     const chatId = conversationKey(String(message.chat.id));
     const from = message.from || message.chat;
