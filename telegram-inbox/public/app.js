@@ -4487,8 +4487,11 @@ async function handleGroupAction(button) {
       const data = await api(`/api/groups/${groupId}/invites`, { method: "POST" });
       const box = card.querySelector(".group-invite");
       box.hidden = false;
+      const inviteLink = `${location.origin}/app?invite=${encodeURIComponent(data.invite.code)}`;
       box.innerHTML = `邀请码 <code>${escapeHtml(data.invite.code)}</code>
-        <button class="link-button" type="button" data-copy-code="${escapeHtml(data.invite.code)}">复制</button>
+        <button class="link-button" type="button" data-copy-code="${escapeHtml(data.invite.code)}">复制邀请码</button>
+        <button class="link-button" type="button" data-copy-code="${escapeHtml(inviteLink)}">复制直达链接</button>
+        <div class="channel-note">直接把这个链接发给组长，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
         <span class="channel-note">一次性使用，组长注册成功后自动作废。</span>`;
       showToast("邀请码已生成", "success");
       return;
