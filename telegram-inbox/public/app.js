@@ -370,6 +370,24 @@ async function logout() {
   showLogin();
 }
 
+function openRegisterForm(code = "") {
+  $("#loginForm").hidden = true;
+  $("#registerForm").hidden = false;
+  setLoginError("");
+  const codeInput = $("#registerCode");
+  if (code) codeInput.value = code;
+  (code ? $("#registerUsername") : codeInput).focus();
+}
+
+function applyInviteFromUrl() {
+  if (state.inviteHandled) return;
+  state.inviteHandled = true;
+  const params = new URLSearchParams(location.search);
+  const code = String(params.get("invite") || params.get("code") || "").trim().toUpperCase();
+  if (!code) return;
+  openRegisterForm(code);
+}
+
 function showLogin() {
   stopRealtime();
   stopFallbackPolling();
@@ -401,6 +419,7 @@ function showLogin() {
   $("#inboxView").hidden = true;
   $("#viewerView").hidden = true;
   $("#loginView").hidden = false;
+  applyInviteFromUrl();
   $("#channelsModal").hidden = true;
   $("#accountsModal").hidden = true;
   state.mode = "shared";
@@ -6452,12 +6471,7 @@ function bindEvents() {
       errorBox.textContent = error.message;
     }
   });
-  $("#registerToggleBtn").addEventListener("click", () => {
-    $("#loginForm").hidden = true;
-    $("#registerForm").hidden = false;
-    setLoginError("");
-    $("#registerCode").focus();
-  });
+  $("#registerToggleBtn").addEventListener("click", () => openRegisterForm(""));
   $("#registerBackBtn").addEventListener("click", () => {
     $("#registerForm").hidden = true;
     $("#loginForm").hidden = false;

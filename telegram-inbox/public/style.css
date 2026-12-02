@@ -4344,3 +4344,20 @@ body.image-viewer-open { overflow: hidden; }
   background: #fff4e5;
   color: #9a3412;
 }
+
+.login-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed #d7dbe0;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.login-invite-btn {
+  font-size: 13px;
+  padding: 6px 12px;
+}
