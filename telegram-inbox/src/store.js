@@ -418,6 +418,34 @@ function getStats(db, days = 7, options = {}) {
   };
 }
 
+function getLeadStats(db, days = 1, options = {}) {
+  const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 1, 1), 90);
+  const now = new Date();
+  const startDate = new Date(Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() - (rangeDays - 1)
+  ));
+  const startIso = startDate.toISOString();
+  const scopeUserId = options.userId ? Number(options.userId) : null;
+  const scope = scopeUserId
+    ? " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.assignee_id = ?)"
+    : "";
+  const params = scopeUserId ? [startIso, scopeUserId] : [startIso];
+  const rows = db.prepare(
+    `SELECT l.status AS status, COUNT(*) AS c FROM leads l
+      WHERE l.created_at >= ?${scope}
+      GROUP BY l.status`
+  ).all(...params);
+  let total = 0;
+  let duplicate = 0;
+  for (const row of rows) {
+    total += Number(row.c);
+    if (row.status === "duplicate") duplicate += Number(row.c);
+  }
+  return { days: rangeDays, total, duplicate, valid: total - duplicate };
+}
+
 function getTeamDailyStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
   const scopeUserId = options.userId ? Number(options.userId) : null;
@@ -773,5 +801,6 @@ module.exports = {
   listCannedReplies,
   getCannedReplyById,
   getStats,
-  getTeamDailyStats
+  getTeamDailyStats,
+  getLeadStats
 };

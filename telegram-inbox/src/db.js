@@ -247,6 +247,7 @@ function openDatabase(dbPath) {
   ensureColumn(db, "messages", "ai_error", "TEXT");
   ensureColumn(db, "messages", "ai_reply_message_id", "INTEGER");
   ensureColumn(db, "messages", "ai_updated_at", "TEXT");
+  migrateLeads(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_account ON conversations(account_id)");
   db.exec("UPDATE users SET ai_allowed = 1 WHERE role = 'admin'");
   db.exec(`
@@ -255,6 +256,74 @@ function openDatabase(dbPath) {
     WHERE assignee_id IS NOT NULL AND assigned_at IS NULL
   `);
   return db;
+}
+
+function migrateLeads(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS leads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      number TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      account_id INTEGER,
+      conversation_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'valid' CHECK (status IN ('valid', 'duplicate', 'invalid')),
+      duplicate_of INTEGER,
+      created_at TEXT NOT NULL
+    )
+  `);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_leads_number ON leads(channel, number)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_conversation ON leads(conversation_id)");
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS conversations_record_lead
+    AFTER INSERT ON conversations
+    BEGIN
+      INSERT OR IGNORE INTO leads (number, channel, account_id, conversation_id, status, duplicate_of, created_at)
+      SELECT
+        COALESCE(NULLIF(NEW.username, ''), NEW.telegram_chat_id),
+        NEW.channel,
+        NEW.account_id,
+        NEW.id,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM leads l
+          WHERE l.channel = NEW.channel
+            AND l.number = COALESCE(NULLIF(NEW.username, ''), NEW.telegram_chat_id)
+        ) THEN 'duplicate' ELSE 'valid' END,
+        (SELECT l.id FROM leads l
+          WHERE l.channel = NEW.channel
+            AND l.number = COALESCE(NULLIF(NEW.username, ''), NEW.telegram_chat_id)
+          ORDER BY l.id LIMIT 1),
+        NEW.created_at;
+    END
+  `);
+
+  const missing = db.prepare(
+    `SELECT c.id, c.channel, c.account_id, c.created_at,
+            COALESCE(NULLIF(c.username, ''), c.telegram_chat_id) AS number
+       FROM conversations c
+      WHERE NOT EXISTS (SELECT 1 FROM leads l WHERE l.conversation_id = c.id)
+      ORDER BY c.id`
+  ).all();
+  if (!missing.length) return;
+
+  const findLead = db.prepare("SELECT id FROM leads WHERE channel = ? AND number = ? ORDER BY id LIMIT 1");
+  const insertLead = db.prepare(
+    `INSERT OR IGNORE INTO leads (number, channel, account_id, conversation_id, status, duplicate_of, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const row of missing) {
+    const number = String(row.number || `conversation-${row.id}`);
+    const existing = findLead.get(row.channel, number);
+    insertLead.run(
+      number,
+      row.channel,
+      row.account_id,
+      row.id,
+      existing ? "duplicate" : "valid",
+      existing ? existing.id : null,
+      row.created_at
+    );
+  }
 }
 
 function migrateUserRoles(db) {
