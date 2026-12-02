@@ -680,3 +680,47 @@ test("super admin can assign a group leader directly without an invite", async t
   });
   assert.equal(leaderDenied.response.status, 400, "超级管理员不能兼任组长");
 });
+
+test("a freshly created invite stays valid and is returned by the invite list", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "六号组" }
+  });
+  const groupId = created.data.group.id;
+
+  const first = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { asLeader: true }
+  });
+  assert.equal(first.response.status, 201);
+
+  const listed = await request(ctx.base, `/api/groups/${groupId}/invites`, { cookie: rootCookie });
+  const fresh = listed.data.invites.find(item => item.code === first.data.invite.code);
+  assert.ok(fresh, "新生成的邀请码应出现在列表里");
+  assert.equal(fresh.revokedAt, null);
+  assert.equal(fresh.usedAt, null);
+  assert.equal(fresh.asLeader, true);
+
+  const groups = await request(ctx.base, "/api/groups", { cookie: rootCookie });
+  const group = groups.data.groups.find(item => item.id === groupId);
+  assert.equal(group.pendingInvites, 1);
+
+  const second = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { asLeader: true }
+  });
+  const afterSecond = await request(ctx.base, `/api/groups/${groupId}/invites`, { cookie: rootCookie });
+  const stillFresh = afterSecond.data.invites.find(item => item.code === second.data.invite.code);
+  assert.equal(stillFresh.revokedAt, null, "第二张码本身不能被作废");
+  const superseded = afterSecond.data.invites.find(item => item.code === first.data.invite.code);
+  assert.ok(superseded.revokedAt, "前一张码应被作废");
+  const groupsAfter = await request(ctx.base, "/api/groups", { cookie: rootCookie });
+  assert.equal(groupsAfter.data.groups.find(item => item.id === groupId).pendingInvites, 1);
+});

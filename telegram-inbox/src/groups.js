@@ -28,7 +28,7 @@ function listGroups(db) {
     `SELECT g.*, u.display_name AS leader_name, u.username AS leader_username,
             (SELECT COUNT(*) FROM users m WHERE m.group_id = g.id AND m.active = 1) AS member_count,
             (SELECT COUNT(*) FROM users m WHERE m.group_id = g.id AND m.role = 'agent' AND m.active = 1) AS agent_count,
-            (SELECT COUNT(*) FROM invites i WHERE i.group_id = g.id AND i.used_at IS NULL) AS pending_invites
+            (SELECT COUNT(*) FROM invites i WHERE i.group_id = g.id AND i.used_at IS NULL AND i.revoked_at IS NULL) AS pending_invites
        FROM groups g
        LEFT JOIN users u ON u.id = g.leader_id
       ORDER BY g.active DESC, g.id ASC`

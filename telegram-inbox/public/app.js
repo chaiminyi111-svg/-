@@ -110,6 +110,7 @@ const state = {
   messages: [],
   hasMore: false,
   messageCache: new Map(),
+  generatedInvites: new Map(),
   filters: { scope: "all", status: "open", q: "" },
   mode: "shared",
   cannedReplies: [],
@@ -4414,6 +4415,7 @@ async function openGroupsModal() {
   $("#groupsModal").hidden = false;
   $("#createGroupError").hidden = true;
   $("#createGroupForm").hidden = !isSuperAdminUser();
+  state.generatedInvites.clear();
   if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadUsers();
   await loadGroups();
 }
@@ -4440,6 +4442,17 @@ function leaderOptions(group) {
   }).join("");
 }
 
+function inviteBoxHtml(invite) {
+  const inviteLink = `${location.origin}/app?invite=${encodeURIComponent(invite.code)}`;
+  return `邀请码 <code>${escapeHtml(invite.code)}</code>
+        <button class="link-button" type="button" data-copy-code="${escapeHtml(invite.code)}">复制邀请码</button>
+        <button class="link-button" type="button" data-copy-code="${escapeHtml(inviteLink)}">复制直达链接</button>
+        <div class="channel-note">直接把这个链接发给组长，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
+        <span class="channel-note">${invite.asLeader
+          ? "换组长码：新注册的人自动接任组长，原组长降为普通客服。一次性使用。"
+          : "一次性使用；生成新码会让这张码作废。"}</span>`;
+}
+
 function renderGroups() {
   const list = $("#groupList");
   if (!list) return;
@@ -4450,6 +4463,7 @@ function renderGroups() {
   }
   const canManage = isSuperAdminUser();
   list.innerHTML = groups.map(group => {
+    const generatedInvite = state.generatedInvites.get(group.id) || null;
     const assignment = group.assignment || {};
     const leader = group.leaderName
       ? `组长：${escapeHtml(group.leaderName)}`
@@ -4498,7 +4512,7 @@ function renderGroups() {
             <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
           ` : ""}
         </div>
-        <div class="group-invite" hidden></div>
+        <div class="group-invite"${generatedInvite ? "" : " hidden"}>${generatedInvite ? inviteBoxHtml(generatedInvite) : ""}</div>
       </div>`;
   }).join("");
 }
@@ -4520,16 +4534,7 @@ async function handleGroupAction(button) {
         if (!ok) return;
       }
       const data = await api(`/api/groups/${groupId}/invites`, { method: "POST", body: { asLeader } });
-      const box = card.querySelector(".group-invite");
-      box.hidden = false;
-      const inviteLink = `${location.origin}/app?invite=${encodeURIComponent(data.invite.code)}`;
-      box.innerHTML = `邀请码 <code>${escapeHtml(data.invite.code)}</code>
-        <button class="link-button" type="button" data-copy-code="${escapeHtml(data.invite.code)}">复制邀请码</button>
-        <button class="link-button" type="button" data-copy-code="${escapeHtml(inviteLink)}">复制直达链接</button>
-        <div class="channel-note">直接把这个链接发给组长，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
-        <span class="channel-note">${data.invite.asLeader
-          ? "换组长码：新注册的人自动接任组长，原组长降为普通客服。一次性使用。"
-          : "一次性使用；生成新码会让这张码作废。"}</span>`;
+      state.generatedInvites.set(groupId, data.invite);
       showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
       return;
