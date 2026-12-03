@@ -14,7 +14,7 @@ const FALLBACK_LANGUAGES = [
 ];
 const LANGUAGE_LABELS = Object.fromEntries(FALLBACK_LANGUAGES);
 
-// 套餐档位：客服席位（含管理员 1 席）+ 1 个统计员
+// 套餐档位：客服席位（含管理员 1 席）+ 5 个统计员
 const PLAN_TIER_CHOICES = [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100];
 
 const THEMES = [
@@ -119,7 +119,7 @@ const state = {
   messageCache: new Map(),
   generatedInvites: new Map(),
   poolAccounts: [],
-  filters: { scope: "all", status: "open", q: "" },
+  filters: { scope: "all", status: "open", q: "", duplicates: false },
   mode: "shared",
   cannedReplies: [],
   editingCannedId: null,
@@ -557,6 +557,7 @@ async function loadConversations(options = {}) {
     limit: "50"
   });
   if (state.filters.q) params.set("q", state.filters.q);
+  if (state.filters.duplicates) params.set("duplicates", "1");
 
   try {
     const data = await api(`/api/conversations?${params.toString()}`);
@@ -564,6 +565,7 @@ async function loadConversations(options = {}) {
     state.counts = data.counts || {};
     renderConversationList();
     renderCounts();
+    renderDuplicateTab();
     scheduleSidebarStats();
 
     if (state.activeId) {
@@ -587,6 +589,18 @@ async function loadConversations(options = {}) {
   } catch (error) {
     if (!options.silent && error.status !== 401) showToast(error.message, "error");
   }
+}
+
+function renderDuplicateTab() {
+  const tab = document.querySelector("[data-duplicates]");
+  const count = Number(state.counts?.duplicateContacts || 0);
+  if (tab) {
+    tab.hidden = count === 0 && !state.filters.duplicates;
+    tab.classList.toggle("active", Boolean(state.filters.duplicates));
+    tab.classList.toggle("has-dup", count > 0);
+  }
+  const label = document.getElementById("duplicateTabCount");
+  if (label) label.textContent = String(count);
 }
 
 function renderCounts() {
@@ -693,6 +707,13 @@ function renderConversationList() {
       assignee.className = "assignee-chip";
       assignee.textContent = conversation.assigneeName;
       meta.appendChild(assignee);
+    }
+    if (conversation.duplicate) {
+      const dup = document.createElement("span");
+      dup.className = "duplicate-chip";
+      dup.textContent = `重复 ×${conversation.duplicateAccounts || conversation.duplicateCount || 2}`;
+      dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话，点「重复」筛选可集中查看`;
+      meta.appendChild(dup);
     }
     const status = document.createElement("span");
     status.className = "status-chip " + conversation.status;
@@ -2270,6 +2291,7 @@ async function loadStats() {
     state.statsDays = days;
     renderStats();
     renderTeamDaily();
+    void loadDuplicatePanel();
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -2287,12 +2309,81 @@ async function loadViewerStats() {
     state.viewerDays = days;
     renderStats();
     renderTeamDaily();
+    void loadDuplicatePanel();
     $("#viewerSubtitle").textContent = days === 1
       ? "只读统计账号 · 今日数据 · 不显示客户会话内容。"
       : `只读统计账号 · 最近 ${days} 天 · 不显示客户会话内容。`;
     $("#viewerRangeHint").textContent = rangeLabel(days);
   } catch (error) {
     showToast(error.message, "error");
+  }
+}
+
+async function loadDuplicatePanel() {
+  let data;
+  try {
+    data = await api("/api/duplicates");
+  } catch {
+    return;
+  }
+  const total = Number(data.total || 0);
+  const conversationCount = Number(data.conversationCount || 0);
+  const hint = total
+    ? `共 ${total} 个客户、${conversationCount} 条会话 · 同一客户在多个号上出现`
+    : "暂时没有重复客户 · 同一客户在多个号上出现时会自动列在这里";
+
+  for (const [panelId, hintId, listId] of [
+    ["#statsDuplicatePanel", "#statsDuplicateHint", "#statsDuplicateList"],
+    ["#viewerDuplicatePanel", "#viewerDuplicateHint", "#viewerDuplicateList"]
+  ]) {
+    const panel = $(panelId);
+    const list = $(listId);
+    if (!panel || !list) continue;
+    panel.hidden = false;
+    const hintEl = $(hintId);
+    if (hintEl) hintEl.textContent = hint;
+    list.replaceChildren();
+
+    if (!total) {
+      const empty = document.createElement("p");
+      empty.className = "admin-empty";
+      empty.textContent = "暂时没有重复客户。";
+      list.appendChild(empty);
+      continue;
+    }
+
+    for (const entry of data.duplicates) {
+      const card = document.createElement("div");
+      card.className = "duplicate-card";
+
+      const head = document.createElement("div");
+      head.className = "duplicate-card-head";
+      const name = document.createElement("strong");
+      name.textContent = entry.name || entry.remoteId || "未知客户";
+      head.appendChild(name);
+      if (entry.username) {
+        const username = document.createElement("span");
+        username.className = "duplicate-username";
+        username.textContent = "@" + entry.username;
+        head.appendChild(username);
+      }
+      const badge = document.createElement("span");
+      badge.className = "duplicate-chip";
+      badge.textContent = `重复 ×${entry.accountCount}`;
+      head.appendChild(badge);
+      card.appendChild(head);
+
+      const lines = document.createElement("div");
+      lines.className = "duplicate-card-accounts";
+      for (const account of entry.accounts) {
+        const line = document.createElement("span");
+        line.className = "duplicate-account";
+        line.textContent = `${account.label} · ${statusLabel(account.status)} · ${conversationTime(account.lastMessageAt)}`;
+        lines.appendChild(line);
+      }
+      card.appendChild(lines);
+      list.appendChild(card);
+    }
   }
 }
 
@@ -4564,7 +4655,7 @@ function renderGroups() {
       : "管理员：待邀请";
     const plan = group.plan || {};
     const planTierOptions = PLAN_TIER_CHOICES.map(tier =>
-      `<option value="${tier}"${Number(plan.tier) === tier ? " selected" : ""}>${tier} 客服 + 1 统计员</option>`
+      `<option value="${tier}"${Number(plan.tier) === tier ? " selected" : ""}>${tier} 客服 + 5 统计员</option>`
     ).join("");
     const planBadge = plan.tier
       ? (plan.expired
@@ -4713,7 +4804,7 @@ async function handleGroupAction(button) {
       const body = { tier };
       if (dateRaw) body.expiresAt = new Date(`${dateRaw}T23:59:59`).toISOString();
       else if (tier) body.months = 1;
-      const label = tier ? `${tier} 个客服席位（含管理员）+ 1 个统计员` : "不开通套餐";
+      const label = tier ? `${tier} 个客服席位（含管理员）+ 5 个统计员` : "不开通套餐";
       if (!window.confirm(`把「${group?.name}」设为${label}？`)) return;
       await api(`/api/groups/${groupId}/plan`, { method: "PUT", body });
       showToast("套餐已更新", "success");
@@ -6488,6 +6579,18 @@ function bindEvents() {
 
   $$(".status-tab").forEach(tab => {
     tab.addEventListener("click", () => {
+      if (tab.dataset.duplicates) {
+        state.filters.duplicates = !state.filters.duplicates;
+        if (state.filters.duplicates) state.filters.status = "all";
+        $$(".status-tab").forEach(item => item.classList.toggle("active", item === tab && state.filters.duplicates));
+        if (!state.filters.duplicates) {
+          const all = document.querySelector('.status-tab[data-status="all"]');
+          if (all) all.classList.add("active");
+        }
+        loadConversations();
+        return;
+      }
+      state.filters.duplicates = false;
       $$(".status-tab").forEach(item => item.classList.toggle("active", item === tab));
       state.filters.status = tab.dataset.status;
       loadConversations();

@@ -93,7 +93,7 @@ async function setupGroupWithLeader(ctx) {
   return { rootCookie: root.cookie, groupId, leaderCookie: register.cookie };
 }
 
-test("套餐档位换算：管理员占 1 席，每档 1 个统计员", () => {
+test("套餐档位换算：管理员占 1 席，每档 5 个统计员", () => {
   assert.deepEqual(PLAN_TIERS, [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100]);
   assert.equal(normalizeTier(7), null);
   assert.equal(normalizeTier("20"), 20);
@@ -101,7 +101,7 @@ test("套餐档位换算：管理员占 1 席，每档 1 个统计员", () => {
   const plan = describePlan({ plan_tier: 10, plan_expires_at: "2099-01-01T00:00:00.000Z" });
   assert.equal(plan.seats, 10);
   assert.equal(plan.agentLimit, 9, "10 席里有 1 席是管理员");
-  assert.equal(plan.viewerLimit, 1);
+  assert.equal(plan.viewerLimit, 5);
   assert.equal(plan.expired, false);
 
   assert.equal(describePlan({ plan_tier: null }).agentLimit, null);
@@ -127,7 +127,7 @@ test("超级管理员开套餐后，客服与统计员数量按档位封顶", as
   assert.equal(plan.response.status, 200, JSON.stringify(plan.data));
   assert.equal(plan.data.group.plan.tier, 5);
   assert.equal(plan.data.group.plan.agentLimit, 4);
-  assert.equal(plan.data.group.plan.viewerLimit, 1);
+  assert.equal(plan.data.group.plan.viewerLimit, 5);
   assert.equal(plan.data.group.plan.expired, false);
   assert.ok(plan.data.group.plan.daysLeft >= 28, `默认续 1 个月，剩余 ${plan.data.group.plan.daysLeft} 天`);
 
@@ -148,17 +148,19 @@ test("超级管理员开套餐后，客服与统计员数量按档位封顶", as
   assert.equal(overflow.response.status, 409);
   assert.match(overflow.data.error, /套餐/);
 
-  const viewer = await request(ctx.base, "/api/users", {
-    method: "POST",
-    cookie: leaderCookie,
-    body: { username: "tongji1", password: "kefu-pass-1", displayName: "统计1", role: "viewer" }
-  });
-  assert.equal(viewer.response.status, 201, JSON.stringify(viewer.data));
+  for (let i = 1; i <= 5; i += 1) {
+    const viewer = await request(ctx.base, "/api/users", {
+      method: "POST",
+      cookie: leaderCookie,
+      body: { username: `tongji${i}`, password: "kefu-pass-1", displayName: `统计${i}`, role: "viewer" }
+    });
+    assert.equal(viewer.response.status, 201, `第 ${i} 个统计员应创建成功：${JSON.stringify(viewer.data)}`);
+  }
 
   const viewerOverflow = await request(ctx.base, "/api/users", {
     method: "POST",
     cookie: leaderCookie,
-    body: { username: "tongji2", password: "kefu-pass-1", displayName: "统计2", role: "viewer" }
+    body: { username: "tongji6", password: "kefu-pass-1", displayName: "统计6", role: "viewer" }
   });
   assert.equal(viewerOverflow.response.status, 409);
   assert.match(viewerOverflow.data.error, /统计员/);

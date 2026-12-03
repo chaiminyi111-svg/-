@@ -7,6 +7,7 @@ const {
   toCannedReply
 } = require("./util");
 const { dayKey, rangeStart, sqlDay } = require("./day");
+const { duplicateConversationIds } = require("./duplicates");
 
 const CONVERSATION_SELECT = `
   SELECT c.*,
@@ -70,6 +71,16 @@ function listConversations(db, options) {
   const params = [];
 
   applyModeFilter(where, params, options);
+
+  if (options.onlyDuplicates) {
+    const ids = duplicateConversationIds(db, options.groupId);
+    if (!ids.length) {
+      where.push("0");
+    } else {
+      where.push("c.id IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(ids));
+    }
+  }
 
   if (options.isAdmin === false) {
     where.push("c.assignee_id = ?");

@@ -3386,6 +3386,85 @@ input:focus, select:focus, textarea:focus {
 .team-daily .team-count { display: inline-block; min-width: 16px; font-weight: 800; }
 .team-daily .team-count.dup { color: #b3261e; }
 .team-daily .team-zero { color: #a5b2c0; font-weight: 400; }
+.duplicate-tab {
+  color: #b3261e;
+}
+
+.duplicate-tab.has-dup {
+  border-color: rgba(179, 38, 30, 0.45);
+  font-weight: 600;
+}
+
+.duplicate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.12);
+  border: 1px solid rgba(179, 38, 30, 0.28);
+  white-space: nowrap;
+}
+
+.duplicate-panel {
+  padding: 12px 14px;
+  border: 1px solid rgba(179, 38, 30, 0.3);
+  border-radius: 12px;
+  background: rgba(179, 38, 30, 0.05);
+}
+
+.duplicate-panel .stats-section-head {
+  margin-bottom: 8px;
+}
+
+.duplicate-panel .duplicate-cards {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.duplicate-card {
+  padding: 10px 12px;
+  border: 1px solid rgba(179, 38, 30, 0.28);
+  border-left: 3px solid #b3261e;
+  border-radius: 9px;
+  background: rgba(179, 38, 30, 0.05);
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.duplicate-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.duplicate-card-head strong {
+  font-size: 13px;
+}
+
+.duplicate-username {
+  opacity: 0.75;
+}
+
+.duplicate-card-accounts {
+  display: grid;
+  gap: 3px;
+  opacity: 0.9;
+}
+
+.duplicate-account {
+  display: block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.1);
+}
+
 .duplicate-list { display: grid; gap: 5px; margin-top: 8px; }
 .duplicate-item {
   border: 1px solid #f0d6d6;

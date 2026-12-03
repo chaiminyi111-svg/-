@@ -1,8 +1,8 @@
 const { nowIso } = require("./util");
 
-// 套餐档位：客服席位（含管理员本人 1 席）+ 1 个统计员
+// 套餐档位：客服席位（含管理员本人 1 席）+ 5 个统计员
 const PLAN_TIERS = [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100];
-const PLAN_VIEWER_SEATS = 1;
+const PLAN_VIEWER_SEATS = 5;
 const DEFAULT_PLAN_MONTHS = 1;
 
 function normalizeTier(value) {

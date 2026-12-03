@@ -161,6 +161,7 @@
           <button class="status-tab" type="button" data-status="pending">跟进中</button>
           <button class="status-tab" type="button" data-status="closed">已关闭</button>
           <button class="status-tab" type="button" data-status="all">全部</button>
+          <button class="status-tab duplicate-tab" type="button" data-duplicates="1" hidden title="同一客户在多个号上出现">重复 <span id="duplicateTabCount">0</span></button>
         </div>
 
         <section class="sidebar-stats" id="sidebarStats" aria-label="今日客服统计，每日 12:00 重新计数">
@@ -360,6 +361,7 @@
             <li><b>进人</b>：区间内新建会话的不同联系人数量。</li>
             <li><b>新分配</b>：按管理员分配会话的时间统计，不是客户进来的时间。</li>
             <li><b>有效聊天</b>：区间内客户主动发过至少 1 条消息的联系人。</li>
+            <li><b>重复客户</b>：同一个客户在同一个分组里通过多个号进来（不同号各开一个会话）。下方「重复客户」面板会列出客户、涉及的号和时间，一眼就能看到。</li>
             <li><b>重复联系人</b>：同一联系人同时出现在多个客服名下；重复率 = 重复 / 进人。</li>
             <li><b>平均首响</b>：会话创建到客服第一条回复的时长；<b>SLA</b> 默认 15 分钟。</li>
             <li><b>未回复会话</b>：最后一条是客户消息、且会话未关闭。</li>
@@ -373,6 +375,14 @@
         <span id="viewerRangeHint">今日</span>
       </div>
       <div id="viewerCards" class="stats-cards viewer-kpis"></div>
+
+      <section class="stats-section duplicate-panel" id="viewerDuplicatePanel" hidden>
+        <div class="stats-section-head">
+          <div class="section-label">重复客户</div>
+          <span class="viewer-table-hint" id="viewerDuplicateHint"></span>
+        </div>
+        <div id="viewerDuplicateList" class="duplicate-cards"></div>
+      </section>
 
       <section class="stats-section viewer-table-section">
         <div class="stats-section-head">
@@ -575,6 +585,14 @@
       </header>
 
       <div id="statsCards" class="stats-cards"></div>
+
+      <div class="stats-section duplicate-panel" id="statsDuplicatePanel" hidden>
+        <div class="stats-section-head">
+          <div class="section-label">重复客户</div>
+          <span class="viewer-table-hint" id="statsDuplicateHint"></span>
+        </div>
+        <div id="statsDuplicateList" class="duplicate-cards"></div>
+      </div>
 
       <div class="stats-section">
         <div class="stats-section-head">
@@ -1589,7 +1607,7 @@
         <h4>管理员说明</h4>
         <ul>
           <li><b>账号池</b>：挂本组的飞机号（Telegram 个人号）和 WhatsApp 个人号。添加后点「扫码登录」，用手机扫码；二维码只显示在你的页面，不会写进日志。</li>
-          <li><b>团队</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 1 个统计员」，所以你能建 N−1 个客服，统计员只有 1 个；要加人找超级管理员升级套餐。</li>
+          <li><b>团队</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
           <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
           <li><b>分组</b>：查看本组接单号、设置本组自动分配规则（策略、每人同时接待上限）。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
@@ -1601,7 +1619,7 @@
         <h4>超级管理员说明</h4>
         <ul>
           <li><b>账号池</b>：全部组的号都在这里，可以改归属分组；<b>渠道</b>里配置 Telegram Bot Token、WhatsApp Cloud API。</li>
-          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 1 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
+          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
           <li><b>团队</b>：跨组管理成员、授予管理员、删除账号、重置密码。</li>
           <li><b>管理</b>：运行状态、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
           <li><b>调配</b>：跨组查看全部会话并批量指派或收回。</li>

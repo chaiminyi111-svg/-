@@ -98,6 +98,7 @@ const {
   registerWithInvite
 } = require("./groups");
 const { getGroupPlan, agentLimitFor, viewerLimitFor, describePlan } = require("./plans");
+const { duplicateReport } = require("./duplicates");
 
 const VERSION = "0.1.0";
 
@@ -542,7 +543,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/stats",
     "/api/stats/team-daily",
     "/api/stats/leads",
-    "/api/stats/export.csv"
+    "/api/stats/export.csv",
+    "/api/duplicates"
   ]);
   app.use((req, res, next) => {
     if (req.user?.role !== "viewer") return next();
@@ -674,6 +676,17 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (req.user) audit(db, req.user.id, "auth.logout", "user", req.user.id);
     clearSessionCookie(req, res, config);
     res.json({ ok: true });
+  });
+
+  app.get("/api/duplicates", requireAuth, (req, res) => {
+    const groupId = scopedGroupId(req.user);
+    const { duplicates } = duplicateReport(db, groupId);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 300);
+    res.json({
+      total: duplicates.length,
+      conversationCount: duplicates.reduce((sum, entry) => sum + entry.conversationCount, 0),
+      duplicates: duplicates.slice(0, limit)
+    });
   });
 
   app.get("/api/alerts", requireAuth, (req, res) => {
@@ -918,7 +931,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'viewer' AND active = 1 AND group_id = ?").get(groupId).c
         );
         if (viewerCount >= viewerLimit) {
-          return jsonError(res, 409, `每个套餐只含 ${viewerLimit} 个统计员，本组已有 ${viewerCount} 个；要加人请让超级管理员升级套餐`);
+          return jsonError(res, 409, `本组统计员上限 ${viewerLimit} 个，已有 ${viewerCount} 个；要加请让超级管理员调整套餐`);
         }
       }
     }
@@ -999,7 +1012,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
             .get(target.group_id).c
         );
         if (viewerCount >= viewerLimit) {
-          return jsonError(res, 409, `每个套餐只含 ${viewerLimit} 个统计员，本组已有 ${viewerCount} 个；要加人请让超级管理员升级套餐`);
+          return jsonError(res, 409, `本组统计员上限 ${viewerLimit} 个，已有 ${viewerCount} 个；要加请让超级管理员调整套餐`);
         }
       }
     }
@@ -2088,6 +2101,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/api/conversations", requireAuth, (req, res) => {
     const mode = req.query.mode === "personal" ? "personal" : "shared";
+    const groupId = scopedGroupId(req.user);
+    const onlyDuplicates = ["1", "true", "yes"].includes(String(req.query.duplicates || ""));
     const result = listConversations(db, {
       scope: req.query.scope,
       status: req.query.status,
@@ -2095,9 +2110,17 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       mode,
       userId: req.user.id,
       isAdmin: isAdminRole(req.user.role),
-      groupId: scopedGroupId(req.user),
+      groupId,
+      onlyDuplicates,
       limit: req.query.limit,
       offset: req.query.offset
+    });
+    const { byConversationId, duplicates } = duplicateReport(db, groupId);
+    result.items = result.items.map(item => {
+      const entry = byConversationId.get(item.id);
+      return entry
+        ? { ...item, duplicate: true, duplicateCount: entry.conversationCount, duplicateAccounts: entry.accountCount }
+        : item;
     });
     const counts = getConversationCounts(db, {
       mode,
@@ -2114,6 +2137,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       db.prepare(`SELECT COUNT(*) AS c FROM conversations WHERE ${mineWhere.join(" AND ")}`)
         .get(...mineParams).c
     );
+    counts.duplicates = duplicates.reduce((sum, entry) => sum + entry.conversationCount, 0);
+    counts.duplicateContacts = duplicates.length;
     res.json({ ...result, counts, mode });
   });
 
