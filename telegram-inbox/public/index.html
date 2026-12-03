@@ -63,6 +63,32 @@
         <div id="registerError" class="form-error" hidden></div>
         <button id="registerBackBtn" class="link-button" type="button">返回登录</button>
       </form>
+      <details class="help-panel login-help">
+        <summary>第一次用？查看登录与角色说明</summary>
+        <div class="help-body">
+          <h4>谁能登录、登录后看到什么</h4>
+          <ul>
+            <li><b>超级管理员</b>：全部数据、所有组的账号池、渠道、管理与备份。</li>
+            <li><b>组长</b>：本组的客服与统计员、本组账号池（飞机号 / WhatsApp）、本组分配规则与本组统计。</li>
+            <li><b>客服</b>：收件箱，接待分配到自己名下的客户。</li>
+            <li><b>统计员</b>：只读数据看板，只看本组数字，看不到客户会话与账号。</li>
+          </ul>
+          <h4>开通与登录</h4>
+          <ul>
+            <li>组长账号由超级管理员发一次性邀请码，点下方「用邀请码开通组长账号」自己设置用户名和密码。</li>
+            <li>客服、统计员账号由超级管理员或组长在「团队」里创建。</li>
+            <li>开启了两步验证（TOTP）的账号，登录时会多一个 6 位验证码输入框。</li>
+            <li>忘记密码：找超级管理员重置；组长可以重置本组客服 / 统计员的密码。</li>
+          </ul>
+          <h4>常见问题</h4>
+          <ul>
+            <li>登录后界面还是旧的、按钮不见了：按 <code>Ctrl + Shift + R</code> 强制刷新一次。</li>
+            <li>提示用户名或密码错误：确认没有被停用，停用后需要管理员重新启用。</li>
+            <li>验证码收不到：登录验证码由 Telegram 应用内下发，不通过短信。</li>
+          </ul>
+          <p class="help-note">生产地址建议收藏，客户接待页是 <code>/go</code>，Windows 客服端在 <code>/download</code>。</p>
+        </div>
+      </details>
       <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
     </div>
   </section>
@@ -90,6 +116,7 @@
         <button id="groupsBtn" class="ghost" type="button" hidden>分组</button>
         <button id="dispatchBtn" class="ghost" type="button" hidden title="调配所有组的会话窗口">调配</button>
         <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
+        <button id="helpBtn" class="ghost" type="button" title="客服 / 组长使用说明">说明</button>
         <button id="passwordBtn" class="ghost" type="button">修改密码</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
       </div>
@@ -310,6 +337,28 @@
           </select>
         </label>
       </div>
+
+      <details class="help-panel viewer-help">
+        <summary>统计说明 · 数据口径与权限</summary>
+        <div class="help-body">
+          <h4>这个账号能看什么</h4>
+          <ul>
+            <li>看得到：进人数、新分配、当前接待、未读、待处理、跟进中、已关闭、平均首响、平均解决、SLA 超时、每日进人 / 有效聊天、客服明细、团队汇总，可导出 CSV。</li>
+            <li>看不到：客户会话内容与消息正文、账号池、账号二维码和加好友链接；也不能修改分配或回复客户。</li>
+            <li>数据范围：只统计你所属分组，其他组的数据不会出现。</li>
+          </ul>
+          <h4>指标口径</h4>
+          <ul>
+            <li><b>进人</b>：区间内新建会话的不同联系人数量。</li>
+            <li><b>新分配</b>：按管理员分配会话的时间统计，不是客户进来的时间。</li>
+            <li><b>有效聊天</b>：区间内客户主动发过至少 1 条消息的联系人。</li>
+            <li><b>重复联系人</b>：同一联系人同时出现在多个客服名下；重复率 = 重复 / 进人。</li>
+            <li><b>平均首响</b>：会话创建到客服第一条回复的时长；<b>SLA</b> 默认 15 分钟。</li>
+            <li><b>未回复会话</b>：最后一条是客户消息、且会话未关闭。</li>
+          </ul>
+          <p class="help-note">「今日」每天中午 12:00 重新计数；切换上方「统计范围」可看最近 7 / 14 / 30 天。</p>
+        </div>
+      </details>
 
       <div class="viewer-kpi-head">
         <span class="section-label">数据概览</span>
@@ -1500,6 +1549,54 @@
           <button class="primary" type="submit">创建工单</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="helpModal" class="modal" hidden>
+    <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="helpTitle">使用说明</h3>
+          <p>按你的角色显示对应的操作说明，随时可以回来看。</p>
+        </div>
+        <button id="helpClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <section id="helpAgent" class="help-section">
+        <h4>客服说明</h4>
+        <ul>
+          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长或管理员设置。</li>
+          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。</li>
+          <li><b>回复</b>：Enter 发送，Shift + Enter 换行；支持附件、快捷回复；管理员开启翻译后会自动识别语言。</li>
+          <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
+          <li><b>状态流转</b>：待处理 → 跟进中 → 已关闭；关闭后不再占用接单名额。</li>
+          <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
+          <li><b>工单</b>：客户问题可以建工单跟进，工单里的回复会同步到关联会话。</li>
+        </ul>
+        <p class="help-note">新消息没有声音：点顶栏「声音」选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
+      </section>
+
+      <section id="helpLeader" class="help-section" hidden>
+        <h4>组长说明</h4>
+        <ul>
+          <li><b>账号池</b>：挂本组的飞机号（Telegram 个人号）和 WhatsApp 个人号。添加后点「扫码登录」，用手机扫码；二维码只显示在你的页面，不会写进日志。</li>
+          <li><b>团队</b>：新建客服（本组上限默认 5 个，需要更多找超管开通）、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。</li>
+          <li><b>分组</b>：查看本组接单号、设置本组自动分配规则（策略、每人同时接待上限）。</li>
+          <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
+        </ul>
+        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
+      </section>
+
+      <section id="helpSuper" class="help-section" hidden>
+        <h4>超级管理员说明</h4>
+        <ul>
+          <li><b>账号池</b>：全部组的号都在这里，可以改归属分组；<b>渠道</b>里配置 Telegram Bot Token、WhatsApp Cloud API。</li>
+          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换组长。</li>
+          <li><b>团队</b>：跨组管理成员、授予管理员、删除账号、重置密码。</li>
+          <li><b>管理</b>：运行状态、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
+          <li><b>调配</b>：跨组查看全部会话并批量指派或收回。</li>
+        </ul>
+      </section>
     </div>
   </div>
 

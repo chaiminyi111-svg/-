@@ -55,6 +55,7 @@ code {
   min-height: 100vh;
   display: flex;
   align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 32px 24px;
   background:
@@ -241,6 +242,84 @@ textarea {
   color: #91a1b1;
   font-size: 12.5px;
   margin: 28px 0 0;
+}
+
+/* ---------- Help panels / 使用说明 ---------- */
+.help-panel {
+  margin: 22px 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(127, 127, 127, .06);
+  text-align: left;
+}
+
+.help-panel > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 13px 18px;
+  font-size: 14px;
+  font-weight: 700;
+  color: inherit;
+}
+
+.help-panel > summary::-webkit-details-marker { display: none; }
+
+.help-panel > summary::after {
+  content: "展开";
+  float: right;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: .62;
+}
+
+.help-panel[open] > summary::after { content: "收起"; }
+
+.help-panel .help-body {
+  padding: 2px 18px 16px;
+  font-size: 13.5px;
+  line-height: 1.8;
+  opacity: .92;
+}
+
+.help-body h4 {
+  margin: 14px 0 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.help-body h4:first-child { margin-top: 4px; }
+.help-body ul { margin: 0; padding-left: 20px; }
+.help-body li { margin: 4px 0; }
+.help-body code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, .16);
+  font-size: 12.5px;
+}
+
+.help-note {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(240, 165, 40, .14);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.login-help { margin: 24px 0 0; }
+
+.viewer-help { margin: 0 0 18px; }
+
+.help-card { width: min(760px, 100%); }
+.help-section + .help-section { margin-top: 22px; padding-top: 18px; border-top: 1px dashed var(--line); }
+.help-section h4 { margin: 0 0 10px; font-size: 15px; }
+.help-section ul { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.8; }
+.help-section li { margin: 5px 0; }
+.help-section code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, .16);
+  font-size: 12.5px;
 }
 
 /* ---------- Shell ---------- */

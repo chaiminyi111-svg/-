@@ -4660,6 +4660,13 @@ async function copyInviteCode(code) {
   }
 }
 
+function openHelpModal() {
+  $("#helpLeader").hidden = !isAdminUser();
+  $("#helpSuper").hidden = !isSuperAdminUser();
+  $("#helpModal").hidden = false;
+  $("#helpModal").scrollTop = 0;
+}
+
 async function openTeamModal() {
   if (!isAdminUser()) return;
   $("#teamModal").hidden = false;
@@ -6680,6 +6687,12 @@ function bindEvents() {
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
   $("#ticketAssignmentForm").addEventListener("submit", saveTicketAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
+
+  $("#helpBtn").addEventListener("click", openHelpModal);
+  $("#helpClose").addEventListener("click", () => { $("#helpModal").hidden = true; });
+  $("#helpModal").addEventListener("click", event => {
+    if (event.target === $("#helpModal")) $("#helpModal").hidden = true;
+  });
 
   $("#createUserForm").addEventListener("submit", async event => {
     event.preventDefault();
