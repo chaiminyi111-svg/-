@@ -239,7 +239,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       const own = ownGroupId(user);
       if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
       if (!nextGroupId) throw new AccountError("解绑接单号需要超级管理员操作", "FORBIDDEN");
-      if (nextGroupId !== own) throw new AccountError("组长只能把号挂到自己的分组", "FORBIDDEN");
+      if (nextGroupId !== own) throw new AccountError("管理员只能把号挂到自己的分组", "FORBIDDEN");
       if (row.group_id && Number(row.group_id) !== own) {
         throw new AccountError("这个号已经在其他分组，需要超级管理员调整", "FORBIDDEN");
       }
@@ -288,7 +288,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       const own = ownGroupId(user);
       if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
       if (groupId && Number(groupId) !== own) {
-        throw new AccountError("组长只能把号挂到自己的分组", "FORBIDDEN");
+        throw new AccountError("管理员只能把号挂到自己的分组", "FORBIDDEN");
       }
       groupId = own;
     }

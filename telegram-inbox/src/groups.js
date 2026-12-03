@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const { audit, withTransaction } = require("./db");
 const { hashPassword, destroyUserSessions } = require("./auth");
 const { nowIso } = require("./util");
+const { PLAN_TIERS, DEFAULT_PLAN_MONTHS, normalizeTier, addMonths, describePlan } = require("./plans");
 
 const DEFAULT_ASSIGNMENT = { enabled: false, strategy: "least_active", maxActive: 0 };
 
@@ -44,6 +45,7 @@ function listGroups(db) {
     agentCount: Number(row.agent_count || 0),
     pendingInvites: Number(row.pending_invites || 0),
     assignment: parseAssignment(row.assignment_json),
+    plan: describePlan(row),
     createdAt: row.created_at
   }));
 }
@@ -73,6 +75,46 @@ function createGroup(db, actor, input) {
   return listGroups(db).find(group => group.id === id);
 }
 
+function setGroupPlan(db, actor, id, input) {
+  const group = getGroup(db, id);
+  if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+
+  const hasTier = Object.prototype.hasOwnProperty.call(input || {}, "tier");
+  const tier = hasTier ? normalizeTier(input.tier) : normalizeTier(group.plan_tier);
+  if (hasTier && tier === null && input.tier !== null && input.tier !== "" && input.tier !== undefined) {
+    throw Object.assign(
+      new Error(`套餐档位不合法，可选：${PLAN_TIERS.join(" / ")}`),
+      { code: "INVALID" }
+    );
+  }
+
+  let expiresAt = group.plan_expires_at || null;
+  if (input?.expiresAt !== undefined && input.expiresAt !== null && input.expiresAt !== "") {
+    const parsed = new Date(String(input.expiresAt));
+    if (Number.isNaN(parsed.getTime())) {
+      throw Object.assign(new Error("到期时间格式不正确"), { code: "INVALID" });
+    }
+    expiresAt = parsed.toISOString();
+  }
+
+  const months = input?.months === undefined
+    ? (hasTier && tier && input?.expiresAt === undefined ? DEFAULT_PLAN_MONTHS : 0)
+    : Number(input.months);
+  if (!Number.isFinite(months) || months < 0 || months > 60) {
+    throw Object.assign(new Error("续期月数需为 0-60"), { code: "INVALID" });
+  }
+  if (months > 0 && tier) {
+    const base = expiresAt && expiresAt > nowIso() ? expiresAt : nowIso();
+    expiresAt = addMonths(base, months);
+  }
+  if (!tier) expiresAt = null;
+
+  db.prepare("UPDATE groups SET plan_tier = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?")
+    .run(tier, expiresAt, nowIso(), id);
+  audit(db, actor.id, "group.plan", "group", id, JSON.stringify({ tier, expiresAt, months }));
+  return listGroups(db).find(item => item.id === id);
+}
+
 function updateGroup(db, actor, id, input) {
   const group = getGroup(db, id);
   if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
@@ -83,9 +125,9 @@ function updateGroup(db, actor, id, input) {
 
   if (leaderId) {
     const leader = db.prepare("SELECT id, role, group_id FROM users WHERE id = ?").get(leaderId);
-    if (!leader) throw Object.assign(new Error("组长账号不存在"), { code: "INVALID" });
+    if (!leader) throw Object.assign(new Error("管理员账号不存在"), { code: "INVALID" });
     if (!["admin", "super_admin"].includes(leader.role)) {
-      throw Object.assign(new Error("组长必须是管理员账号"), { code: "INVALID" });
+      throw Object.assign(new Error("只能把管理员角色的账号设为分组管理员"), { code: "INVALID" });
     }
   }
 
@@ -110,7 +152,7 @@ function setGroupLeader(db, actor, groupId, userId) {
     if (!target) throw Object.assign(new Error("账号不存在"), { code: "INVALID" });
     if (!target.active) throw Object.assign(new Error("该账号已停用，请先启用"), { code: "INVALID" });
     if (target.role === "super_admin") {
-      throw Object.assign(new Error("超级管理员不能兼任组长"), { code: "INVALID" });
+      throw Object.assign(new Error("超级管理员不能兼任分组管理员"), { code: "INVALID" });
     }
   }
 
@@ -286,6 +328,7 @@ function registerWithInvite(db, input) {
 }
 
 module.exports = {
+  setGroupPlan,
   listGroups,
   getGroup,
   createGroup,

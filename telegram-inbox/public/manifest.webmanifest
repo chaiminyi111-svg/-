@@ -1,0 +1,22 @@
+{
+  "name": "聚合客服台",
+  "short_name": "客服台",
+  "description": "Telegram / WhatsApp 聚合客服台：统一收件箱、分组、账号池与统计。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#ff8a3d",
+  "theme_color": "#ff8a3d",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "收件箱", "url": "/app" },
+    { "name": "下载页", "url": "/download" }
+  ]
+}

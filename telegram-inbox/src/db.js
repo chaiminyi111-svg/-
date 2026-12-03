@@ -403,6 +403,8 @@ function migrateSuperAdminRole(db) {
 }
 
 function migrateGroups(db) {
+  ensureColumn(db, "groups", "plan_tier", "INTEGER");
+  ensureColumn(db, "groups", "plan_expires_at", "TEXT");
   ensureColumn(db, "users", "group_id", "INTEGER");
   ensureColumn(db, "conversations", "group_id", "INTEGER");
   ensureColumn(db, "channel_accounts", "group_id", "INTEGER");

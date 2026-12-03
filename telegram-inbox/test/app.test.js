@@ -1292,7 +1292,7 @@ test("Telegram support inbox end-to-end API", async t => {
     const card = createdData.card;
 
     const list = await apiRequest(base, "/api/share-cards", { cookie: viewerCookie });
-    assert.equal(list.response.status, 403, "统计员不能看到组长绑定的聊天账号");
+    assert.equal(list.response.status, 403, "统计员不能看到管理员绑定的聊天账号");
 
     const qr = await apiRequest(base, `/api/share-cards/${card.id}/qr`, { cookie: viewerCookie });
     assert.equal(qr.response.status, 403, "统计员不能拿到账号二维码");

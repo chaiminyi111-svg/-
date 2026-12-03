@@ -92,10 +92,12 @@ const {
   createInvite,
   deleteGroup,
   setGroupLeader,
+  setGroupPlan,
   listInvites,
   revokeInvite,
   registerWithInvite
 } = require("./groups");
+const { getGroupPlan, agentLimitFor, viewerLimitFor, describePlan } = require("./plans");
 
 const VERSION = "0.1.0";
 
@@ -488,6 +490,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.use(attachUser(db));
 
   app.use((req, res, next) => {
+    if (!req.user || isSuperAdmin(req.user) || !req.user.groupId) return next();
+    if (!req.path.startsWith("/api/")) return next();
+    if (["/api/auth/me", "/api/auth/logout"].includes(req.path)) return next();
+    const plan = getGroupPlan(db, req.user.groupId);
+    if (!plan.expired) return next();
+    return res.status(403).json({
+      error: `本组服务已于 ${String(plan.expiresAt).slice(0, 10)} 到期，请联系超级管理员续期`,
+      planExpired: true
+    });
+  });
+
+  app.use((req, res, next) => {
     if (!isAdminRole(req.user?.role)) return next();
     if (!req.path.startsWith("/api/")) return next();
     if (["/api/health", "/api/auth/me", "/api/auth/logout", "/api/auth/password"].includes(req.path)) {
@@ -623,6 +637,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       }
     }
 
+    if (user.group_id && user.role !== "super_admin") {
+      const plan = getGroupPlan(db, user.group_id);
+      if (plan.expired) {
+        return jsonError(res, 403, `本组服务已于 ${String(plan.expiresAt).slice(0, 10)} 到期，请联系超级管理员续期`);
+      }
+    }
+
     loginAttempts.delete(ip);
     const session = createSession(db, user.id, config.sessionDays);
     setSessionCookie(req, res, session.token, config.sessionDays, config);
@@ -668,7 +689,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/auth/me", requireAuth, (req, res) => {
-    res.json({ user: req.user, agentLimit: Number(config.groupAgentLimit) || 5 });
+    const fallbackLimit = Number(config.groupAgentLimit) || 5;
+    const plan = req.user.groupId ? getGroupPlan(db, req.user.groupId) : describePlan(null);
+    res.json({
+      user: req.user,
+      agentLimit: plan.tier ? plan.agentLimit : fallbackLimit,
+      plan
+    });
   });
 
   app.get("/api/translate/config", requireAuth, (req, res) => {
@@ -733,6 +760,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
     try {
       res.json({ group: updateGroup(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.put("/api/groups/:id/plan", requireSuperAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    try {
+      res.json({ group: setGroupPlan(db, req.user, id, req.body || {}) });
     } catch (error) {
       groupError(res, error);
     }
@@ -861,13 +898,28 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (groupId && !db.prepare("SELECT id FROM groups WHERE id = ?").get(groupId)) {
       return jsonError(res, 400, "分组不存在");
     }
-    if (!superAdmin && role === "agent") {
-      const limit = Number(config.groupAgentLimit) || 5;
-      const count = Number(
-        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?").get(groupId).c
-      );
-      if (count >= limit) {
-        return jsonError(res, 409, `本组客服已有 ${count} 个，达到上限 ${limit} 个；要再加请让超级管理员开通`);
+    if (!superAdmin) {
+      const plan = getGroupPlan(db, groupId);
+      if (role === "agent") {
+        const limit = agentLimitFor(db, groupId, Number(config.groupAgentLimit) || 5);
+        const count = Number(
+          db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?").get(groupId).c
+        );
+        if (count >= limit) {
+          const scope = plan.tier
+            ? `本组套餐为 ${plan.tier} 个客服席位（含管理员 1 席，可建 ${limit} 个客服）`
+            : `本组客服上限 ${limit} 个`;
+          return jsonError(res, 409, `本组客服已有 ${count} 个，${scope}；要加人请让超级管理员升级套餐`);
+        }
+      }
+      if (role === "viewer") {
+        const viewerLimit = viewerLimitFor(db, groupId);
+        const viewerCount = Number(
+          db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'viewer' AND active = 1 AND group_id = ?").get(groupId).c
+        );
+        if (viewerCount >= viewerLimit) {
+          return jsonError(res, 409, `每个套餐只含 ${viewerLimit} 个统计员，本组已有 ${viewerCount} 个；要加人请让超级管理员升级套餐`);
+        }
       }
     }
 
@@ -897,9 +949,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (target.group_id !== req.user.groupId) return jsonError(res, 403, "只能管理本组成员");
       if (!["agent", "viewer"].includes(target.role)) return jsonError(res, 403, "只能管理本组的客服和统计员");
       if (req.body?.role !== undefined && !["agent", "viewer"].includes(String(req.body.role))) {
-        return jsonError(res, 403, "组长只能把成员设为客服或统计员");
+        return jsonError(res, 403, "管理员只能把成员设为客服或统计员");
       }
-      if (req.body?.groupId !== undefined) return jsonError(res, 403, "组长不能修改成员分组");
+      if (req.body?.groupId !== undefined) return jsonError(res, 403, "管理员不能修改成员分组");
     }
 
     const nextDisplayName = req.body?.displayName !== undefined
@@ -927,14 +979,28 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (target.id === req.user.id && !nextActive) {
       return jsonError(res, 400, "不能停用当前登录账号");
     }
-    if (!isSuperAdmin(req.user) && nextRole === "agent" && nextActive && !target.active) {
-      const limit = Number(config.groupAgentLimit) || 5;
-      const count = Number(
-        db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?")
-          .get(target.group_id).c
-      );
-      if (count >= limit) {
-        return jsonError(res, 409, `本组客服已有 ${count} 个，达到上限 ${limit} 个；要再加请让超级管理员开通`);
+    if (!isSuperAdmin(req.user) && nextActive) {
+      const becomingAgent = nextRole === "agent" && !(target.role === "agent" && target.active);
+      const becomingViewer = nextRole === "viewer" && !(target.role === "viewer" && target.active);
+      if (becomingAgent) {
+        const limit = agentLimitFor(db, target.group_id, Number(config.groupAgentLimit) || 5);
+        const count = Number(
+          db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'agent' AND active = 1 AND group_id = ?")
+            .get(target.group_id).c
+        );
+        if (count >= limit) {
+          return jsonError(res, 409, `本组客服已有 ${count} 个，本组套餐可建 ${limit} 个客服；要加人请让超级管理员升级套餐`);
+        }
+      }
+      if (becomingViewer) {
+        const viewerLimit = viewerLimitFor(db, target.group_id);
+        const viewerCount = Number(
+          db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'viewer' AND active = 1 AND group_id = ?")
+            .get(target.group_id).c
+        );
+        if (viewerCount >= viewerLimit) {
+          return jsonError(res, 409, `每个套餐只含 ${viewerLimit} 个统计员，本组已有 ${viewerCount} 个；要加人请让超级管理员升级套餐`);
+        }
       }
     }
 

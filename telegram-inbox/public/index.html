@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#ff8a3d">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="客服台">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="format-detection" content="telephone=no">
   <title>聚合客服台 · 统一收件箱</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
@@ -38,11 +46,11 @@
         <div id="loginError" class="form-error" hidden></div>
         <div class="login-invite-row">
           <span>第一次来、手里有邀请码？</span>
-          <button id="registerToggleBtn" class="ghost login-invite-btn" type="button">用邀请码开通组长账号</button>
+          <button id="registerToggleBtn" class="ghost login-invite-btn" type="button">用邀请码开通管理员账号</button>
         </div>
       </form>
       <form id="registerForm" class="login-form" hidden>
-        <p class="login-desc">首次使用组长邀请码开通账号：输入超级管理员发给你的邀请码，自己设置用户名和密码。邀请码只能用一次。</p>
+        <p class="login-desc">首次使用管理员邀请码开通账号：输入超级管理员发给你的邀请码，自己设置用户名和密码。邀请码只能用一次。</p>
         <label>
           邀请码
           <input id="registerCode" name="code" autocomplete="one-time-code" maxlength="16" placeholder="8 位邀请码" required>
@@ -53,13 +61,13 @@
         </label>
         <label>
           显示名称
-          <input id="registerDisplayName" name="displayName" maxlength="40" placeholder="例如：华东一组组长">
+          <input id="registerDisplayName" name="displayName" maxlength="40" placeholder="例如：华东一组管理员">
         </label>
         <label>
           密码
           <input id="registerPassword" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required>
         </label>
-        <button id="registerButton" class="primary" type="submit">创建组长账号</button>
+        <button id="registerButton" class="primary" type="submit">创建管理员账号</button>
         <div id="registerError" class="form-error" hidden></div>
         <button id="registerBackBtn" class="link-button" type="button">返回登录</button>
       </form>
@@ -68,16 +76,17 @@
         <div class="help-body">
           <h4>谁能登录、登录后看到什么</h4>
           <ul>
-            <li><b>组长</b>：本组的客服与统计员、本组账号池（飞机号 / WhatsApp）、本组分配规则与本组统计。</li>
+            <li><b>管理员</b>：本组的客服与统计员、本组账号池（飞机号 / WhatsApp）、本组分配规则与本组统计。</li>
             <li><b>客服</b>：收件箱，接待分配到自己名下的客户。</li>
             <li><b>统计员</b>：只读数据看板，只看本组数字，看不到客户会话与账号。</li>
           </ul>
           <h4>开通与登录</h4>
           <ul>
-            <li>组长账号由超级管理员发一次性邀请码，点下方「用邀请码开通组长账号」自己设置用户名和密码。</li>
-            <li>客服、统计员账号由超级管理员或组长在「团队」里创建。</li>
+            <li>管理员账号由超级管理员发一次性邀请码，点下方「用邀请码开通管理员账号」自己设置用户名和密码。</li>
+            <li>客服、统计员账号由超级管理员或管理员在「团队」里创建。</li>
             <li>开启了两步验证（TOTP）的账号，登录时会多一个 6 位验证码输入框。</li>
-            <li>忘记密码：找超级管理员重置；组长可以重置本组客服 / 统计员的密码。</li>
+            <li>忘记密码：找超级管理员重置；管理员可以重置本组客服 / 统计员的密码。</li>
+            <li>登录提示「本组服务已到期」：说明所在分组的套餐到期了，联系超级管理员续期即可，数据不会丢。</li>
           </ul>
           <h4>常见问题</h4>
           <ul>
@@ -115,7 +124,7 @@
         <button id="groupsBtn" class="ghost" type="button" hidden>分组</button>
         <button id="dispatchBtn" class="ghost" type="button" hidden title="调配所有组的会话窗口">调配</button>
         <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
-        <button id="helpBtn" class="ghost" type="button" title="客服 / 组长使用说明">说明</button>
+        <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
         <button id="passwordBtn" class="ghost" type="button">修改密码</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
       </div>
@@ -450,6 +459,7 @@
         <div>
           <h3 id="teamTitle">团队与客服</h3>
           <p>创建客服账号、调整角色、停用或删除账号。</p>
+          <p id="teamPlanLine" class="channel-note" hidden></p>
         </div>
         <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1191,8 +1201,8 @@
     <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="groupsTitle">
       <header class="modal-head">
         <div>
-          <h3 id="groupsTitle">分组与组长</h3>
-          <p>超级管理员建分组、发一次性邀请码；组长用邀请码自己开通账号，再管理本组客服和接待规则。</p>
+          <h3 id="groupsTitle">分组与管理员</h3>
+          <p>超级管理员建分组、发一次性邀请码；管理员用邀请码自己开通账号，再管理本组客服和接待规则。</p>
           <p class="build-stamp">界面版本 <span data-build-stamp>读取中…</span>（看不到「本组接单号」说明还是旧界面，按 F5 或 Ctrl+Shift+R 强刷）</p>
         </div>
         <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
@@ -1564,7 +1574,7 @@
       <section id="helpAgent" class="help-section">
         <h4>客服说明</h4>
         <ul>
-          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长或管理员设置。</li>
+          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由管理员或管理员设置。</li>
           <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。</li>
           <li><b>回复</b>：Enter 发送，Shift + Enter 换行；支持附件、快捷回复；管理员开启翻译后会自动识别语言。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
@@ -1576,10 +1586,11 @@
       </section>
 
       <section id="helpLeader" class="help-section" hidden>
-        <h4>组长说明</h4>
+        <h4>管理员说明</h4>
         <ul>
           <li><b>账号池</b>：挂本组的飞机号（Telegram 个人号）和 WhatsApp 个人号。添加后点「扫码登录」，用手机扫码；二维码只显示在你的页面，不会写进日志。</li>
-          <li><b>团队</b>：新建客服（本组上限默认 5 个，需要更多找超管开通）、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。</li>
+          <li><b>团队</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 1 个统计员」，所以你能建 N−1 个客服，统计员只有 1 个；要加人找超级管理员升级套餐。</li>
+          <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
           <li><b>分组</b>：查看本组接单号、设置本组自动分配规则（策略、每人同时接待上限）。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
@@ -1590,7 +1601,7 @@
         <h4>超级管理员说明</h4>
         <ul>
           <li><b>账号池</b>：全部组的号都在这里，可以改归属分组；<b>渠道</b>里配置 Telegram Bot Token、WhatsApp Cloud API。</li>
-          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换组长。</li>
+          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 1 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
           <li><b>团队</b>：跨组管理成员、授予管理员、删除账号、重置密码。</li>
           <li><b>管理</b>：运行状态、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
           <li><b>调配</b>：跨组查看全部会话并批量指派或收回。</li>

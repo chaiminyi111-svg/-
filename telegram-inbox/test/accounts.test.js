@@ -699,17 +699,17 @@ test("group leaders can only attach and see their own group's accounts", async t
   const leaderId = Number(
     ctx.db.prepare(
       `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
-       VALUES ('leader', '组长', ?, 'admin', 1, ?, ?, ?)`
+       VALUES ('leader', '管理员', ?, 'admin', 1, ?, ?, ?)`
     ).run(hashPassword("leader-pass-123"), groupA, now, now).lastInsertRowid
   );
   const leader = { id: leaderId, role: "admin", groupId: groupA };
 
-  const own = await accounts.createAccount(leader, "telegram_user", "组长的飞机号");
-  assert.equal(own.group_id, groupA, "组长挂的号自动归到自己分组");
+  const own = await accounts.createAccount(leader, "telegram_user", "管理员的飞机号");
+  assert.equal(own.group_id, groupA, "管理员挂的号自动归到自己分组");
   assert.equal(own.owner_id, leaderId);
 
   const implicit = await accounts.createAccount(leader, "telegram_user", "没填分组的号");
-  assert.equal(implicit.group_id, groupA, "组长不选分组也会落到自己分组");
+  assert.equal(implicit.group_id, groupA, "管理员不选分组也会落到自己分组");
 
   await assert.rejects(
     () => accounts.createAccount(leader, "telegram_user", "别人的组", {}, groupB),
@@ -718,13 +718,13 @@ test("group leaders can only attach and see their own group's accounts", async t
 
   const foreign = await accounts.createAccount(ctx.admin, "telegram_user", "B组的号", {}, groupB);
   const visible = accounts.list(leader).map(account => account.id);
-  assert.deepEqual(visible.sort(), [own.id, implicit.id].sort(), "组长只看得到本组的号");
+  assert.deepEqual(visible.sort(), [own.id, implicit.id].sort(), "管理员只看得到本组的号");
 
-  assert.doesNotThrow(() => accounts.setGroup(leader, own.id, groupA), "组长可以确认本组的号");
+  assert.doesNotThrow(() => accounts.setGroup(leader, own.id, groupA), "管理员可以确认本组的号");
   assert.throws(
     () => accounts.setGroup(leader, foreign.id, groupA),
     /这个号不在你的分组/,
-    "组长不能把别组的号抢过来"
+    "管理员不能把别组的号抢过来"
   );
   assert.throws(
     () => accounts.setGroup(leader, own.id, groupB),

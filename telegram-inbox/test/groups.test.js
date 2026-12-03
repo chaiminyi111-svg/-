@@ -110,7 +110,7 @@ test("groups, leader invites and group scoped permissions", async t => {
 
   const register = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code, username: "leader1", password: "leader-pass-1", displayName: "组长一" }
+    body: { code, username: "leader1", password: "leader-pass-1", displayName: "管理员一" }
   });
   assert.equal(register.response.status, 201, JSON.stringify(register.data));
   assert.equal(register.data.user.role, "admin");
@@ -119,7 +119,7 @@ test("groups, leader invites and group scoped permissions", async t => {
 
   const reuse = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code, username: "leader2", password: "leader-pass-2", displayName: "组长二" }
+    body: { code, username: "leader2", password: "leader-pass-2", displayName: "管理员二" }
   });
   assert.equal(reuse.response.status, 400);
 
@@ -151,22 +151,22 @@ test("groups, leader invites and group scoped permissions", async t => {
   );
 
   const accountsAllowed = await request(ctx.base, "/api/accounts", { cookie: leaderCookie });
-  assert.equal(accountsAllowed.response.status, 200, "组长可以自己挂聊天工具");
-  assert.deepEqual(accountsAllowed.data.accounts, [], "组长只看得到本组的号");
+  assert.equal(accountsAllowed.response.status, 200, "管理员可以自己挂聊天工具");
+  assert.deepEqual(accountsAllowed.data.accounts, [], "管理员只看得到本组的号");
 
   const settingsDenied = await request(ctx.base, "/api/admin/assignment", { cookie: leaderCookie });
   assert.equal(settingsDenied.response.status, 403);
 
   const leaderMembers = await request(ctx.base, "/api/users", { cookie: leaderCookie });
   const agentUser = leaderMembers.data.users.find(user => user.username === "kefu1");
-  assert.ok(agentUser, "组长能看到本组客服");
+  assert.ok(agentUser, "管理员能看到本组客服");
   const roleDenied = await request(ctx.base, `/api/users/${agentUser.id}`, {
     method: "PATCH",
     cookie: leaderCookie,
     body: { role: "admin" }
   });
-  assert.equal(roleDenied.response.status, 403, "组长不能把成员提升为管理员");
-  assert.equal(roleDenied.data.error, "组长只能把成员设为客服或统计员");
+  assert.equal(roleDenied.response.status, 403, "管理员不能把成员提升为管理员");
+  assert.equal(roleDenied.data.error, "管理员只能把成员设为客服或统计员");
 
   const createdViewer = await request(ctx.base, "/api/users", {
     method: "POST",
@@ -174,8 +174,8 @@ test("groups, leader invites and group scoped permissions", async t => {
     body: { username: "tongji1", password: "tongji-pass-1", displayName: "统计员一", role: "viewer" }
   });
   assert.equal(createdViewer.response.status, 201, JSON.stringify(createdViewer.data));
-  assert.equal(createdViewer.data.user.role, "viewer", "组长可以创建统计员");
-  assert.equal(createdViewer.data.user.groupId, groupId, "组长创建的统计员归本组");
+  assert.equal(createdViewer.data.user.role, "viewer", "管理员可以创建统计员");
+  assert.equal(createdViewer.data.user.groupId, groupId, "管理员创建的统计员归本组");
 
   const viewerLogin = await request(ctx.base, "/api/auth/login", {
     method: "POST",
@@ -201,7 +201,7 @@ test("groups, leader invites and group scoped permissions", async t => {
       code: otherInvite.data.invite.code,
       username: "leader2",
       password: "leader-pass-2",
-      displayName: "组长二"
+      displayName: "管理员二"
     }
   });
   assert.equal(otherLeader.response.status, 201, JSON.stringify(otherLeader.data));
@@ -244,7 +244,7 @@ test("groups, leader invites and group scoped permissions", async t => {
     body: { role: "viewer" }
   });
   assert.equal(toViewer.response.status, 200, JSON.stringify(toViewer.data));
-  assert.equal(toViewer.data.user.role, "viewer", "组长可以把本组客服改成统计员");
+  assert.equal(toViewer.data.user.role, "viewer", "管理员可以把本组客服改成统计员");
 
   const backToAgent = await request(ctx.base, `/api/users/${agentUser.id}`, {
     method: "PATCH",
@@ -252,7 +252,7 @@ test("groups, leader invites and group scoped permissions", async t => {
     body: { role: "agent" }
   });
   assert.equal(backToAgent.response.status, 200, JSON.stringify(backToAgent.data));
-  assert.equal(backToAgent.data.user.role, "agent", "组长可以把统计员改回客服");
+  assert.equal(backToAgent.data.user.role, "agent", "管理员可以把统计员改回客服");
 
   const rootStats = await request(ctx.base, "/api/stats?days=1", { cookie: rootCookie });
   assert.deepEqual(
@@ -538,7 +538,7 @@ test("group leader can create at most groupAgentLimit agents, super admin is unl
   const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
   const register = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code: invite.data.invite.code, username: "leader9", password: "leader-pass-9", displayName: "组长九" }
+    body: { code: invite.data.invite.code, username: "leader9", password: "leader-pass-9", displayName: "管理员九" }
   });
   const leaderCookie = register.cookie;
 
@@ -588,7 +588,7 @@ test("leader handover invite replaces the group leader and demotes the old one",
   const first = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
   const firstRegister = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code: first.data.invite.code, username: "oldleader", password: "leader-pass-old", displayName: "老组长" }
+    body: { code: first.data.invite.code, username: "oldleader", password: "leader-pass-old", displayName: "老管理员" }
   });
   assert.equal(firstRegister.response.status, 201, JSON.stringify(firstRegister.data));
   const oldLeaderId = firstRegister.data.user.id;
@@ -606,11 +606,11 @@ test("leader handover invite replaces the group leader and demotes the old one",
     method: "POST",
     body: { code: stale.data.invite.code, username: "staleleader", password: "leader-pass-st", displayName: "作废码" }
   });
-  assert.equal(staleUse.response.status, 400, "旧邀请码应被换组长操作作废");
+  assert.equal(staleUse.response.status, 400, "旧邀请码应被换管理员操作作废");
 
   const handoverRegister = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code: handover.data.invite.code, username: "newleader", password: "leader-pass-new", displayName: "新组长" }
+    body: { code: handover.data.invite.code, username: "newleader", password: "leader-pass-new", displayName: "新管理员" }
   });
   assert.equal(handoverRegister.response.status, 201, JSON.stringify(handoverRegister.data));
   assert.equal(handoverRegister.data.user.role, "admin");
@@ -618,7 +618,7 @@ test("leader handover invite replaces the group leader and demotes the old one",
   const groups = await request(ctx.base, "/api/groups", { cookie: rootCookie });
   const group = groups.data.groups.find(item => item.id === groupId);
   assert.equal(group.leaderId, handoverRegister.data.user.id);
-  assert.equal(group.leaderName, "新组长");
+  assert.equal(group.leaderName, "新管理员");
 
   const users = await request(ctx.base, "/api/users", { cookie: rootCookie });
   const oldLeader = users.data.users.find(user => user.id === oldLeaderId);
@@ -671,7 +671,7 @@ test("super admin deletes a group with name confirmation, leader cannot", async 
   const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
   const leader = await request(ctx.base, "/api/auth/register", {
     method: "POST",
-    body: { code: invite.data.invite.code, username: "delleader", password: "leader-pass-del", displayName: "待删组长" }
+    body: { code: invite.data.invite.code, username: "delleader", password: "leader-pass-del", displayName: "待删管理员" }
   });
   const leaderCookie = leader.cookie;
 
@@ -767,9 +767,9 @@ test("super admin can assign a group leader directly without an invite", async t
 
   users = await request(ctx.base, "/api/users", { cookie: rootCookie });
   promoted = users.data.users.find(user => user.id === agentId);
-  assert.equal(promoted.role, "agent", "被替换的组长应降为客服");
+  assert.equal(promoted.role, "agent", "被替换的管理员应降为客服");
   const kicked = await request(ctx.base, "/api/auth/me", { cookie: leaderCookie });
-  assert.equal(kicked.response.status, 401, "被替换的组长应被踢下线");
+  assert.equal(kicked.response.status, 401, "被替换的管理员应被踢下线");
 
   const cleared = await request(ctx.base, `/api/groups/${groupId}/leader`, {
     method: "POST",
@@ -784,7 +784,7 @@ test("super admin can assign a group leader directly without an invite", async t
     cookie: rootCookie,
     body: { userId: 1 }
   });
-  assert.equal(leaderDenied.response.status, 400, "超级管理员不能兼任组长");
+  assert.equal(leaderDenied.response.status, 400, "超级管理员不能兼任管理员");
 });
 
 test("a freshly created invite stays valid and is returned by the invite list", async t => {

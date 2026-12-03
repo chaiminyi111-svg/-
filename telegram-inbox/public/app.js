@@ -1,6 +1,10 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+
 const FALLBACK_LANGUAGES = [
   ["zh-CN", "中文（简体）"], ["zh-TW", "中文（繁體）"], ["en", "English"],
   ["ja", "日本語"], ["ko", "한국어"], ["es", "Español"], ["fr", "Français"],
@@ -9,6 +13,9 @@ const FALLBACK_LANGUAGES = [
   ["it", "Italiano"], ["tr", "Türkçe"], ["hi", "हिन्दी"]
 ];
 const LANGUAGE_LABELS = Object.fromEntries(FALLBACK_LANGUAGES);
+
+// 套餐档位：客服席位（含管理员 1 席）+ 1 个统计员
+const PLAN_TIER_CHOICES = [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100];
 
 const THEMES = [
   { id: "sunset", name: "夕阳橙", desc: "落日暖橙 · 默认", colors: ["#ff9a4d", "#ef6a3d", "#2a1720"] },
@@ -219,6 +226,7 @@ async function api(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (data.planExpired) showPlanExpired(data.error);
     if (response.status === 401 && state.me) handleSessionExpired();
     throw new ApiError(data.error || `请求失败（${response.status}）`, response.status, data);
   }
@@ -252,6 +260,28 @@ function setConnection(mode) {
   }
 }
 
+function showPlanExpired(message) {
+  let overlay = document.getElementById("planExpiredOverlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "planExpiredOverlay";
+    overlay.className = "plan-expired";
+    document.body.appendChild(overlay);
+  }
+  overlay.hidden = false;
+  overlay.innerHTML = `
+    <div class="plan-expired-card">
+      <strong>本组服务已到期</strong>
+      <p>${escapeHtml(message || "本组服务已到期，请联系超级管理员续期")}</p>
+      <p class="channel-note">续期后重新登录即可继续使用，历史会话和客户资料都还在。</p>
+      <button class="primary" type="button">退出登录</button>
+    </div>`;
+  overlay.querySelector("button").addEventListener("click", async () => {
+    overlay.hidden = true;
+    await logout();
+  });
+}
+
 function handleSessionExpired() {
   if (state.expiring) return;
   state.expiring = true;
@@ -275,6 +305,7 @@ async function boot() {
     const data = await api("/api/auth/me");
     state.me = data.user;
     state.agentLimit = Number(data.agentLimit) || 5;
+    state.plan = data.plan || null;
     await enterInbox();
   } catch (error) {
     if (error.status !== 401) setLoginError(error.message);
@@ -306,7 +337,7 @@ async function enterInbox() {
 }
 
 function roleLabel(role) {
-  return { super_admin: "超级管理员", admin: "组长", agent: "客服", viewer: "统计员" }[role] || role;
+  return { super_admin: "超级管理员", admin: "管理员", agent: "客服", viewer: "统计员" }[role] || role;
 }
 
 function isSuperAdminUser() {
@@ -362,6 +393,35 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, ch => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   }[ch]));
+}
+
+async function loadMe() {
+  try {
+    const data = await api("/api/auth/me");
+    state.me = data.user;
+    state.agentLimit = Number(data.agentLimit) || 5;
+    state.plan = data.plan || null;
+    renderTeamPlan();
+    renderAgentQuota();
+  } catch {}
+}
+
+function planSummaryText(plan) {
+  if (!plan || !plan.tier) return "";
+  const expiry = plan.expiresAt
+    ? (plan.expired
+      ? `已于 ${String(plan.expiresAt).slice(0, 10)} 到期`
+      : `${String(plan.expiresAt).slice(0, 10)} 到期，剩 ${plan.daysLeft} 天`)
+    : "长期有效";
+  return `本组套餐：${plan.seats} 个客服席位（含管理员 1 席，可建 ${plan.agentLimit} 个客服）+ ${plan.viewerLimit} 个统计员；${expiry}`;
+}
+
+function renderTeamPlan() {
+  const el = document.getElementById("teamPlanLine");
+  if (!el) return;
+  const text = planSummaryText(state.plan);
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 async function logout() {
@@ -4410,9 +4470,9 @@ function leaderOptions(group) {
   const users = (state.admin?.users || [])
     .filter(user => user.active && user.role !== "super_admin")
     .sort((a, b) => String(a.displayName || a.username).localeCompare(String(b.displayName || b.username), "zh"));
-  if (!users.length) return `<option value="" disabled>还没有可设为组长的账号</option>`;
+  if (!users.length) return `<option value="" disabled>还没有可设为管理员的账号</option>`;
   return users.map(user => {
-    const label = `${user.displayName || user.username}（${user.username}${user.role === "admin" ? " · 组长" : ""}）`;
+    const label = `${user.displayName || user.username}（${user.username}${user.role === "admin" ? " · 管理员" : ""}）`;
     const selected = Number(user.id) === Number(group.leaderId) ? " selected" : "";
     return `<option value="${user.id}"${selected}>${escapeHtml(label)}</option>`;
   }).join("");
@@ -4473,9 +4533,9 @@ function inviteBoxHtml(invite) {
   return `邀请码 <code>${escapeHtml(invite.code)}</code>
         <button class="link-button" type="button" data-copy-code="${escapeHtml(invite.code)}">复制邀请码</button>
         <button class="link-button" type="button" data-copy-code="${escapeHtml(inviteLink)}">复制直达链接</button>
-        <div class="channel-note">直接把这个链接发给组长，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
+        <div class="channel-note">直接把这个链接发给管理员，点开自动填好邀请码：<br><code>${escapeHtml(inviteLink)}</code></div>
         <span class="channel-note">${invite.asLeader
-          ? "换组长码：新注册的人自动接任组长，原组长降为普通客服。一次性使用。"
+          ? "换管理员码：新注册的人自动接任管理员，原管理员降为普通客服。一次性使用。"
           : "一次性使用；生成新码会让这张码作废。"}</span>`;
 }
 
@@ -4492,7 +4552,7 @@ function renderGroups() {
   if (!list) return;
   const groups = state.groups || [];
   if (!groups.length) {
-    list.innerHTML = `<p class="channel-note">还没有分组。${isSuperAdminUser() ? "先创建分组，再生成邀请码发给组长。" : "请联系超级管理员把你加入分组。"}</p>`;
+    list.innerHTML = `<p class="channel-note">还没有分组。${isSuperAdminUser() ? "先创建分组，再生成邀请码发给管理员。" : "请联系超级管理员把你加入分组。"}</p>`;
     return;
   }
   const canManage = isSuperAdminUser();
@@ -4500,8 +4560,20 @@ function renderGroups() {
     const generatedInvite = state.generatedInvites.get(group.id) || null;
     const assignment = group.assignment || {};
     const leader = group.leaderName
-      ? `组长：${escapeHtml(group.leaderName)}`
-      : "组长：待邀请";
+      ? `管理员：${escapeHtml(group.leaderName)}`
+      : "管理员：待邀请";
+    const plan = group.plan || {};
+    const planTierOptions = PLAN_TIER_CHOICES.map(tier =>
+      `<option value="${tier}"${Number(plan.tier) === tier ? " selected" : ""}>${tier} 客服 + 1 统计员</option>`
+    ).join("");
+    const planBadge = plan.tier
+      ? (plan.expired
+        ? `<span class="group-tag warn">已到期 ${escapeHtml(String(plan.expiresAt || "").slice(0, 10))}</span>`
+        : `<span class="group-tag ok">剩 ${plan.daysLeft} 天 · ${escapeHtml(String(plan.expiresAt || "").slice(0, 10))} 到期</span>`)
+      : `<span class="group-tag warn">未开通套餐</span>`;
+    const planSummary = plan.tier
+      ? `<span class="channel-note">本组可建 ${plan.agentLimit} 个客服 + ${plan.viewerLimit} 个统计员（管理员占 1 席）</span>`
+      : `<span class="channel-note">未开通套餐时按旧上限（默认 5 个客服）执行。</span>`;
     return `
       <div class="group-card" data-group-id="${group.id}">
         <div class="group-card-head">
@@ -4510,17 +4582,38 @@ function renderGroups() {
           <span class="group-tag">成员 ${group.memberCount} · 客服 ${group.agentCount}</span>
           <span class="group-tag ${group.active ? "" : "warn"}">${group.active ? "启用" : "已停用"}</span>
         </div>
+        <div class="group-plan">
+          <div class="group-plan-head">
+            <strong>套餐与期限</strong>
+            ${planBadge}
+            ${planSummary}
+          </div>
+          ${canManage ? `
+          <div class="group-plan-controls">
+            <label>档位
+              <select data-group-plan-tier>
+                <option value="">未开通</option>
+                ${planTierOptions}
+              </select>
+            </label>
+            <label>到期
+              <input type="date" data-group-plan-date value="${plan.expiresAt ? escapeHtml(String(plan.expiresAt).slice(0, 10)) : ""}">
+            </label>
+            <button class="ghost" type="button" data-group-action="save-plan">保存套餐</button>
+            <button class="ghost" type="button" data-group-action="renew-plan">续 1 个月</button>
+          </div>` : ""}
+        </div>
         ${canManage ? `
         <div class="group-leader">
           <label>
-            指定组长
+            指定管理员
             <select data-group-leader>
-              <option value="">（不设组长）</option>
+              <option value="">（不设管理员）</option>
               ${leaderOptions(group)}
             </select>
           </label>
-          <button class="ghost" type="button" data-group-action="set-leader">设为组长</button>
-          <span class="channel-note">直接把人提成组长，不用发邀请码；原组长自动降为客服。</span>
+          <button class="ghost" type="button" data-group-action="set-leader">设为管理员</button>
+          <span class="channel-note">直接把人提成管理员，不用发邀请码；原管理员自动降为客服。</span>
         </div>` : ""}
         ${canManage || isAdminUser() ? groupAccountsHtml(group, canManage) : ""}
         <div class="group-assign">
@@ -4541,8 +4634,8 @@ function renderGroups() {
           </label>
           <button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>
           ${canManage ? `
-            <button class="ghost" type="button" data-group-action="invite">生成组长邀请码</button>
-            <button class="ghost" type="button" data-group-action="replace-leader">换组长 / 重新发码</button>
+            <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
+            <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
             <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
             <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
           ` : ""}
@@ -4562,15 +4655,15 @@ async function handleGroupAction(button) {
     if (action === "invite" || action === "replace-leader") {
       const asLeader = action === "replace-leader";
       if (asLeader) {
-        const currentLeader = group?.leaderName ? `当前组长是「${group.leaderName}」` : "这个组还没有组长";
+        const currentLeader = group?.leaderName ? `当前管理员是「${group.leaderName}」` : "这个组还没有管理员";
         const ok = window.confirm(
-          `${currentLeader}。\n生成「换组长」邀请码后：\n· 之前的邀请码立即作废\n· 新组长注册成功后自动接任\n· 原组长降为普通客服并退出登录\n\n确定生成？`
+          `${currentLeader}。\n生成「换管理员」邀请码后：\n· 之前的邀请码立即作废\n· 新管理员注册成功后自动接任\n· 原管理员降为普通客服并退出登录\n\n确定生成？`
         );
         if (!ok) return;
       }
       const data = await api(`/api/groups/${groupId}/invites`, { method: "POST", body: { asLeader } });
       state.generatedInvites.set(groupId, data.invite);
-      showToast(asLeader ? "换组长邀请码已生成" : "邀请码已生成", "success");
+      showToast(asLeader ? "换管理员邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
       return;
     }
@@ -4605,12 +4698,36 @@ async function handleGroupAction(button) {
       const target = userId ? (state.admin?.users || []).find(user => Number(user.id) === userId) : null;
       const targetName = target ? (target.displayName || target.username) : "";
       const message = userId
-        ? `把「${targetName}」设为「${group?.name}」的组长？\n\n· 他的角色会变成组长\n· 原组长（如有）降为普通客服并退出登录`
-        : `取消「${group?.name}」的组长设置？\n\n原组长会降为普通客服并退出登录。`;
+        ? `把「${targetName}」设为「${group?.name}」的管理员？\n\n· 他的角色会变成管理员\n· 原管理员（如有）降为普通客服并退出登录`
+        : `取消「${group?.name}」的管理员设置？\n\n原管理员会降为普通客服并退出登录。`;
       if (!window.confirm(message)) return;
       await api(`/api/groups/${groupId}/leader`, { method: "POST", body: { userId } });
-      showToast(userId ? `已设为组长：${targetName}` : "已取消组长", "success");
+      showToast(userId ? `已设为管理员：${targetName}` : "已取消管理员", "success");
       await Promise.all([loadGroups(), isAdminUser() ? loadUsers() : Promise.resolve()]);
+      return;
+    }
+    if (action === "save-plan") {
+      const tierRaw = card.querySelector("[data-group-plan-tier]")?.value || "";
+      const dateRaw = card.querySelector("[data-group-plan-date]")?.value || "";
+      const tier = tierRaw ? Number(tierRaw) : null;
+      const body = { tier };
+      if (dateRaw) body.expiresAt = new Date(`${dateRaw}T23:59:59`).toISOString();
+      else if (tier) body.months = 1;
+      const label = tier ? `${tier} 个客服席位（含管理员）+ 1 个统计员` : "不开通套餐";
+      if (!window.confirm(`把「${group?.name}」设为${label}？`)) return;
+      await api(`/api/groups/${groupId}/plan`, { method: "PUT", body });
+      showToast("套餐已更新", "success");
+      await Promise.all([loadGroups(), loadMe()]);
+      return;
+    }
+    if (action === "renew-plan") {
+      if (!group?.plan?.tier) {
+        showToast("先选好套餐档位并保存，再续期", "error");
+        return;
+      }
+      await api(`/api/groups/${groupId}/plan`, { method: "PUT", body: { tier: group.plan.tier, months: 1 } });
+      showToast("已续期 1 个月", "success");
+      await loadGroups();
       return;
     }
     if (action === "delete") {
@@ -4677,6 +4794,7 @@ async function openTeamModal() {
   if (ticketBox) ticketBox.closest(".team-auto")?.toggleAttribute("hidden", !isSuperAdminUser());
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
   if (adminOption) adminOption.disabled = !isSuperAdminUser();
+  renderTeamPlan();
   await Promise.all([
     loadTeamUsers(),
     loadAssignmentSettings(),
@@ -4834,7 +4952,7 @@ function renderTeamUsers() {
     role.disabled = !user.active;
     const adminOption = role.querySelector('option[value="admin"]');
     if (adminOption) adminOption.disabled = !isSuperAdminUser();
-    if (!isSuperAdminUser()) role.title = "组长可以把成员设为客服或统计员";
+    if (!isSuperAdminUser()) role.title = "管理员可以把成员设为客服或统计员";
     role.addEventListener("change", () => updateTeamUser(user.id, { role: role.value }));
 
     const toggle = document.createElement("button");
@@ -5210,7 +5328,7 @@ async function accountPoolAddAccount(event) {
 const ADMIN_TAB_HINTS = {
   channels: "渠道与账号：看每个号在不在线、每个号进来了哪些客户。添加/扫码去顶栏「账号池」。",
   overview: "运行状态：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
-  employees: "员工与分组：新建客服/组长/统计员账号，设置分组与接待上限。",
+  employees: "员工与分组：新建客服/管理员/统计员账号，设置分组与接待上限。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
   security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。"
@@ -6651,7 +6769,7 @@ function bindEvents() {
       errorBox.textContent = error.message;
     } finally {
       button.disabled = false;
-      button.textContent = "创建组长账号";
+      button.textContent = "创建管理员账号";
     }
   });
   $("#accountsBtn").addEventListener("click", openAccountsModal);
