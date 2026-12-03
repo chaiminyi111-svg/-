@@ -1,10 +1,26 @@
-// 同一客户在同一个分组里通过多个号进来 = 重复客户
-// 会话主键形如 tgbot:12:345、waweb:3:8613800000000@s.whatsapp.net、mtproto:5:123、snapchat:2:abc，
+// 重复客户：同一个客户在同一个分组里通过多个号进来。
+// 会话主键形如 tgbot:12:345、mtproto:5:123、waweb:3:8613@s.whatsapp.net、snapchat:2:abc，
 // 去掉「渠道:账号ID:」前缀后剩下的就是客户本身，跨号才能对上。
+// 机器人会话通常没有 group_id，要回落到账号所属分组。
 const ACCOUNT_PREFIX = /^[a-z_]+:\d+:/;
+
+const CHANNEL_FAMILIES = {
+  telegram: "telegram",
+  telegram_bot: "telegram",
+  telegram_user: "telegram",
+  mtproto: "telegram",
+  whatsapp: "whatsapp",
+  whatsapp_web: "whatsapp",
+  snapchat: "snapchat"
+};
 
 function remoteKeyOf(chatKey) {
   return String(chatKey || "").replace(ACCOUNT_PREFIX, "");
+}
+
+function channelFamily(channel) {
+  const key = String(channel || "").toLowerCase();
+  return CHANNEL_FAMILIES[key] || key;
 }
 
 function contactIdentity(row) {
@@ -15,17 +31,21 @@ function contactIdentity(row) {
   return "t:" + String(row.title || "").trim().toLowerCase();
 }
 
-function collectRows(db, groupId) {
-  const where = groupId ? "WHERE c.group_id = ?" : "";
-  const sql = `
+function effectiveGroupId(row) {
+  if (row.group_id) return Number(row.group_id);
+  if (row.account_group_id) return Number(row.account_group_id);
+  return null;
+}
+
+function collectRows(db) {
+  return db.prepare(`
     SELECT c.id, c.group_id, c.channel, c.account_id, c.telegram_chat_id,
            c.title, c.username, c.status, c.last_message_at, c.created_at,
-           a.label AS account_label, a.display_name AS account_display_name
+           a.label AS account_label, a.display_name AS account_display_name,
+           a.group_id AS account_group_id
       FROM conversations c
       LEFT JOIN channel_accounts a ON a.id = c.account_id
-      ${where}
-     ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC`;
-  return groupId ? db.prepare(sql).all(Number(groupId)) : db.prepare(sql).all();
+     ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC`).all();
 }
 
 function accountLabel(row) {
@@ -35,10 +55,10 @@ function accountLabel(row) {
 function buildIndex(rows) {
   const buckets = new Map();
   for (const row of rows) {
-    const key = `${row.group_id || 0}|${row.channel}|${contactIdentity(row)}`;
+    const key = `${channelFamily(row.channel)}|${contactIdentity(row)}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { key, groupId: row.group_id || null, channel: row.channel, rows: [] };
+      bucket = { key, channel: channelFamily(row.channel), rows: [] };
       buckets.set(key, bucket);
     }
     bucket.rows.push(row);
@@ -49,12 +69,16 @@ function buildIndex(rows) {
   for (const bucket of buckets.values()) {
     if (bucket.rows.length < 2) continue;
     const accounts = new Map();
+    const groupIds = new Set();
     for (const row of bucket.rows) {
+      const groupId = effectiveGroupId(row);
+      if (groupId) groupIds.add(groupId);
       if (!row.account_id) continue;
       if (!accounts.has(row.account_id)) {
         accounts.set(row.account_id, {
           id: row.account_id,
           label: accountLabel(row),
+          groupId,
           conversationId: row.id,
           status: row.status,
           lastMessageAt: row.last_message_at || row.created_at || null
@@ -64,8 +88,8 @@ function buildIndex(rows) {
     const latest = bucket.rows[0];
     const entry = {
       key: bucket.key,
-      groupId: bucket.groupId,
       channel: bucket.channel,
+      groupIds: [...groupIds],
       remoteId: remoteKeyOf(latest.telegram_chat_id),
       name: latest.title || latest.username || remoteKeyOf(latest.telegram_chat_id),
       username: latest.username || "",
@@ -87,17 +111,30 @@ function buildIndex(rows) {
   return { duplicates, byConversationId };
 }
 
+// groupId 为空 = 超级管理员，看全部；否则只看与本组有关的重复客户
+function scopeDuplicates(duplicates, groupId) {
+  if (!groupId) return duplicates;
+  const scope = Number(groupId);
+  return duplicates.filter(entry => entry.groupIds.includes(scope));
+}
+
 function duplicateReport(db, groupId) {
-  return buildIndex(collectRows(db, groupId));
+  const index = buildIndex(collectRows(db));
+  const duplicates = scopeDuplicates(index.duplicates, groupId);
+  const byConversationId = new Map();
+  for (const entry of duplicates) {
+    for (const id of entry.conversationIds) byConversationId.set(id, entry);
+  }
+  return { duplicates, byConversationId };
 }
 
 function duplicateConversationIds(db, groupId) {
-  const { byConversationId } = duplicateReport(db, groupId);
-  return [...byConversationId.keys()];
+  return [...duplicateReport(db, groupId).byConversationId.keys()];
 }
 
 module.exports = {
   remoteKeyOf,
+  channelFamily,
   contactIdentity,
   buildIndex,
   duplicateReport,

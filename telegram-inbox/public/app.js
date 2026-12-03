@@ -595,7 +595,7 @@ function renderDuplicateTab() {
   const tab = document.querySelector("[data-duplicates]");
   const count = Number(state.counts?.duplicateContacts || 0);
   if (tab) {
-    tab.hidden = count === 0 && !state.filters.duplicates;
+    tab.hidden = false;
     tab.classList.toggle("active", Boolean(state.filters.duplicates));
     tab.classList.toggle("has-dup", count > 0);
   }
