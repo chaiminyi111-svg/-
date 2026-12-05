@@ -691,10 +691,8 @@ textarea {
 }
 
 .sidebar-group-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  gap: 1px;
   color: #70879a;
   font-size: 9px;
 }

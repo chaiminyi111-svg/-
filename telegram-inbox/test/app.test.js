@@ -705,6 +705,10 @@ test("Telegram support inbox end-to-end API", async t => {
       `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
        VALUES (?, 'telegram', '未分组客户', ?, ?, ?)`
     ).run("stats-loose-chat", now, now, now).lastInsertRowid);
+    const duplicateIds = ["tgbot:1:dup-1", "tgbot:2:dup-1"].map((chatKey, index) => Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, ?, ?, ?, ?)`
+    ).run(chatKey, groupId, `重复客户${index}`, now, now, now).lastInsertRowid));
 
     const data = await apiRequest(base, "/api/stats/groups?days=1", { cookie: adminCookie });
     assert.equal(data.response.status, 200);
@@ -717,8 +721,10 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(ungrouped.groupName, "未分组");
     assert.ok(ungrouped.totals.newConversations >= 1);
     assert.ok(data.data.totals.newConversations >= row.totals.newConversations);
+    assert.ok(row.duplicates >= 1, "同组同客户多号进入应计入该组重复人数");
+    assert.equal(ungrouped.duplicates, 0);
 
-    db.prepare("DELETE FROM conversations WHERE id IN (?, ?)").run(inGroup, loose);
+    db.prepare("DELETE FROM conversations WHERE id IN (?, ?, ?, ?)").run(inGroup, loose, ...duplicateIds);
     db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });
 

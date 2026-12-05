@@ -2391,7 +2391,7 @@ function renderSidebarGroupRows() {
     const name = document.createElement("strong");
     name.textContent = group.groupName;
     const value = document.createElement("span");
-    value.textContent = `进 ${Number(totals.newConversations || 0)} · 待 ${Number(totals.open || 0)} · 首响 ${formatMinutes(totals.avgFirstResponseMinutes)}`;
+    value.textContent = `进 ${Number(totals.newConversations || 0)} · 待 ${Number(totals.open || 0)} · 重复 ${Number(group.duplicates || 0)} · 首响 ${formatMinutes(totals.avgFirstResponseMinutes)}`;
     row.append(name, value);
     rows.appendChild(row);
   }
@@ -2588,7 +2588,7 @@ function renderStats() {
     if (!groups.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.colSpan = 9;
+      cell.colSpan = 10;
       cell.className = "stats-empty";
       cell.textContent = "还没有分组";
       row.appendChild(cell);
@@ -2609,6 +2609,7 @@ function renderStats() {
         totals.assigned,
         totals.open,
         totals.unread,
+        group.duplicates || 0,
         totals.messagesIn,
         formatMinutes(totals.avgFirstResponseMinutes),
         totals.slaBreaches

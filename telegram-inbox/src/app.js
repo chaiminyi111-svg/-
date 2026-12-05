@@ -2525,16 +2525,26 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       dayStartHour: config.dayStartHour,
       slaFirstResponseMinutes: config.slaFirstResponseMinutes
     };
+    const { duplicates } = duplicateReport(db, null);
+    const duplicatesIn = groupId => duplicates.filter(entry => (
+      groupId ? entry.groupIds.includes(groupId) : !entry.groupIds.length
+    ));
     const rows = listGroups(db)
       .filter(group => group.active && (!scoped || group.id === scoped))
       .map(group => ({
         groupId: group.id,
         groupName: group.name,
+        duplicates: duplicatesIn(group.id).length,
         totals: getStats(db, req.query.days, { ...options, groupId: group.id }).totals
       }));
     const ungrouped = getStats(db, req.query.days, { ...options, ungrouped: true }).totals;
     if (ungrouped.conversations || ungrouped.newConversations || ungrouped.messagesIn) {
-      rows.push({ groupId: null, groupName: "未分组", totals: ungrouped });
+      rows.push({
+        groupId: null,
+        groupName: "未分组",
+        duplicates: duplicatesIn(null).length,
+        totals: ungrouped
+      });
     }
     res.json({
       groups: rows,
