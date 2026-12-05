@@ -521,6 +521,60 @@ textarea {
   font-weight: 700;
 }
 
+.sidebar-stats-details {
+  margin: 0 16px 10px;
+}
+
+.sidebar-stats-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid #dcebf4;
+  border-radius: 10px;
+  background: #f2f9fd;
+  color: #52697e;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.sidebar-stats-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sidebar-stats-details > summary:hover {
+  background: #e9f4fb;
+}
+
+.sidebar-stats-summary-values {
+  display: flex;
+  gap: 7px;
+  color: #8aa0b3;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.sidebar-stats-summary-values strong {
+  color: #1d4b67;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-stats-details[open] > summary {
+  border-radius: 10px 10px 0 0;
+  border-bottom-color: transparent;
+}
+
+.sidebar-stats-details .sidebar-stats {
+  margin: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
 .sidebar-stats {
   margin: 0 16px 10px;
   padding: 10px 11px;

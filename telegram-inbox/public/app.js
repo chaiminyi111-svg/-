@@ -2271,7 +2271,11 @@ function renderLeadStats() {
 }
 
 async function loadSidebarStats() {
-  if (!state.me || state.me.role === "viewer") return;
+  if (!state.me || state.me.role === "viewer") {
+    const details = $("#sidebarStatsDetails");
+    if (details) details.hidden = true;
+    return;
+  }
   try {
     const data = await api("/api/stats?days=1");
     state.sidebarStats = data.stats;
@@ -2304,6 +2308,10 @@ function renderSidebarStats() {
   $("#sidebarSla").textContent = slaBreaches.toLocaleString("zh-CN");
   $("#sidebarSla").classList.toggle("danger", slaBreaches > 0);
   $("#sidebarStatsHint").textContent = isAdmin ? "全团队 · 今日（12:00 起）" : "我的 · 今日（12:00 起）";
+  $("#sidebarStatsSummaryLabel").textContent = isAdmin ? "今日统计 · 全团队" : "今日统计 · 我的";
+  $("#sumIncoming").textContent = Number(summary.newConversations || 0).toLocaleString("zh-CN");
+  $("#sumOpen").textContent = open.toLocaleString("zh-CN");
+  $("#sumFirst").textContent = formatMinutes(summary.avgFirstResponseMinutes);
   $("#sidebarStats").classList.toggle("agent", !isAdmin);
 
   const rows = $("#sidebarAgentRows");

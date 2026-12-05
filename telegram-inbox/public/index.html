@@ -164,6 +164,15 @@
           <button class="status-tab duplicate-tab" type="button" data-duplicates="1" hidden title="同一客户在多个号上出现">重复 <span id="duplicateTabCount">0</span></button>
         </div>
 
+        <details class="sidebar-stats-details" id="sidebarStatsDetails">
+          <summary class="sidebar-stats-summary">
+            <span id="sidebarStatsSummaryLabel">今日统计</span>
+            <span class="sidebar-stats-summary-values">
+              进 <strong id="sumIncoming">0</strong>
+              待 <strong id="sumOpen">0</strong>
+              首响 <strong id="sumFirst">—</strong>
+            </span>
+          </summary>
         <section class="sidebar-stats" id="sidebarStats" aria-label="今日客服统计，每日 12:00 重新计数">
           <div class="sidebar-stats-head">
             <span>今日统计</span>
@@ -184,6 +193,7 @@
           </div>
           <div id="sidebarAgentRows" class="sidebar-agent-rows"></div>
         </section>
+        </details>
 
         <div id="conversationList" class="conversation-list"></div>
         <div id="listEmpty" class="list-empty" hidden>
