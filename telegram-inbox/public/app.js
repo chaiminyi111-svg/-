@@ -1139,15 +1139,8 @@ function appendMessageContent(bubble, message) {
       download.download = meta.fileName || "image";
       download.textContent = "下载原图";
       bubble.appendChild(download);
-    } else if (canProxyMedia) {
-      const link = document.createElement("a");
-      link.className = "file-link";
-      link.href = mediaSource;
-      link.download = meta.fileName || "telegram-file";
-      link.textContent = "📎 " + (meta.fileName || "下载文件");
-      bubble.appendChild(link);
     } else {
-      bubble.appendChild(document.createTextNode(body || "[文件]"));
+      appendFileCard(bubble, meta, canProxyMedia ? mediaSource : "");
     }
     if (body && !body.startsWith("[文件]")) appendCaption(bubble, body);
     return;
@@ -1193,6 +1186,58 @@ function appendMessageContent(bubble, message) {
   }
 
   bubble.appendChild(document.createTextNode(body || "（空消息）"));
+}
+
+const APK_MIME = "application/vnd.android.package-archive";
+
+function fileCardIcon(meta) {
+  const extension = String(meta.fileName || "").split(".").pop().toLowerCase();
+  if (["apk", "apks", "xapk"].includes(extension)) return "📦";
+  if (["zip", "rar", "7z", "tar", "gz"].includes(extension)) return "🗜️";
+  if (["pdf"].includes(extension)) return "📕";
+  if (["doc", "docx", "txt", "csv", "xls", "xlsx"].includes(extension)) return "📄";
+  return "📎";
+}
+
+function appendFileCard(bubble, meta, href) {
+  const card = document.createElement("div");
+  card.className = "file-card";
+
+  const icon = document.createElement("span");
+  icon.className = "file-card-icon";
+  icon.textContent = fileCardIcon(meta);
+
+  const info = document.createElement("span");
+  info.className = "file-card-info";
+  const name = document.createElement("strong");
+  name.textContent = meta.fileName || "文件";
+  info.appendChild(name);
+
+  const extension = String(meta.fileName || "").split(".").pop().toLowerCase();
+  const details = [];
+  if (meta.fileSize) details.push(formatBytes(meta.fileSize));
+  if (["apk", "apks", "xapk"].includes(extension) || String(meta.mimeType || "") === APK_MIME) {
+    details.push("安卓安装包");
+  }
+  if (details.length) {
+    const sub = document.createElement("small");
+    sub.textContent = details.join(" · ");
+    info.appendChild(sub);
+  }
+
+  card.append(icon, info);
+
+  if (href) {
+    const link = document.createElement("a");
+    link.className = "file-card-download";
+    link.href = href;
+    link.download = meta.fileName || "file";
+    link.textContent = "下载";
+    card.appendChild(link);
+  }
+
+  bubble.appendChild(card);
+  return card;
 }
 
 function appendCaption(bubble, text) {
@@ -2070,7 +2115,7 @@ async function uploadAttachment(file) {
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
-  if (!["telegram", "whatsapp_web"].includes(channel)) {
+  if (!conversation.accountId && !["telegram", "whatsapp_web"].includes(channel)) {
     showToast("当前渠道暂不支持出站附件", "error");
     return;
   }
@@ -2078,8 +2123,13 @@ async function uploadAttachment(file) {
     showToast(`${channelLabel(channel)} 未连接，无法发送附件`, "error");
     return;
   }
-  if (file.size > 20 * 1024 * 1024) {
-    showToast("文件不能超过 20MB", "error");
+  if (file.size > 50 * 1024 * 1024) {
+    showToast("文件不能超过 50MB", "error");
+    return;
+  }
+  const extension = String(file.name || "").split(".").pop().toLowerCase();
+  if (["apk", "apks", "xapk"].includes(extension) &&
+    !window.confirm(`确定发送安卓安装包？\n${file.name}（${formatBytes(file.size)}）\n客户在手机上点开即可安装。`)) {
     return;
   }
   const captionInput = $("#messageInput");

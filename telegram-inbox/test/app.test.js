@@ -68,7 +68,8 @@ function startMockTelegram() {
       mediaSent.push({
         method: url.pathname.split("/").pop(),
         contentType: req.headers["content-type"] || "",
-        bodyLength: body.length
+        bodyLength: body.length,
+        bodyText: Buffer.from(body).toString("latin1")
       });
       res.setHeader("content-type", "application/json");
       if (url.pathname.endsWith("sendPhoto")) {
@@ -1029,6 +1030,46 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(proxied.status, 200);
     assert.equal(proxied.headers.get("content-type"), "image/jpeg");
     assert.equal(Buffer.from(await proxied.arrayBuffer()).toString(), "fake-image-bytes");
+  });
+
+  await t.test("APK 安装包按文件发送，客户收到原始安装包", async () => {
+    const directRes = await fetch(mock.base + "/botTEST/getMe").catch(e => null);
+    const now = new Date().toISOString();
+    const conversationId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', '安装包测试客户', ?, ?, ?)`
+    ).run("apk-test-chat", now, now, now).lastInsertRowid);
+    const apk = Buffer.alloc(4096, 7);
+    const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/octet-stream",
+        "x-file-name": encodeURIComponent("客户安装包.apk"),
+        "x-file-type": "application/vnd.android.package-archive",
+        "x-caption": encodeURIComponent("点开安装")
+      },
+      body: apk
+    });
+    const data = await upload.json();
+    assert.equal(upload.status, 201, JSON.stringify(data));
+    assert.equal(data.message.type, "document", "APK 必须按文件发送，不能当图片");
+    assert.equal(data.message.meta.fileName, "客户安装包.apk");
+    assert.equal(data.message.meta.mimeType, "application/vnd.android.package-archive");
+    assert.equal(data.message.meta.fileSize, 4096);
+    assert.equal(data.message.body, "点开安装");
+
+    const sent = mock.mediaSent[mock.mediaSent.length - 1];
+    assert.equal(sent.method, "sendDocument");
+    assert.ok(sent.bodyLength > apk.length, "multipart 请求体应包含文件内容");
+    assert.match(sent.bodyText, /filename="/);
+    assert.match(sent.bodyText, /apk/);
+
+    const cleanup = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleanup.response.status, 200, JSON.stringify(cleanup.data));
   });
 
   await t.test("inbound photo media is proxied with auth", async () => {
@@ -2012,6 +2053,8 @@ test("WhatsApp Cloud API adapter", async t => {
     assert.equal(restored.data.whatsapp.configured, true);
     assert.equal(whatsapp.configured, true);
   });
+
+
 });
 
 

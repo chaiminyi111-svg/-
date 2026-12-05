@@ -2311,21 +2311,21 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.post("/api/conversations/:id/media", requireAuth, express.raw({
     type: "application/octet-stream",
-    limit: "20mb"
+    limit: "50mb"
   }), asyncRoute(async (req, res) => {
     const id = parseId(req.params.id);
     const conversation = accessibleConversation(req, id);
     if (!conversation) return jsonError(res, 404, "会话不存在");
 
     const channel = conversation.channel || "telegram";
-    if (!["telegram", "whatsapp_web"].includes(channel)) {
+    if (!conversation.account_id && !["telegram", "whatsapp_web"].includes(channel)) {
       return jsonError(res, 400, "当前渠道暂不支持出站附件");
     }
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       return jsonError(res, 400, "请选择要发送的文件");
     }
-    if (req.body.length > 20 * 1024 * 1024) {
-      return jsonError(res, 413, "文件不能超过 20MB");
+    if (req.body.length > 50 * 1024 * 1024) {
+      return jsonError(res, 413, "文件不能超过 50MB");
     }
     if (channel === "telegram" && !conversation.account_id && !telegram?.configured) {
       return jsonError(res, 503, "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送附件");
@@ -2881,7 +2881,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return jsonError(res, 400, "请求体不是有效 JSON");
     }
     if (error.type === "entity.too.large") {
-      return jsonError(res, 413, "文件不能超过 20MB");
+      return jsonError(res, 413, "文件不能超过 50MB");
     }
     logger?.error("未处理的 API 错误", error.message);
     res.status(500).json({ error: "服务器内部错误" });
