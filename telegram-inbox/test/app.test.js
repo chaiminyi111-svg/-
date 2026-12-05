@@ -1072,6 +1072,36 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(cleanup.response.status, 200, JSON.stringify(cleanup.data));
   });
 
+  await t.test("飞机号（telegram_user）会话的附件请求不再被渠道判断拦截", async () => {
+    const now = new Date().toISOString();
+    const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+    const accountId = Number(db.prepare(
+      `INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at)
+       VALUES ('telegram_user', ?, '附件测试飞机号', ?, ?, ?)`
+    ).run(adminId, path.join(tempDir, "apk-account"), now, now).lastInsertRowid);
+    const conversationId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, account_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram_user', ?, '飞机号测试客户', ?, ?, ?)`
+    ).run("apk-user-chat", accountId, now, now, now).lastInsertRowid);
+
+    const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/octet-stream",
+        "x-file-name": encodeURIComponent("客服客户端.apk"),
+        "x-file-type": "application/vnd.android.package-archive"
+      },
+      body: Buffer.alloc(1024, 1)
+    });
+    const data = await upload.json();
+    assert.equal(upload.status, 503, JSON.stringify(data));
+    assert.doesNotMatch(String(data.error), /暂不支持出站附件/);
+
+    await apiRequest(base, `/api/conversations/${conversationId}`, { method: "DELETE", cookie: adminCookie });
+    db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(accountId);
+  });
+
   await t.test("inbound photo media is proxied with auth", async () => {
     const photo = await telegram.ingestUpdate({
       update_id: 2,

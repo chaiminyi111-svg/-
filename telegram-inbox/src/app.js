@@ -2318,7 +2318,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!conversation) return jsonError(res, 404, "会话不存在");
 
     const channel = conversation.channel || "telegram";
-    if (!conversation.account_id && !["telegram", "whatsapp_web"].includes(channel)) {
+    if (!conversation.account_id && !["telegram", "telegram_user", "whatsapp_web"].includes(channel)) {
       return jsonError(res, 400, "当前渠道暂不支持出站附件");
     }
     if (!Buffer.isBuffer(req.body) || !req.body.length) {

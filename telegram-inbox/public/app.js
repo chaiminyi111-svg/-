@@ -1452,6 +1452,14 @@ function activeChannelConfigured() {
   return state.telegramConfigured;
 }
 
+const ATTACHABLE_CHANNELS = ["telegram", "telegram_user", "whatsapp_web"];
+
+function canAttachInConversation(conversation) {
+  if (!conversation) return false;
+  if (conversation.accountId) return true;
+  return ATTACHABLE_CHANNELS.includes(conversation.channel || "telegram");
+}
+
 function renderTelegramState() {
   const channel = state.active?.channel || "telegram";
   const configured = activeChannelConfigured();
@@ -1471,7 +1479,7 @@ function renderTelegramState() {
   const input = $("#messageInput");
   const send = $("#sendBtn");
   const attach = $("#attachBtn");
-  const canAttach = channel === "telegram" || channel === "whatsapp_web";
+  const canAttach = canAttachInConversation(state.active);
   input.disabled = !configured;
   send.disabled = !configured || state.sending || state.uploading;
   if (attach) {
@@ -2115,7 +2123,7 @@ async function uploadAttachment(file) {
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
-  if (!conversation.accountId && !["telegram", "whatsapp_web"].includes(channel)) {
+  if (!canAttachInConversation(conversation)) {
     showToast("当前渠道暂不支持出站附件", "error");
     return;
   }
@@ -6685,8 +6693,7 @@ function bindEvents() {
   $("#saveCustomerBtn").addEventListener("click", saveCustomerProfile);
 
   $("#attachBtn").addEventListener("click", () => {
-    const channel = state.active?.channel || "telegram";
-    if (!["telegram", "whatsapp_web"].includes(channel)) {
+    if (!canAttachInConversation(state.active)) {
       showToast("当前渠道暂不支持出站附件", "error");
       return;
     }
