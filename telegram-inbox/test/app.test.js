@@ -692,6 +692,36 @@ test("Telegram support inbox end-to-end API", async t => {
     db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });
 
+  await t.test("group stats break totals down per team and keep ungrouped apart", async () => {
+    const now = new Date().toISOString();
+    const groupId = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("统计测试组", now, now).lastInsertRowid);
+    const inGroup = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, '组内客户', ?, ?, ?)`
+    ).run("stats-group-chat", groupId, now, now, now).lastInsertRowid);
+    const loose = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', '未分组客户', ?, ?, ?)`
+    ).run("stats-loose-chat", now, now, now).lastInsertRowid);
+
+    const data = await apiRequest(base, "/api/stats/groups?days=1", { cookie: adminCookie });
+    assert.equal(data.response.status, 200);
+    const row = data.data.groups.find(group => group.groupId === groupId);
+    assert.ok(row, "应包含该小组");
+    assert.equal(row.groupName, "统计测试组");
+    assert.ok(row.totals.newConversations >= 1, "组内会话应计入该组进人");
+    const ungrouped = data.data.groups.find(group => group.groupId === null);
+    assert.ok(ungrouped, "未分组会话应单列");
+    assert.equal(ungrouped.groupName, "未分组");
+    assert.ok(ungrouped.totals.newConversations >= 1);
+    assert.ok(data.data.totals.newConversations >= row.totals.newConversations);
+
+    db.prepare("DELETE FROM conversations WHERE id IN (?, ?)").run(inGroup, loose);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
+  });
+
   await t.test("workbench shell inlines styles so a dropped stylesheet request cannot blank the layout", async () => {
     const html = await (await fetch(base + "/app")).text();
     assert.doesNotMatch(html, /<link rel="stylesheet"/);

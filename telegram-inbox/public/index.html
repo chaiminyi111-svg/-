@@ -191,6 +191,10 @@
             <span>重复线索：<strong id="leadsDuplicate">0</strong></span>
             <span>有效线索：<strong id="leadsValid">0</strong></span>
           </div>
+          <div class="sidebar-group-block" id="sidebarGroupBlock" hidden>
+            <div class="sidebar-group-head">按小组</div>
+            <div id="sidebarGroupRows" class="sidebar-group-rows"></div>
+          </div>
           <div id="sidebarAgentRows" class="sidebar-agent-rows"></div>
         </section>
         </details>
@@ -613,6 +617,31 @@
           </div>
         </div>
         <div id="statsChart" class="stats-chart"></div>
+      </div>
+
+      <div class="stats-section" id="statsGroupSection">
+        <div class="stats-section-head">
+          <div class="section-label">按小组</div>
+          <span class="viewer-table-hint">会话与响应按小组汇总，未挂分组的会话单列</span>
+        </div>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>小组</th>
+                <th>进人</th>
+                <th>新分配</th>
+                <th>当前接待</th>
+                <th>待处理</th>
+                <th>未读</th>
+                <th>收到消息</th>
+                <th>平均首响</th>
+                <th>SLA 超时</th>
+              </tr>
+            </thead>
+            <tbody id="statsGroupRows"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="stats-section">

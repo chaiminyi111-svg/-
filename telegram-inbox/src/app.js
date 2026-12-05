@@ -2516,6 +2516,32 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
+  app.get("/api/stats/groups", requireAuth, (req, res) => {
+    if (req.user.role === "agent") {
+      return res.status(403).json({ error: "只有管理员可以查看分组统计" });
+    }
+    const scoped = scopedGroupId(req.user);
+    const options = {
+      dayStartHour: config.dayStartHour,
+      slaFirstResponseMinutes: config.slaFirstResponseMinutes
+    };
+    const rows = listGroups(db)
+      .filter(group => group.active && (!scoped || group.id === scoped))
+      .map(group => ({
+        groupId: group.id,
+        groupName: group.name,
+        totals: getStats(db, req.query.days, { ...options, groupId: group.id }).totals
+      }));
+    const ungrouped = getStats(db, req.query.days, { ...options, ungrouped: true }).totals;
+    if (ungrouped.conversations || ungrouped.newConversations || ungrouped.messagesIn) {
+      rows.push({ groupId: null, groupName: "未分组", totals: ungrouped });
+    }
+    res.json({
+      groups: rows,
+      totals: getStats(db, req.query.days, { ...options, ...statsScope(req) }).totals
+    });
+  });
+
   app.get("/api/stats/export.csv", requireAuth, (req, res) => {
     const stats = getStats(db, req.query.days, {
       ...statsScope(req),

@@ -2319,8 +2319,12 @@ async function loadSidebarStats() {
     return;
   }
   try {
-    const data = await api("/api/stats?days=1");
+    const [data, groups] = await Promise.all([
+      api("/api/stats?days=1"),
+      isAdminUser() ? api("/api/stats/groups?days=1").catch(() => null) : Promise.resolve(null)
+    ]);
     state.sidebarStats = data.stats;
+    state.sidebarGroupStats = groups?.groups || [];
     renderSidebarStats();
   } catch {}
 }
@@ -2356,6 +2360,8 @@ function renderSidebarStats() {
   $("#sumFirst").textContent = formatMinutes(summary.avgFirstResponseMinutes);
   $("#sidebarStats").classList.toggle("agent", !isAdmin);
 
+  renderSidebarGroupRows();
+
   const rows = $("#sidebarAgentRows");
   rows.replaceChildren();
   for (const agent of agents) {
@@ -2365,6 +2371,27 @@ function renderSidebarStats() {
     name.textContent = agent.displayName;
     const value = document.createElement("span");
     value.textContent = `进人 ${agent.newConversations} · 接待 ${agent.assigned} · 待处理 ${agent.open}`;
+    row.append(name, value);
+    rows.appendChild(row);
+  }
+}
+
+function renderSidebarGroupRows() {
+  const block = $("#sidebarGroupBlock");
+  const rows = $("#sidebarGroupRows");
+  if (!block || !rows) return;
+  const groups = isAdminUser() ? state.sidebarGroupStats || [] : [];
+  rows.replaceChildren();
+  block.hidden = groups.length < 2;
+  if (block.hidden) return;
+  for (const group of groups) {
+    const totals = group.totals || {};
+    const row = document.createElement("div");
+    row.className = "sidebar-group-row";
+    const name = document.createElement("strong");
+    name.textContent = group.groupName;
+    const value = document.createElement("span");
+    value.textContent = `进 ${Number(totals.newConversations || 0)} · 待 ${Number(totals.open || 0)} · 首响 ${formatMinutes(totals.avgFirstResponseMinutes)}`;
     row.append(name, value);
     rows.appendChild(row);
   }
@@ -2381,6 +2408,7 @@ async function openStatsModal() {
   $("#statsDailyLabel").textContent = isAdmin ? "每日进人 / 有效聊天" : "我的每日进人 / 有效聊天";
   $("#statsExport").textContent = isAdmin ? "导出 CSV" : "导出我的 CSV";
   $("#statsTeamSummary").hidden = !isAdmin;
+  $("#statsGroupSection").hidden = !isAdmin;
   $("#statsDuplicates").hidden = !isAdmin;
   $("#statsModal").hidden = false;
   $("#statsRange").value = String(state.statsDays || 7);
@@ -2390,12 +2418,14 @@ async function openStatsModal() {
 async function loadStats() {
   const days = Number($("#statsRange").value) || 7;
   try {
-    const [data, team] = await Promise.all([
+    const [data, team, groups] = await Promise.all([
       api(`/api/stats?days=${days}`),
-      api(`/api/stats/team-daily?days=${days}`)
+      api(`/api/stats/team-daily?days=${days}`),
+      isAdminUser() ? api(`/api/stats/groups?days=${days}`).catch(() => null) : Promise.resolve(null)
     ]);
     state.stats = data.stats;
     state.teamDaily = team.stats;
+    state.groupStats = groups?.groups || [];
     state.statsDays = days;
     renderStats();
     renderTeamDaily();
@@ -2549,6 +2579,47 @@ function renderStats() {
       item.append(name, number, note);
       cardBox.appendChild(item);
     });
+  }
+
+  const groupBody = $("#statsGroupRows");
+  if (groupBody) {
+    groupBody.replaceChildren();
+    const groups = isAdmin ? state.groupStats || [] : [];
+    if (!groups.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 9;
+      cell.className = "stats-empty";
+      cell.textContent = "还没有分组";
+      row.appendChild(cell);
+      groupBody.appendChild(row);
+    }
+    for (const group of groups) {
+      const totals = group.totals || {};
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.className = "agent-cell";
+      const name = document.createElement("strong");
+      name.textContent = group.groupName;
+      nameCell.appendChild(name);
+      row.appendChild(nameCell);
+      const values = [
+        totals.newConversations,
+        totals.newAssigned,
+        totals.assigned,
+        totals.open,
+        totals.unread,
+        totals.messagesIn,
+        formatMinutes(totals.avgFirstResponseMinutes),
+        totals.slaBreaches
+      ];
+      for (const value of values) {
+        const cell = document.createElement("td");
+        cell.textContent = typeof value === "string" ? value : Number(value || 0).toLocaleString("zh-CN");
+        row.appendChild(cell);
+      }
+      groupBody.appendChild(row);
+    }
   }
 
   const chart = $("#statsChart");

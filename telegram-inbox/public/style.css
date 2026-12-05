@@ -669,6 +669,44 @@ textarea {
   display: none;
 }
 
+.sidebar-group-block {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(190, 216, 232, .7);
+}
+
+.sidebar-group-head {
+  margin-bottom: 4px;
+  color: #70879a;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .3px;
+}
+
+.sidebar-group-rows {
+  display: grid;
+  gap: 4px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.sidebar-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #70879a;
+  font-size: 9px;
+}
+
+.sidebar-group-row strong {
+  overflow: hidden;
+  color: #435e73;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .conversation-team {
   display: flex;
   align-items: center;

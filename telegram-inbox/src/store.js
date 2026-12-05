@@ -61,6 +61,8 @@ function applyModeFilter(where, params, options) {
   if (options.groupId) {
     where.push("c.group_id = ?");
     params.push(Number(options.groupId));
+  } else if (options.ungrouped) {
+    where.push("c.group_id IS NULL");
   }
 }
 
@@ -235,15 +237,20 @@ function getStats(db, days = 7, options = {}) {
   const startIso = startDate.toISOString();
   const scopeUserId = options.userId ? Number(options.userId) : null;
   const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const scopeUngrouped = !scopeUserId && !scopeGroupId && Boolean(options.ungrouped);
   const counts = getConversationCounts(db, {
     isAdmin: !scopeUserId,
     userId: scopeUserId || undefined,
-    groupId: scopeGroupId || undefined
+    groupId: scopeGroupId || undefined,
+    ungrouped: scopeUngrouped || undefined
   });
   const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
-  const convScope = scopeUserId ? " AND assignee_id = ?" : scopeGroupId ? " AND group_id = ?" : "";
-  const convWhere = scopeUserId ? " WHERE assignee_id = ?" : scopeGroupId ? " WHERE group_id = ?" : "";
-  const msgScope = scopeUserId ? " AND c.assignee_id = ?" : scopeGroupId ? " AND c.group_id = ?" : "";
+  const groupScope = scopeGroupId ? " AND group_id = ?" : scopeUngrouped ? " AND group_id IS NULL" : "";
+  const convScope = scopeUserId ? " AND assignee_id = ?" : groupScope;
+  const convWhere = convScope ? " WHERE" + convScope.replace(/^ AND /, " ") : "";
+  const msgScope = scopeUserId ? " AND c.assignee_id = ?" : scopeUngrouped ? " AND c.group_id IS NULL" : scopeGroupId ? " AND c.group_id = ?" : "";
+  const agentScope = scopeUserId ? " AND u.id = ?" : scopeGroupId ? " AND u.group_id = ?" : scopeUngrouped ? " AND u.group_id IS NULL" : "";
+  const senderScope = scopeUserId ? " AND sender_id = ?" : scopeGroupId ? " AND sender_id IN (SELECT id FROM users WHERE group_id = ?)" : scopeUngrouped ? " AND sender_id IN (SELECT id FROM users WHERE group_id IS NULL)" : "";
 
   const messageTotals = db.prepare(
     `SELECT SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
@@ -323,7 +330,7 @@ function getStats(db, days = 7, options = {}) {
       `SELECT sender_id, COUNT(*) AS c
        FROM messages
        WHERE direction = 'out' AND sender_id IS NOT NULL AND created_at >= ?
-         AND deleted_at IS NULL${scopeUserId ? " AND sender_id = ?" : scopeGroupId ? " AND sender_id IN (SELECT id FROM users WHERE group_id = ?)" : ""}
+         AND deleted_at IS NULL${senderScope}
        GROUP BY sender_id`
     ).all(startIso, ...scopeParams).map(row => [row.sender_id, Number(row.c || 0)])
   );
@@ -380,7 +387,7 @@ function getStats(db, days = 7, options = {}) {
                AND w.last_message_direction = 'in') AS unanswered
      FROM users u
      LEFT JOIN conversations c ON c.assignee_id = u.id
-     WHERE u.active = 1 AND u.role IN ('admin', 'super_admin', 'agent')${scopeUserId ? " AND u.id = ?" : scopeGroupId ? " AND u.group_id = ?" : ""}
+     WHERE u.active = 1 AND u.role IN ('admin', 'super_admin', 'agent')${agentScope}
      GROUP BY u.id
      ORDER BY assigned DESC, u.display_name ASC`
   ).all(startIso, startIso, ...scopeParams).map(row => ({
