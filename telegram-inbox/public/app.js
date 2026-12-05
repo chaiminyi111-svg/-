@@ -634,6 +634,127 @@ function conversationTime(iso) {
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+function conversationTeam(conversation) {
+  const groupId = Number(conversation.groupId || 0);
+  if (!groupId) return { key: "none", order: Number.MAX_SAFE_INTEGER, name: "未分组" };
+  return { key: String(groupId), order: groupId, name: conversation.groupName || `分组 ${groupId}` };
+}
+
+function buildConversationItem(conversation) {
+  const item = document.createElement("button");
+  item.type = "button";
+  const selected = conversation.id === state.activeId;
+  item.className = "conversation-item" + (selected ? " active" : "");
+  item.dataset.conversationId = String(conversation.id);
+  item.setAttribute("aria-current", selected ? "true" : "false");
+  item.addEventListener("click", () => selectConversation(conversation.id));
+
+  const avatar = document.createElement("div");
+  avatar.className = "avatar";
+  avatar.style.setProperty("--hue", hueFor(conversation.title));
+  avatar.textContent = initials(conversation.title);
+
+  const main = document.createElement("div");
+  main.className = "conversation-main";
+
+  const top = document.createElement("div");
+  top.className = "conversation-top";
+  const title = document.createElement("strong");
+  title.textContent = conversation.title || "未命名会话";
+  const time = document.createElement("time");
+  time.textContent = conversationTime(conversation.lastMessageAt);
+  top.append(title, time);
+
+  const preview = document.createElement("div");
+  preview.className = "conversation-preview" + (conversation.unreadCount ? " unread" : "");
+  preview.textContent =
+    (conversation.lastMessageDirection === "out" ? "你：" : "") +
+    (conversation.lastMessagePreview || "暂无消息");
+
+  const meta = document.createElement("div");
+  meta.className = "conversation-meta";
+  const channel = document.createElement("span");
+  channel.className = "channel-chip " + (conversation.channel || "telegram");
+  channel.textContent = channelLabel(conversation.channel);
+  channel.title = conversation.accountId
+    ? `${channelLabel(conversation.channel)} · ${conversation.accountLabel || conversation.accountName || "渠道账号"}`
+    : `客户渠道：${channelLabel(conversation.channel)}`;
+  channel.setAttribute("aria-label", channel.title);
+  meta.appendChild(channel);
+  if (conversation.accountId) {
+    const account = document.createElement("span");
+    account.className = "assignee-chip";
+    account.textContent = conversation.accountLabel || conversation.accountName || "渠道账号";
+    account.title = "客户进来的账号";
+    meta.appendChild(account);
+  }
+  if (conversation.assigneeName) {
+    const assignee = document.createElement("span");
+    assignee.className = "assignee-chip";
+    assignee.textContent = conversation.assigneeName;
+    meta.appendChild(assignee);
+  }
+  if (conversation.duplicate) {
+    const dup = document.createElement("span");
+    dup.className = "duplicate-chip";
+    dup.textContent = `重复 ×${conversation.duplicateAccounts || conversation.duplicateCount || 2}`;
+    dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话，点「重复」筛选可集中查看`;
+    meta.appendChild(dup);
+  }
+  const status = document.createElement("span");
+  status.className = "status-chip " + conversation.status;
+  status.textContent = statusLabel(conversation.status);
+  meta.appendChild(status);
+
+  if (conversation.openTicketCount) {
+    const ticketChip = document.createElement("span");
+    ticketChip.className = "ticket-chat-chip";
+    ticketChip.textContent = conversation.latestTicketNo || "工单";
+    ticketChip.title = `${conversation.openTicketCount} 个未关闭工单`;
+    meta.appendChild(ticketChip);
+  }
+
+  const tags = Array.isArray(conversation.tags) ? conversation.tags : [];
+  for (const tag of tags.slice(0, 2)) {
+    const chip = document.createElement("span");
+    chip.className = "tag-chip small";
+    chip.textContent = tag;
+    meta.appendChild(chip);
+  }
+  if (tags.length > 2) {
+    const more = document.createElement("span");
+    more.className = "tag-chip small";
+    more.textContent = "+" + (tags.length - 2);
+    meta.appendChild(more);
+  }
+
+  main.append(top, preview, meta);
+
+  item.append(avatar, main);
+
+  if (conversation.unreadCount > 0) {
+    const unread = document.createElement("span");
+    unread.className = "unread-badge";
+    unread.textContent = conversation.unreadCount > 99 ? "99+" : String(conversation.unreadCount);
+    item.appendChild(unread);
+  }
+
+  return item;
+}
+
+function renderConversationTeamHead(team, count) {
+  const head = document.createElement("div");
+  head.className = "conversation-team";
+  head.dataset.teamKey = team.key;
+  const name = document.createElement("span");
+  name.textContent = team.name;
+  const badge = document.createElement("span");
+  badge.className = "conversation-team-count";
+  badge.textContent = String(count);
+  head.append(name, badge);
+  return head;
+}
+
 function renderConversationList() {
   const list = $("#conversationList");
   list.replaceChildren();
@@ -654,106 +775,27 @@ function renderConversationList() {
   $("#listEmpty").hidden = true;
   const fragment = document.createDocumentFragment();
 
+  if (isAdminUser()) {
+    const teams = new Map();
+    for (const conversation of state.conversations) {
+      const team = conversationTeam(conversation);
+      if (!teams.has(team.key)) teams.set(team.key, { ...team, items: [] });
+      teams.get(team.key).items.push(conversation);
+    }
+    if (teams.size > 1) {
+      const sections = [...teams.values()].sort((a, b) => a.order - b.order);
+      for (const section of sections) {
+        fragment.appendChild(renderConversationTeamHead(section, section.items.length));
+        for (const conversation of section.items) fragment.appendChild(buildConversationItem(conversation));
+      }
+      list.appendChild(fragment);
+      updateDocumentTitle();
+      return;
+    }
+  }
+
   for (const conversation of state.conversations) {
-    const item = document.createElement("button");
-    item.type = "button";
-    const selected = conversation.id === state.activeId;
-    item.className = "conversation-item" + (selected ? " active" : "");
-    item.dataset.conversationId = String(conversation.id);
-    item.setAttribute("aria-current", selected ? "true" : "false");
-    item.addEventListener("click", () => selectConversation(conversation.id));
-
-    const avatar = document.createElement("div");
-    avatar.className = "avatar";
-    avatar.style.setProperty("--hue", hueFor(conversation.title));
-    avatar.textContent = initials(conversation.title);
-
-    const main = document.createElement("div");
-    main.className = "conversation-main";
-
-    const top = document.createElement("div");
-    top.className = "conversation-top";
-    const title = document.createElement("strong");
-    title.textContent = conversation.title || "未命名会话";
-    const time = document.createElement("time");
-    time.textContent = conversationTime(conversation.lastMessageAt);
-    top.append(title, time);
-
-    const preview = document.createElement("div");
-    preview.className = "conversation-preview" + (conversation.unreadCount ? " unread" : "");
-    preview.textContent =
-      (conversation.lastMessageDirection === "out" ? "你：" : "") +
-      (conversation.lastMessagePreview || "暂无消息");
-
-    const meta = document.createElement("div");
-    meta.className = "conversation-meta";
-    const channel = document.createElement("span");
-    channel.className = "channel-chip " + (conversation.channel || "telegram");
-    channel.textContent = channelLabel(conversation.channel);
-    channel.title = conversation.accountId
-      ? `${channelLabel(conversation.channel)} · ${conversation.accountLabel || conversation.accountName || "渠道账号"}`
-      : `客户渠道：${channelLabel(conversation.channel)}`;
-    channel.setAttribute("aria-label", channel.title);
-    meta.appendChild(channel);
-    if (conversation.accountId) {
-      const account = document.createElement("span");
-      account.className = "assignee-chip";
-      account.textContent = conversation.accountLabel || conversation.accountName || "渠道账号";
-      account.title = "客户进来的账号";
-      meta.appendChild(account);
-    }
-    if (conversation.assigneeName) {
-      const assignee = document.createElement("span");
-      assignee.className = "assignee-chip";
-      assignee.textContent = conversation.assigneeName;
-      meta.appendChild(assignee);
-    }
-    if (conversation.duplicate) {
-      const dup = document.createElement("span");
-      dup.className = "duplicate-chip";
-      dup.textContent = `重复 ×${conversation.duplicateAccounts || conversation.duplicateCount || 2}`;
-      dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话，点「重复」筛选可集中查看`;
-      meta.appendChild(dup);
-    }
-    const status = document.createElement("span");
-    status.className = "status-chip " + conversation.status;
-    status.textContent = statusLabel(conversation.status);
-    meta.appendChild(status);
-
-    if (conversation.openTicketCount) {
-      const ticketChip = document.createElement("span");
-      ticketChip.className = "ticket-chat-chip";
-      ticketChip.textContent = conversation.latestTicketNo || "工单";
-      ticketChip.title = `${conversation.openTicketCount} 个未关闭工单`;
-      meta.appendChild(ticketChip);
-    }
-
-    const tags = Array.isArray(conversation.tags) ? conversation.tags : [];
-    for (const tag of tags.slice(0, 2)) {
-      const chip = document.createElement("span");
-      chip.className = "tag-chip small";
-      chip.textContent = tag;
-      meta.appendChild(chip);
-    }
-    if (tags.length > 2) {
-      const more = document.createElement("span");
-      more.className = "tag-chip small";
-      more.textContent = "+" + (tags.length - 2);
-      meta.appendChild(more);
-    }
-
-    main.append(top, preview, meta);
-
-    item.append(avatar, main);
-
-    if (conversation.unreadCount > 0) {
-      const unread = document.createElement("span");
-      unread.className = "unread-badge";
-      unread.textContent = conversation.unreadCount > 99 ? "99+" : String(conversation.unreadCount);
-      item.appendChild(unread);
-    }
-
-    fragment.appendChild(item);
+    fragment.appendChild(buildConversationItem(conversation));
   }
 
   list.appendChild(fragment);

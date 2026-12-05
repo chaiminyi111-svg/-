@@ -168,6 +168,7 @@ function toConversationSummary(row) {
     accountOwnerId: row.account_owner_id || null,
     accountOwnerName: row.account_owner_name || "",
     groupId: row.group_id || null,
+    groupName: row.group_name || "",
     chatType: row.chat_type,
     title: row.title,
     username: row.username || "",

@@ -671,6 +671,27 @@ test("Telegram support inbox end-to-end API", async t => {
     }
   });
 
+  await t.test("conversation list carries group name so admins can group by team", async () => {
+    const now = new Date().toISOString();
+    const groupId = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("分组测试组", now, now).lastInsertRowid);
+    const convId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, '分组测试客户', ?, ?, ?)`
+    ).run("group-name-chat", groupId, now, now, now).lastInsertRowid);
+
+    const list = await apiRequest(base, "/api/conversations?scope=all&status=all&limit=100", { cookie: adminCookie });
+    assert.equal(list.response.status, 200);
+    const item = list.data.items.find(conversation => conversation.id === convId);
+    assert.ok(item, "分组会话应出现在列表里");
+    assert.equal(item.groupId, groupId);
+    assert.equal(item.groupName, "分组测试组");
+
+    db.prepare("DELETE FROM conversations WHERE id = ?").run(convId);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
+  });
+
   await t.test("workbench shell inlines styles so a dropped stylesheet request cannot blank the layout", async () => {
     const html = await (await fetch(base + "/app")).text();
     assert.doesNotMatch(html, /<link rel="stylesheet"/);
