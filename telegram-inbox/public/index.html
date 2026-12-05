@@ -1228,6 +1228,7 @@
                 <option value="telegram_user">Telegram 个人号（飞机号）</option>
                 <option value="whatsapp_web">WhatsApp 个人号（WS）</option>
                 <option value="snapchat">Snapchat 账号</option>
+                <option value="facebook">Facebook 账号</option>
               </select>
             </label>
             <label>账号名称
@@ -1241,7 +1242,7 @@
             <button class="primary" type="submit">添加账号</button>
             <div id="accountsAddMessage" class="form-error" hidden></div>
           </form>
-          <p class="channel-note">这里只管理个人号。Telegram Bot 仍在「管理 → 渠道账号」添加。二维码只显示在当前管理员页面。Snapchat 没有二维码：先在本机执行 <code>npm run snapchat:login</code> 生成 storage-state.json，再点账号上的「上传登录状态」。</p>
+          <p class="channel-note">这里只管理个人号。Telegram Bot 仍在「管理 → 渠道账号」添加。二维码只显示在当前管理员页面。Snapchat 和 Facebook 没有二维码：先在本机执行 <code>npm run snapchat:login</code> 或 <code>npm run facebook:login</code> 生成 storage-state.json，再点账号上的「上传登录状态」。</p>
         </section>
 
         <section class="accounts-list-wrap">

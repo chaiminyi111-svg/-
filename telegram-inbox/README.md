@@ -59,6 +59,7 @@ telegram-inbox/
 │   ├── whatsapp.js        # WhatsApp Cloud API webhook、文本收发
 │   ├── whatsapp-web.js    # WhatsApp 个人号（Baileys）扫码、私聊收发
 │   ├── snapchat.js        # Snapchat 账号（Playwright）轮询、私聊收发
+│   ├── facebook.js        # Facebook 账号（Playwright）轮询 Messenger 私聊收发
 │   ├── telegram-user.js   # Telegram 个人号（MTProto）扫码、私聊收发
 │   ├── accounts.js        # 管理员渠道账号池、登录与消息路由
 │   ├── translate.js       # Google Cloud Translation 识别与翻译
@@ -218,9 +219,48 @@ Snapchat 网页版用 Playwright 驱动：后台按间隔轮询会话列表，�
 - 登录失效（在手机上退出登录、改密码）需要重新在本机登录并上传新的状态文件。
 - 页面结构变化导致抓不到消息时，优先调整 `SNAPCHAT_SELECTORS`，不需要改代码。
 
+## 配置 Facebook 账号（实验）
+
+Facebook 走的是同一套思路：Playwright 驱动 Messenger 网页版（`facebook.com/messages`），按间隔轮询会话列表、抓取私聊文本，回复时在输入框里输入并回车。登录状态同样是 `storage-state.json`，由管理员上传。
+
+> 非官方接入方式，和 Snapchat 一样存在封号风险；Facebook 对自动化更敏感，建议先用测试号，并且只在同一台常用 IP 上登录。
+
+1. 服务器复用系统 Chrome（和 Snapchat 共用一份即可）：
+
+   ```bash
+   npm i --no-save playwright
+   apt-get install -y chromium        # 已经装过就不用重复
+   ```
+
+2. `.env` 里打开开关：
+
+   ```dotenv
+   FACEBOOK_ENABLED=true
+   FACEBOOK_BROWSER_EXECUTABLE=/usr/bin/google-chrome
+   FACEBOOK_SELECTORS=
+   FACEBOOK_POLL_MS=8000
+   ```
+
+3. 在**有图形界面的电脑**上登录一次，生成登录状态：
+
+   ```bash
+   npm i --no-save playwright && npx playwright install chromium
+   node scripts/facebook-login.js        # 浏览器里登录完回车，生成 facebook-storage-state.json
+   ```
+
+4. 回到台子：「管理」→「渠道账号」→ 添加账号选「Facebook 账号」→ 在该账号上点「上传登录状态」，选第 3 步生成的文件。
+
+注意：
+
+- 登录状态文件等同于账号凭证，权限 `600`；不要提交到 Git、不要外发。
+- 只处理**私聊文本**；群聊、附件、表情包暂不支持。
+- 网页版拿不到远端消息 ID，去重靠「会话 + 方向 + 内容 + 出现次数」；会话里同一条内容重复出现会分别入库，这是预期行为。
+- 页面改版导致抓不到消息时，优先调整 `FACEBOOK_SELECTORS`（例如 `conversationItem`、`messageRow`、`composer`），不需要改代码。
+- 每个账号会常驻一个无头 Chrome，2 核 / 1G 内存的机器建议最多挂 1～2 个，再多要加内存。
+
 ## 管理员渠道账号池（多个 Bot / 飞机号 / WhatsApp 号）
 
-Telegram Bot、Telegram 个人号、WhatsApp 个人号和 Snapchat 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
+Telegram Bot、Telegram 个人号、WhatsApp 个人号、Snapchat 和 Facebook 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
 
 - 管理员在「管理」→「渠道账号」中挂载多个账号；每个渠道不再限制只能有一个账号，Telegram Bot 可以挂多个不同 Token。
 - 客户发给哪个账号，会话就记录来源账号；所有消息进入同一个共用收件箱。

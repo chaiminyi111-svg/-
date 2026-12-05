@@ -14,7 +14,8 @@
     "reset-password": "node scripts/reset-password.js",
     "check:telegram": "node scripts/check-telegram.js",
     "backup": "node scripts/backup.js",
-    "snapchat:login": "node scripts/snapchat-login.js"
+    "snapchat:login": "node scripts/snapchat-login.js",
+    "facebook:login": "node scripts/facebook-login.js"
   },
   "dependencies": {
     "baileys": "7.0.0-rc14",

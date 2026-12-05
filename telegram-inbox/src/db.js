@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS channel_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat')),
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat', 'facebook')),
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,
   session_path TEXT NOT NULL,
@@ -492,18 +492,23 @@ function migrateChannelAccounts(db) {
   if (!table?.sql) return;
   const columns = db.prepare("PRAGMA table_info(channel_accounts)").all();
   const hasTokenColumn = columns.some(item => item.name === "credentials_json");
+  const hasGroupColumn = columns.some(item => item.name === "group_id");
   const needsRebuild = /UNIQUE\s*\(\s*channel\s*,\s*owner_id\s*\)/i.test(table.sql) ||
-    !table.sql.includes("'telegram_bot'") || !table.sql.includes("'snapchat'") || !hasTokenColumn;
+    !table.sql.includes("'telegram_bot'") || !table.sql.includes("'snapchat'") ||
+    !table.sql.includes("'facebook'") || !hasTokenColumn;
   if (!needsRebuild) return;
 
   db.exec("PRAGMA foreign_keys = OFF;");
+  // conversations_set_group 等触发器引用了 channel_accounts，重建期间它短暂不存在；
+  // legacy_alter_table 让 RENAME 不去重新解析这些触发器，否则整次迁移会失败。
+  db.exec("PRAGMA legacy_alter_table = ON;");
   try {
     db.exec("BEGIN IMMEDIATE;");
     db.exec("DROP TABLE IF EXISTS channel_accounts_migrated;");
     db.exec(`
       CREATE TABLE channel_accounts_migrated (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat')),
+        channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat', 'facebook')),
         owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         label TEXT NOT NULL,
         session_path TEXT NOT NULL,
@@ -511,19 +516,21 @@ function migrateChannelAccounts(db) {
         external_id TEXT,
         display_name TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        group_id INTEGER
       )
     `);
     db.exec(`
       INSERT INTO channel_accounts_migrated
-        (id, channel, owner_id, label, session_path, credentials_json, external_id, display_name, created_at, updated_at)
-      SELECT id, channel, owner_id, label, session_path, ${hasTokenColumn ? "credentials_json" : "NULL"}, external_id, display_name, created_at, updated_at
+        (id, channel, owner_id, label, session_path, credentials_json, external_id, display_name, created_at, updated_at, group_id)
+      SELECT id, channel, owner_id, label, session_path, ${hasTokenColumn ? "credentials_json" : "NULL"}, external_id, display_name, created_at, updated_at, ${hasGroupColumn ? "group_id" : "NULL"}
       FROM channel_accounts
     `);
     db.exec("DROP TABLE channel_accounts;");
     db.exec("ALTER TABLE channel_accounts_migrated RENAME TO channel_accounts;");
     db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_owner ON channel_accounts(owner_id);");
     db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_channel ON channel_accounts(channel);");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_channel_accounts_group ON channel_accounts(group_id);");
     db.exec("COMMIT;");
   } catch (error) {
     try {
@@ -531,6 +538,7 @@ function migrateChannelAccounts(db) {
     } catch {}
     throw error;
   } finally {
+    db.exec("PRAGMA legacy_alter_table = OFF;");
     db.exec("PRAGMA foreign_keys = ON;");
   }
 }
@@ -747,6 +755,7 @@ function setSetting(db, key, value) {
 
 module.exports = {
   openDatabase,
+  migrateChannelAccounts,
   bootstrapAdmin,
   migrateAccountOwnersToAdmin,
   migrateLegacyWhatsAppAccount,

@@ -430,6 +430,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (channel === "whatsapp") return "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息";
     if (channel === "whatsapp_web") return "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查";
     if (channel === "snapchat") return "Snapchat 账号未连接，请管理员在「管理 → 渠道账号」中上传登录状态";
+    if (channel === "facebook") return "Facebook 账号未连接，请管理员在「管理 → 渠道账号」中上传登录状态";
     return "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息";
   }
 
@@ -1841,6 +1842,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           label: "Snapchat",
           available: accounts.channelAvailable("snapchat"),
           hint: accounts.channelHint("snapchat")
+        },
+        {
+          channel: "facebook",
+          label: "Facebook",
+          available: accounts.channelAvailable("facebook"),
+          hint: accounts.channelHint("facebook")
         }
       ],
       accounts: accounts.list(req.user)

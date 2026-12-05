@@ -5,9 +5,10 @@ const { createWhatsAppWebService, readCreds } = require("./whatsapp-web");
 const { createTelegramUserService, sessionExists } = require("./telegram-user");
 const { createTelegramService, TelegramClient } = require("./telegram");
 const { createSnapchatService } = require("./snapchat");
+const { createFacebookService } = require("./facebook");
 const { nowIso } = require("./util");
 
-const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot", "snapchat"]);
+const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot", "snapchat", "facebook"]);
 
 class AccountError extends Error {
   constructor(message, code = "ACCOUNT_ERROR") {
@@ -22,7 +23,8 @@ function channelLabel(channel) {
     : channel === "telegram_user" ? "Telegram"
       : channel === "telegram_bot" ? "Telegram Bot"
         : channel === "snapchat" ? "Snapchat"
-          : channel;
+          : channel === "facebook" ? "Facebook"
+            : channel;
 }
 
 function readCredentials(row) {
@@ -33,7 +35,7 @@ function readCredentials(row) {
   }
 }
 
-function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory, botFactory, botValidator, snapchatFactory }) {
+function createAccountsService({ db, config, logger, broadcaster, translate, hooks = {}, whatsappFactory, telegramFactory, botFactory, botValidator, snapchatFactory, facebookFactory }) {
   const services = new Map();
   const accountsDir = config.accountsDir || path.join(config.dataDir || config.root, "accounts");
 
@@ -52,6 +54,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     }
     if (channel === "telegram_bot") return true;
     if (channel === "snapchat") return Boolean(config.snapchatEnabled);
+    if (channel === "facebook") return Boolean(config.facebookEnabled);
     return false;
   }
 
@@ -65,6 +68,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     }
     if (channel === "snapchat") {
       return "服务器未启用 SNAPCHAT_ENABLED，暂时无法绑定 Snapchat 账号";
+    }
+    if (channel === "facebook") {
+      return "服务器未启用 FACEBOOK_ENABLED，暂时无法绑定 Facebook 账号";
     }
     return "不支持的渠道";
   }
@@ -120,6 +126,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   function fallbackStatus(row) {
     const channelOk = channelAvailable(row.channel);
     const botConfigured = row.channel === "telegram_bot" && Boolean(readCredentials(row).token);
+    const needsSession = row.channel === "snapchat" || row.channel === "facebook";
+    const hasSession = needsSession && row.session_path &&
+      fs.existsSync(path.join(row.session_path, "storage-state.json"));
     return {
       enabled: channelOk,
       accountId: row.id,
@@ -127,6 +136,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       configured: row.channel === "telegram_bot" ? botConfigured : false,
       running: false,
       loginInProgress: false,
+      loginRequired: needsSession && !hasSession,
       qr: null,
       me: null,
       error: channelOk ? null : channelHint(row.channel),
@@ -162,6 +172,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
         });
     } else if (row.channel === "snapchat") {
       service = snapchatFactory ? snapchatFactory(common) : createSnapchatService(common);
+    } else if (row.channel === "facebook") {
+      service = facebookFactory ? facebookFactory(common) : createFacebookService(common);
     } else {
       service = telegramFactory ? telegramFactory(common) : createTelegramUserService(common);
     }
@@ -443,8 +455,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     assertAdmin(user);
     const row = rowById(id);
     if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
-    if (row.channel !== "snapchat") {
-      throw new AccountError("只有 Snapchat 账号需要上传登录状态", "INVALID_INPUT");
+    if (row.channel !== "snapchat" && row.channel !== "facebook") {
+      throw new AccountError("只有 Snapchat / Facebook 账号需要上传登录状态", "INVALID_INPUT");
     }
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
     const service = serviceFor(row);

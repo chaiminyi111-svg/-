@@ -11,7 +11,8 @@ const CHANNEL_FAMILIES = {
   mtproto: "telegram",
   whatsapp: "whatsapp",
   whatsapp_web: "whatsapp",
-  snapchat: "snapchat"
+  snapchat: "snapchat",
+  facebook: "facebook"
 };
 
 function remoteKeyOf(chatKey) {

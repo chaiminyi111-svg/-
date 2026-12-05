@@ -1483,6 +1483,7 @@ function channelLabel(channel) {
   if (channel === "whatsapp_web") return "WhatsApp 账号";
   if (channel === "telegram_user") return "Telegram 账号";
   if (channel === "snapchat") return "Snapchat 账号";
+  if (channel === "facebook") return "Facebook 账号";
   return "Telegram";
 }
 
@@ -4762,6 +4763,7 @@ function accountChannelName(account) {
   if (account.channel === "whatsapp_web") return "WhatsApp 个人号";
   if (account.channel === "telegram_bot") return "Telegram Bot";
   if (account.channel === "snapchat") return "Snapchat";
+  if (account.channel === "facebook") return "Facebook";
   return "飞机号";
 }
 
@@ -5579,9 +5581,9 @@ async function accountPoolAddAccount(event) {
   const groupId = Number($("#accountsNewGroup")?.value || 0) || null;
   try {
     const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "", groupId } });
-    if (channel === "snapchat") {
+    if (channel === "snapchat" || channel === "facebook") {
       event.target.reset();
-      showToast("Snapchat 账号已添加，请上传登录状态", "success");
+      showToast(`${channel === "facebook" ? "Facebook" : "Snapchat"} 账号已添加，请上传登录状态`, "success");
       await loadAdminChannels();
       return;
     }
@@ -6074,7 +6076,7 @@ function accountStatusLabel(account) {
   if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
   if (status.error) return status.error;
   if (!account.available) return "渠道未启用";
-  if (account.channel === "snapchat" && status.loginRequired) return "未上传登录状态";
+  if ((account.channel === "snapchat" || account.channel === "facebook") && status.loginRequired) return "未上传登录状态";
   return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
 
@@ -6105,7 +6107,8 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     const channelName = account.channel === "whatsapp_web"
       ? "WhatsApp 个人号"
       : account.channel === "telegram_bot" ? "Telegram Bot"
-        : account.channel === "snapchat" ? "Snapchat" : "Telegram 个人号";
+        : account.channel === "snapchat" ? "Snapchat"
+          : account.channel === "facebook" ? "Facebook" : "Telegram 个人号";
     title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
     const status = document.createElement("div");
     const identity = account.displayName || account.externalId || "";
@@ -6143,7 +6146,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
         <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
       row.appendChild(form);
     }
-    if (account.channel === "snapchat" && account.available) {
+    if ((account.channel === "snapchat" || account.channel === "facebook") && account.available) {
       const upload = document.createElement("label");
       upload.className = "mini-button";
       upload.textContent = "上传登录状态";
@@ -6151,7 +6154,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       input.type = "file";
       input.accept = ".json,application/json";
       input.hidden = true;
-      input.dataset.snapchatUpload = String(account.id);
+      input.dataset.sessionUpload = String(account.id);
       upload.appendChild(input);
       row.appendChild(upload);
     }
@@ -6167,6 +6170,9 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     };
     if (account.channel === "telegram_bot") {
       addAction(account.status?.running ? "重连" : "启动", "reconnect");
+    } else if (account.channel === "snapchat" || account.channel === "facebook") {
+      // 这两个渠道只能上传登录状态，没有二维码
+      addAction("重连", "reconnect");
     } else {
       if (!account.status?.running) {
         addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
@@ -6443,12 +6449,12 @@ async function adminAccountAction(action, accountId) {
   }
 }
 
-async function adminUploadSnapchatSession(accountId, file) {
+async function adminUploadChannelSession(accountId, file) {
   try {
     const text = await file.text();
     const storageState = JSON.parse(text);
     await api(`/api/accounts/${accountId}/session`, { method: "POST", body: { storageState } });
-    showToast("登录状态已上传，正在连接 Snapchat", "success");
+    showToast("登录状态已上传，正在连接账号", "success");
     await loadAdminChannels();
   } catch (error) {
     showToast(error?.message || "上传失败，请确认文件是本机登录生成的 storage-state.json", "error");
@@ -7065,10 +7071,10 @@ function bindEvents() {
         changeAccountGroup(Number(groupSelect.dataset.accountGroup), groupSelect.value);
         return;
       }
-      const input = event.target.closest("input[data-snapchat-upload]");
+      const input = event.target.closest("input[data-session-upload]");
       if (!input) return;
       const file = input.files?.[0];
-      if (file) adminUploadSnapchatSession(Number(input.dataset.snapchatUpload), file);
+      if (file) adminUploadChannelSession(Number(input.dataset.sessionUpload), file);
       input.value = "";
     });
   }
