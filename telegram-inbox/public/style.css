@@ -4274,6 +4274,7 @@ body.image-viewer-open { overflow: hidden; }
 }
 .accounts-add .primary { font-size: 14px; padding: 10px 12px; }
 .accounts-add .channel-note { font-size: 13px; line-height: 1.65; margin-top: 12px; }
+.accounts-add .admin-form .field-hint { font-size: 12px; line-height: 1.5; color: var(--muted); }
 .accounts-list-head {
   display: flex;
   align-items: center;

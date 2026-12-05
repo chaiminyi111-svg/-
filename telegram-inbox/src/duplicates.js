@@ -1,7 +1,8 @@
 // 重复客户：同一个客户在同一个分组里通过多个号进来。
 // 会话主键形如 tgbot:12:345、mtproto:5:123、waweb:3:8613@s.whatsapp.net、snapchat:2:abc，
 // 去掉「渠道:账号ID:」前缀后剩下的就是客户本身，跨号才能对上。
-// 机器人会话通常没有 group_id，要回落到账号所属分组。
+// 每个分组是一个独立个体：同一个客户出现在两个组里不算重复，只有同组内多号才算。
+// 机器人会话通常没有 group_id，要回落到账号所属分组；两边都没有分组的会话单独成组。
 const ACCOUNT_PREFIX = /^[a-z_]+:\d+:/;
 
 const CHANNEL_FAMILIES = {
@@ -56,10 +57,11 @@ function accountLabel(row) {
 function buildIndex(rows) {
   const buckets = new Map();
   for (const row of rows) {
-    const key = `${channelFamily(row.channel)}|${contactIdentity(row)}`;
+    const groupId = effectiveGroupId(row);
+    const key = `${groupId || 0}|${channelFamily(row.channel)}|${contactIdentity(row)}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { key, channel: channelFamily(row.channel), rows: [] };
+      bucket = { key, channel: channelFamily(row.channel), groupId, rows: [] };
       buckets.set(key, bucket);
     }
     bucket.rows.push(row);
@@ -70,16 +72,13 @@ function buildIndex(rows) {
   for (const bucket of buckets.values()) {
     if (bucket.rows.length < 2) continue;
     const accounts = new Map();
-    const groupIds = new Set();
     for (const row of bucket.rows) {
-      const groupId = effectiveGroupId(row);
-      if (groupId) groupIds.add(groupId);
       if (!row.account_id) continue;
       if (!accounts.has(row.account_id)) {
         accounts.set(row.account_id, {
           id: row.account_id,
           label: accountLabel(row),
-          groupId,
+          groupId: bucket.groupId,
           conversationId: row.id,
           status: row.status,
           lastMessageAt: row.last_message_at || row.created_at || null
@@ -90,7 +89,8 @@ function buildIndex(rows) {
     const entry = {
       key: bucket.key,
       channel: bucket.channel,
-      groupIds: [...groupIds],
+      groupId: bucket.groupId,
+      groupIds: bucket.groupId ? [bucket.groupId] : [],
       remoteId: remoteKeyOf(latest.telegram_chat_id),
       name: latest.title || latest.username || remoteKeyOf(latest.telegram_chat_id),
       username: latest.username || "",
@@ -112,11 +112,11 @@ function buildIndex(rows) {
   return { duplicates, byConversationId };
 }
 
-// groupId 为空 = 超级管理员，看全部；否则只看与本组有关的重复客户
+// groupId 为空 = 超级管理员，看全部；否则只看本组的重复客户
 function scopeDuplicates(duplicates, groupId) {
   if (!groupId) return duplicates;
   const scope = Number(groupId);
-  return duplicates.filter(entry => entry.groupIds.includes(scope));
+  return duplicates.filter(entry => entry.groupId === scope);
 }
 
 function duplicateReport(db, groupId) {

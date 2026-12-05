@@ -2513,8 +2513,8 @@ async function loadDuplicatePanel() {
   const total = Number(data.total || 0);
   const conversationCount = Number(data.conversationCount || 0);
   const hint = total
-    ? `共 ${total} 个客户、${conversationCount} 条会话 · 同一客户在多个号上出现`
-    : "暂时没有重复客户 · 同一客户在多个号上出现时会自动列在这里";
+    ? `共 ${total} 个客户、${conversationCount} 条会话 · 同一客户在本组多个号上出现`
+    : "暂时没有重复客户 · 同一客户在本组多个号上出现时会自动列在这里";
 
   for (const [panelId, hintId, listId] of [
     ["#statsDuplicatePanel", "#statsDuplicateHint", "#statsDuplicateList"],
@@ -5523,7 +5523,14 @@ function openAccountsModal() {
 }
 
 function accountGroupOptions(selectedId) {
-  const options = isSuperAdminUser() ? [`<option value="">不分组（超管可见）</option>`] : [];
+  // 组长只能上本组的号，归属分组固定成本组
+  if (!isSuperAdminUser()) {
+    const own = Number(state.me?.groupId) || 0;
+    return own
+      ? `<option value="${own}" selected>本组（自动归属）</option>`
+      : `<option value="" selected>未加入分组</option>`;
+  }
+  const options = [`<option value="">不分组（超管可见）</option>`];
   for (const group of state.groups || []) {
     options.push(`<option value="${group.id}"${Number(selectedId) === group.id ? " selected" : ""}>${escapeHtml(group.name)}</option>`);
   }
@@ -5535,6 +5542,14 @@ function renderAccountGroupSelect() {
   if (!select) return;
   const current = select.value;
   select.innerHTML = accountGroupOptions(current);
+  select.disabled = !isSuperAdminUser();
+  const hint = $("#accountsNewGroupHint");
+  if (hint) {
+    hint.textContent = isSuperAdminUser()
+      ? "上号由各小组组长负责，这里只在需要时兜底"
+      : "组长只能上本组的号，添加后自动归到本组";
+    hint.hidden = false;
+  }
 }
 
 async function ensureGroupsLoaded() {

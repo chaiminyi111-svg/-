@@ -113,7 +113,7 @@ test("客户身份取号前缀之后的部分", () => {
   assert.equal(remoteKeyOf("legacy-plain-id"), "legacy-plain-id");
 });
 
-test("同一客户在多个号上出现才算重复，单号客户不算", () => {
+test("同一客户在同一组的多个号上才算重复，跨组不算", () => {
   const rows = [
     { id: 1, group_id: 1, channel: "telegram", account_id: 10, telegram_chat_id: "tgbot:10:777", username: "DupUser", title: "客户甲", status: "open" },
     { id: 2, group_id: 1, channel: "telegram", account_id: 11, telegram_chat_id: "tgbot:11:777", username: "dupuser", title: "客户甲", status: "closed" },
@@ -123,32 +123,31 @@ test("同一客户在多个号上出现才算重复，单号客户不算", () =>
   const { duplicates, byConversationId } = buildIndex(rows);
   assert.equal(duplicates.length, 1);
   const entry = duplicates[0];
-  assert.equal(entry.accountCount, 3);
-  assert.equal(entry.conversationCount, 3);
-  assert.deepEqual(entry.groupIds.sort(), [1, 2], "涉及两个分组时两个组都算");
+  assert.equal(entry.accountCount, 2);
+  assert.equal(entry.conversationCount, 2);
+  assert.equal(entry.groupId, 1);
+  assert.deepEqual(entry.groupIds, [1]);
   assert.equal(byConversationId.has(1), true);
   assert.equal(byConversationId.has(2), true);
-  assert.equal(byConversationId.has(4), true);
+  assert.equal(byConversationId.has(4), false, "同一个客户在另一个组里不算重复");
   assert.equal(byConversationId.has(3), false, "只有一条会话的客户不算重复");
 });
 
-test("机器人号（无分组）与飞机号（有分组）同一个客户也算重复", () => {
-  const rows = [
-    { id: 12, group_id: null, channel: "telegram", account_id: 3, telegram_chat_id: "tgbot:3:8840139140", username: "ricky36990", title: "八号", status: "open", account_group_id: null },
-    { id: 13, group_id: 1, channel: "telegram_user", account_id: 8, telegram_chat_id: "mtproto:8:8840139140", username: "ricky36990", title: "八号", status: "open", account_group_id: 1 }
-  ];
-  const { duplicates } = buildIndex(rows);
-  assert.equal(duplicates.length, 1, "渠道不同（bot / 飞机号）也要对上");
-  assert.equal(duplicates[0].accountCount, 2);
-  assert.deepEqual(duplicates[0].groupIds, [1]);
-  assert.deepEqual(duplicates[0].accounts.map(item => item.id).sort(), [3, 8]);
-
+test("机器人会话按账号分组归属，账号也没分组就不跨组算重复", () => {
   // 账号有分组、会话没分组时，按账号分组归属
   const fallback = buildIndex([
     { id: 20, group_id: null, channel: "telegram_user", account_id: 9, telegram_chat_id: "mtproto:9:555", username: "tom", title: "Tom", status: "open", account_group_id: 2 },
-    { id: 21, group_id: null, channel: "telegram_user", account_id: 10, telegram_chat_id: "mtproto:10:555", username: "tom", title: "Tom", status: "open", account_group_id: 2 }
+    { id: 21, group_id: null, channel: "telegram", account_id: 10, telegram_chat_id: "tgbot:10:555", username: "tom", title: "Tom", status: "open", account_group_id: 2 }
   ]);
+  assert.equal(fallback.duplicates.length, 1);
   assert.deepEqual(fallback.duplicates[0].groupIds, [2]);
+
+  // 机器人号没有分组：与有分组的会话属于不同个体，不算重复
+  const cross = buildIndex([
+    { id: 12, group_id: null, channel: "telegram", account_id: 3, telegram_chat_id: "tgbot:3:8840139140", username: "ricky36990", title: "八号", status: "open", account_group_id: null },
+    { id: 13, group_id: 1, channel: "telegram_user", account_id: 8, telegram_chat_id: "mtproto:8:8840139140", username: "ricky36990", title: "八号", status: "open", account_group_id: 1 }
+  ]);
+  assert.equal(cross.duplicates.length, 0, "没有分组的号与分组内的号之间不算重复");
 });
 
 test("重复客户在会话列表里被标注，可用「重复」筛选，统计员也能看到", async t => {
@@ -196,14 +195,14 @@ test("重复客户在会话列表里被标注，可用「重复」筛选，统�
   assert.equal(viewerReport.data.duplicates[0].accounts.length, 2);
 });
 
-test("机器人会话没有分组时，同组管理员也能看到重复客户", async t => {
+test("机器人会话没有分组时按账号归属分组，别的组看不到", async t => {
   const ctx = await startApp();
   t.after(() => ctx.close());
 
   const rootCookie = await login(ctx.base, "root", "root-pass-123");
   const groupId = seedGroup(ctx.db, "跨号测试组");
   const accountId = seedAccount(ctx.db, groupId, "飞机号 C");
-  const botId = seedAccount(ctx.db, null, "客服机器人");
+  const botId = seedAccount(ctx.db, groupId, "客服机器人");
 
   // 机器人会话：group_id 为空，渠道 telegram
   seedConversation(ctx.db, { chatId: "tgbot:" + botId + ":8840139140", accountId: botId, groupId: null, username: "ricky36990", title: "八号" });
@@ -234,4 +233,26 @@ test("机器人会话没有分组时，同组管理员也能看到重复客户",
   const otherCookie = await login(ctx.base, "leader4", "leader-pass-1");
   const otherReport = await request(ctx.base, "/api/duplicates", { cookie: otherCookie });
   assert.equal(otherReport.data.total, 0);
+});
+
+test("同一个客户在两个组里各来一次，不算重复", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const groupA = seedGroup(ctx.db, "一组");
+  const groupB = seedGroup(ctx.db, "二组");
+  const accountA = seedAccount(ctx.db, groupA, "一组飞机号");
+  const accountB = seedAccount(ctx.db, groupB, "二组飞机号");
+
+  seedConversation(ctx.db, { chatId: "mtproto:" + accountA + ":556677", accountId: accountA, groupId: groupA, username: "sameguy", title: "同一个人" });
+  seedConversation(ctx.db, { chatId: "mtproto:" + accountB + ":556677", accountId: accountB, groupId: groupB, username: "sameguy", title: "同一个人" });
+
+  const report = await request(ctx.base, "/api/duplicates", { cookie: rootCookie });
+  assert.equal(report.response.status, 200, JSON.stringify(report.data));
+  assert.equal(report.data.total, 0, "跨组不算重复");
+
+  const all = await request(ctx.base, "/api/conversations?status=all", { cookie: rootCookie });
+  assert.equal(all.data.counts.duplicateContacts, 0);
+  assert.equal(all.data.items.filter(item => item.duplicate).length, 0);
 });

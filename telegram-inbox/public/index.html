@@ -160,7 +160,7 @@
           <button class="status-tab" type="button" data-status="pending">跟进中</button>
           <button class="status-tab" type="button" data-status="closed">已关闭</button>
           <button class="status-tab" type="button" data-status="all">全部</button>
-          <button class="status-tab duplicate-tab" type="button" data-duplicates="1" hidden title="同一客户在多个号上出现">重复 <span id="duplicateTabCount">0</span></button>
+          <button class="status-tab duplicate-tab" type="button" data-duplicates="1" hidden title="同一客户在本组多个号上出现">重复 <span id="duplicateTabCount">0</span></button>
         </div>
 
         <details class="sidebar-stats-details" id="sidebarStatsDetails">
@@ -373,7 +373,7 @@
             <li><b>进人</b>：区间内新建会话的不同联系人数量。</li>
             <li><b>新分配</b>：按管理员分配会话的时间统计，不是客户进来的时间。</li>
             <li><b>有效聊天</b>：区间内客户主动发过至少 1 条消息的联系人。</li>
-            <li><b>重复客户</b>：同一个客户在同一个分组里通过多个号进来（不同号各开一个会话）。下方「重复客户」面板会列出客户、涉及的号和时间，一眼就能看到。</li>
+            <li><b>重复客户</b>：同一个客户在同一个分组里通过多个号进来（不同号各开一个会话）。每个分组是一个独立个体，同一个客户出现在两个组里不算重复。下方「重复客户」面板会列出客户、涉及的号和时间。</li>
             <li><b>重复联系人</b>：同一联系人同时出现在多个客服名下；重复率 = 重复 / 进人。</li>
             <li><b>平均首响</b>：会话创建到客服第一条回复的时长；<b>SLA</b> 默认 15 分钟。</li>
             <li><b>未回复会话</b>：最后一条是客户消息、且会话未关闭。</li>
@@ -1183,7 +1183,7 @@
       <header class="modal-head">
         <div>
           <h3 id="accountsTitle">上号 · 账号池</h3>
-          <p>所有渠道都在这里上号：① 选类型填名称 → ② 添加 → ③ 按提示扫码，或上传登录状态。Bot 只要粘 Token，不用扫码。</p>
+          <p>组长在这里上本组的号：① 选类型填名称 → ② 添加 → ③ 按提示扫码，或上传登录状态。Bot 只要粘 Token，不用扫码。上号由各小组组长负责。</p>
         </div>
         <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1213,6 +1213,7 @@
               <select id="accountsNewGroup">
                 <option value="">不分组（超管可见）</option>
               </select>
+              <span id="accountsNewGroupHint" class="field-hint" hidden></span>
             </label>
             <button class="primary" type="submit">添加账号</button>
             <div id="accountsAddMessage" class="form-error" hidden></div>
@@ -1562,7 +1563,7 @@
       <section id="helpSuper" class="help-section" hidden>
         <h4>超级管理员说明</h4>
         <ul>
-          <li><b>上号</b>（顶栏）：全部组的账号都在这里添加，可以改归属分组；Bot Token 也在这里填。</li>
+          <li><b>上号</b>（顶栏）：由各小组组长负责，组长只能上本组的号；超级管理员一般不需要上号，必要时可兜底并调整归属分组。</li>
           <li><b>渠道配置</b>：在「管理 → 账号与渠道 → 渠道配置」里填 WhatsApp Cloud API、翻译、AI 等密钥。</li>
           <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
           <li><b>团队</b>：「管理 → 员工与分组 → 团队管理」跨组管理成员、授予管理员、删除账号、重置密码。</li>
