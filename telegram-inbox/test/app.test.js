@@ -671,6 +671,13 @@ test("Telegram support inbox end-to-end API", async t => {
     }
   });
 
+  await t.test("workbench shell inlines styles so a dropped stylesheet request cannot blank the layout", async () => {
+    const html = await (await fetch(base + "/app")).text();
+    assert.doesNotMatch(html, /<link rel="stylesheet"/);
+    assert.match(html, /<style>/);
+    assert.match(html, /\.sidebar\b/);
+  });
+
   await t.test("download page is public", async () => {
     const response = await fetch(base + "/download");
     assert.equal(response.status, 200);

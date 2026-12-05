@@ -2751,16 +2751,20 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   const appShellPath = path.join(config.root, "public", "index.html");
+  const stylePath = path.join(config.root, "public", "style.css");
   let appShellCache = null;
   function renderAppShell() {
-    const mtime = fs.statSync(path.join(config.root, "public", "app.js")).mtimeMs;
-    const version = String(Math.round(mtime));
-    if (appShellCache?.version === version) return appShellCache.html;
+    const version = String(Math.round(fs.statSync(path.join(config.root, "public", "app.js")).mtimeMs));
+    const styleVersion = String(Math.round(fs.statSync(stylePath).mtimeMs));
+    const cacheKey = `${version}:${styleVersion}`;
+    if (appShellCache?.key === cacheKey) return appShellCache.html;
+    // 样式内联进 HTML：跨境链路偶发丢单个静态请求，样式表掉了整页就没有排版
+    const css = fs.readFileSync(stylePath, "utf8");
     const html = fs
       .readFileSync(appShellPath, "utf8")
-      .replace('/app.js"', `/app.js?v=${version}"`)
-      .replace('/style.css"', `/style.css?v=${version}"`);
-    appShellCache = { version, html };
+      .replace('<link rel="stylesheet" href="/style.css">', `<style>\n${css}\n</style>`)
+      .replace('/app.js"', `/app.js?v=${version}"`);
+    appShellCache = { key: cacheKey, html };
     return html;
   }
 
