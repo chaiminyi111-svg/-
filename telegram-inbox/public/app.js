@@ -375,14 +375,10 @@ function showInbox() {
   $("#viewerView").hidden = true;
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-  $("#channelsBtn").hidden = !isSuperAdminUser();
   $("#accountsBtn").hidden = !isAdminUser();
-  $("#teamBtn").hidden = !isAdminUser();
-  $("#groupsBtn").hidden = !isAdminUser();
-$("#dispatchBtn").hidden = !isSuperAdminUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#ticketsBtn").hidden = state.me.role === "viewer";
-  $("#passwordBtn").hidden = isAdminUser();
+  $("#passwordBtn").hidden = false;
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
   applyRoleScope();
@@ -742,16 +738,62 @@ function buildConversationItem(conversation) {
   return item;
 }
 
-function renderConversationTeamHead(team, count) {
-  const head = document.createElement("div");
+const COLLAPSED_TEAMS_KEY = "ailis.collapsedTeams";
+
+function collapsedTeams() {
+  if (!state.collapsedTeams) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(COLLAPSED_TEAMS_KEY) || "[]");
+      state.collapsedTeams = new Set(Array.isArray(raw) ? raw : []);
+    } catch {
+      state.collapsedTeams = new Set();
+    }
+  }
+  return state.collapsedTeams;
+}
+
+function persistCollapsedTeams() {
+  try {
+    localStorage.setItem(COLLAPSED_TEAMS_KEY, JSON.stringify([...collapsedTeams()]));
+  } catch {}
+}
+
+function toggleConversationTeam(key) {
+  const teams = collapsedTeams();
+  if (teams.has(key)) teams.delete(key);
+  else teams.add(key);
+  persistCollapsedTeams();
+  const collapsed = teams.has(key);
+  const head = document.querySelector(`#conversationList .conversation-team[data-team-key="${CSS.escape(key)}"]`);
+  const body = document.querySelector(`#conversationList .conversation-team-body[data-team-key="${CSS.escape(key)}"]`);
+  if (body) body.hidden = collapsed;
+  if (head) {
+    head.classList.toggle("collapsed", collapsed);
+    head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  }
+}
+
+function renderConversationTeamHead(team, items, collapsed) {
+  const head = document.createElement("button");
+  head.type = "button";
   head.className = "conversation-team";
   head.dataset.teamKey = team.key;
+  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  head.classList.toggle("collapsed", collapsed);
+  head.title = collapsed ? "展开这一组" : "收起这一组";
+  head.addEventListener("click", () => toggleConversationTeam(team.key));
+  const chevron = document.createElement("span");
+  chevron.className = "conversation-team-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "▾";
   const name = document.createElement("span");
+  name.className = "conversation-team-name";
   name.textContent = team.name;
   const badge = document.createElement("span");
   badge.className = "conversation-team-count";
-  badge.textContent = String(count);
-  head.append(name, badge);
+  const unread = items.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
+  badge.textContent = unread ? `${items.length} · ${unread} 未读` : String(items.length);
+  head.append(chevron, name, badge);
   return head;
 }
 
@@ -767,7 +809,7 @@ function renderConversationList() {
         ? "管理员分配会话后，会显示在这里。"
         : (state.telegramConfigured || state.whatsappConfigured || state.whatsappWebConfigured)
           ? "在 Telegram 或 WhatsApp 里给客户发一条消息，就会出现在这里。"
-          : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在「管理 → 渠道账号」中添加账号，消息会出现在这里。";
+          : "配置 TELEGRAM_BOT_TOKEN 或 WHATSAPP_*，或在顶栏「上号」里添加账号，消息会出现在这里。";
     updateDocumentTitle();
     return;
   }
@@ -785,8 +827,14 @@ function renderConversationList() {
     if (teams.size > 1) {
       const sections = [...teams.values()].sort((a, b) => a.order - b.order);
       for (const section of sections) {
-        fragment.appendChild(renderConversationTeamHead(section, section.items.length));
-        for (const conversation of section.items) fragment.appendChild(buildConversationItem(conversation));
+        const collapsed = collapsedTeams().has(section.key);
+        fragment.appendChild(renderConversationTeamHead(section, section.items, collapsed));
+        const body = document.createElement("div");
+        body.className = "conversation-team-body";
+        body.dataset.teamKey = section.key;
+        body.hidden = collapsed;
+        for (const conversation of section.items) body.appendChild(buildConversationItem(conversation));
+        fragment.appendChild(body);
       }
       list.appendChild(fragment);
       updateDocumentTitle();
@@ -1510,14 +1558,14 @@ function renderTelegramState() {
   $("#telegramWarning").hidden = configured;
   $("#setupHint").hidden = configured;
   $("#telegramWarning").textContent = state.active?.accountId
-    ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中检查登录状态。"
+    ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 账号与渠道」里检查登录状态。"
     : channel === "whatsapp"
-      ? "未配置 WhatsApp 凭据，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中配置。"
+      ? "未配置 WhatsApp 凭据，当前只能查看本地数据，无法发送回复。请让管理员在「管理 → 账号与渠道 → 渠道配置」里配置。"
       : channel === "whatsapp_web"
-        ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中重新扫码。"
+        ? "该渠道账号未连接，回复可能失败。请联系管理员在顶栏「上号」里重新扫码或上传登录状态。"
         : channel === "telegram_user"
-          ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 渠道账号」中重新扫码。"
-          : "未配置 Telegram Bot Token，当前只能查看本地数据，无法发送回复。请让管理员在「渠道」中配置。";
+          ? "该渠道账号未连接，回复可能失败。请联系管理员在顶栏「上号」里重新扫码或上传登录状态。"
+          : "未配置 Telegram Bot Token，当前只能查看本地数据，无法发送回复。请让管理员在「管理 → 账号与渠道 → 渠道配置」里配置。";
 
   const input = $("#messageInput");
   const send = $("#sendBtn");
@@ -4792,7 +4840,7 @@ function groupAccountsHtml(group, canUnbind = false) {
          <select data-group-account-select>${options || `<option value="">没有可绑定的号</option>`}</select>
          <button class="ghost" type="button" data-group-action="bind-account">绑定到本组</button>
        </div>`
-    : `<div class="channel-note">还没有任何接单号。先去顶栏「账号池」扫码挂一个飞机号。</div>`;
+    : `<div class="channel-note">还没有任何接单号。先去顶栏「上号」扫码挂一个飞机号。</div>`;
 
   return `<div class="group-accounts">
       <div class="group-accounts-title">本组接单号（客户从这里进来，自动派给本组客服）</div>
@@ -5261,11 +5309,7 @@ async function updateTeamUser(id, payload) {
     if (data.user.id === state.me.id) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-      $("#channelsBtn").hidden = !isSuperAdminUser();
       $("#accountsBtn").hidden = !isAdminUser();
-      $("#teamBtn").hidden = !isAdminUser();
-  $("#groupsBtn").hidden = !isAdminUser();
-$("#dispatchBtn").hidden = !isSuperAdminUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
       $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
@@ -5518,7 +5562,7 @@ function renderAdminCards(container, cards) {
   }
 }
 
-function openAdminModal(tab = "channels") {
+function openAdminModal(tab = "overview") {
   if (!isAdminUser()) return;
   $("#adminModal").hidden = false;
   switchAdminTab(tab);
@@ -5578,9 +5622,23 @@ async function accountPoolAddAccount(event) {
   message.hidden = true;
   const channel = $("#accountsNewChannel").value;
   const label = $("#accountsNewLabel").value.trim();
+  const token = $("#accountsNewToken")?.value.trim() || "";
   const groupId = Number($("#accountsNewGroup")?.value || 0) || null;
+  if (channel === "telegram_bot" && !token) {
+    message.textContent = "请填写 Telegram Bot Token";
+    message.hidden = false;
+    return;
+  }
   try {
-    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token: "", groupId } });
+    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token, groupId } });
+    if (channel === "telegram_bot") {
+      await api(`/api/accounts/${data.account.id}/reconnect`, { method: "POST", body: {} });
+      event.target.reset();
+      toggleAccountsToken();
+      showToast("Telegram Bot 已添加并启动", "success");
+      await loadAdminChannels();
+      return;
+    }
     if (channel === "snapchat" || channel === "facebook") {
       event.target.reset();
       showToast(`${channel === "facebook" ? "Facebook" : "Snapchat"} 账号已添加，请上传登录状态`, "success");
@@ -5589,6 +5647,7 @@ async function accountPoolAddAccount(event) {
     }
     await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
     event.target.reset();
+    toggleAccountsToken();
     showToast("账号已添加，请用手机扫码登录", "success");
     await loadAdminChannels();
   } catch (error) {
@@ -5599,9 +5658,10 @@ async function accountPoolAddAccount(event) {
 }
 
 const ADMIN_TAB_HINTS = {
-  channels: "渠道与账号：看每个号在不在线、每个号进来了哪些客户。添加/扫码去顶栏「账号池」。",
-  overview: "运行状态：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
-  employees: "员工与分组：新建客服/管理员/统计员账号，设置分组与接待上限。",
+  overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
+  channels: "账号与渠道：只看每个号在不在线、每个号进来了哪些客户；加号去顶栏「上号」。",
+  employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
+  dispatch: "会话调配：跨组批量改负责人，单个会话直接在聊天窗口右上角改即可。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
   security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。"
@@ -5622,6 +5682,7 @@ function switchAdminTab(tab) {
 
 async function loadAdminPanel(tab) {
   if (tab === "overview") return loadAdminSystem();
+  if (tab === "dispatch") return undefined;
   if (tab === "employees") return loadAdminUsers();
   if (tab === "audit") return loadAdminAudit();
   if (tab === "data") return loadAdminData();
@@ -5850,7 +5911,7 @@ async function deleteUserAccount(user) {
     `确定删除 ${user.displayName}（@${user.username}）？\n\n` +
     "删除后该账号立即失效，无法恢复。\n" +
     "其接待中的会话和工单会变成未分配。\n" +
-    "如果名下还有渠道账号，需要先到「管理 → 渠道账号」处理。"
+    "如果名下还有渠道账号，需要先到顶栏「上号」里处理。"
   );
   if (!confirmed) return;
   try {
@@ -6256,13 +6317,13 @@ function renderAdminDiagnostics() {
     $("#adminDiagnosticAccounts"),
     accounts,
     overview,
-    "还没有渠道账号。用上面的表单添加 Telegram Bot、Telegram 飞机号或 WhatsApp 账号。"
+    "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp、Snapchat 或 Facebook。"
   );
   renderAccountCards(
     $("#accountsList"),
     accounts.filter(account => account.channel !== "telegram_bot"),
     overview,
-    "还没有飞机号 / WS 号。用左侧表单添加一个账号。"
+    "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
   );
 
   const convBox = $("#adminAccountConversations");
@@ -6296,46 +6357,18 @@ function renderAdminDiagnostics() {
   }
 }
 
-function toggleAdminAccountToken() {
-  const channel = $("#adminNewAccountChannel")?.value;
-  const wrap = $("#adminNewAccountTokenWrap");
-  const input = $("#adminNewAccountToken");
-  if (!wrap || !input) return;
+function toggleAccountsToken() {
+  const channel = $("#accountsNewChannel")?.value;
+  const wrap = $("#accountsNewTokenWrap");
+  const input = $("#accountsNewToken");
+  const batch = $("#accountsBatchWrap");
   const isBot = channel === "telegram_bot";
-  wrap.hidden = !isBot;
-  input.required = isBot;
-  if (!isBot) input.value = "";
-}
-
-async function adminAddAccount(event) {
-  event.preventDefault();
-  const message = $("#adminAccountMessage");
-  message.hidden = true;
-  const channel = $("#adminNewAccountChannel").value;
-  const label = $("#adminNewAccountLabel").value.trim();
-  const token = $("#adminNewAccountToken")?.value.trim() || "";
-  if (channel === "telegram_bot" && !token) {
-    message.textContent = "请填写 Telegram Bot Token";
-    message.hidden = false;
-    return;
+  if (wrap && input) {
+    wrap.hidden = !isBot;
+    input.required = isBot;
+    if (!isBot) input.value = "";
   }
-  try {
-    const data = await api("/api/accounts", { method: "POST", body: { channel, label, token } });
-    if (channel === "telegram_bot") {
-      await api(`/api/accounts/${data.account.id}/reconnect`, { method: "POST", body: {} });
-      showToast("Telegram Bot 已添加并启动", "success");
-    } else {
-      await api(`/api/accounts/${data.account.id}/login`, { method: "POST", body: {} });
-      showToast("渠道账号已添加，请扫码登录", "success");
-    }
-    event.target.reset();
-    toggleAdminAccountToken();
-    await loadAdminChannels();
-  } catch (error) {
-    message.textContent = error.message;
-    message.hidden = false;
-    await loadAdminChannels();
-  }
+  if (batch) batch.hidden = !isBot;
 }
 
 async function adminBatchAddBots(event) {
@@ -6840,7 +6873,6 @@ function bindEvents() {
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
 
-  $("#dispatchBtn").addEventListener("click", openDispatch);
   $("#dispatchClose").addEventListener("click", () => { $("#dispatchModal").hidden = true; });
   $("#dispatchReload").addEventListener("click", () => loadDispatch(true));
   $("#dispatchStatus").addEventListener("change", () => loadDispatch(true));
@@ -6931,7 +6963,6 @@ function bindEvents() {
   $("#appearanceClose").addEventListener("click", () => { $("#appearanceModal").hidden = true; });
   $("#soundClose").addEventListener("click", () => { $("#soundModal").hidden = true; });
 
-  $("#channelsBtn").addEventListener("click", openChannelsModal);
   $("#channelsClose").addEventListener("click", () => {
     stopWhatsAppWebPolling();
     $("#channelsModal").hidden = true;
@@ -6998,8 +7029,6 @@ function bindEvents() {
     if (state.active) state.replyLanguages[state.active.id] = $("#replyLanguage").value;
   });
 
-  $("#teamBtn").addEventListener("click", openTeamModal);
-  $("#groupsBtn").addEventListener("click", openGroupsModal);
   $("#groupsClose").addEventListener("click", () => { $("#groupsModal").hidden = true; });
   $("#groupList").addEventListener("click", event => {
     const copyBtn = event.target.closest("[data-copy-code]");
@@ -7162,10 +7191,20 @@ function bindEvents() {
       openAccountsModal();
     });
   }
-  $("#adminAddAccountForm").addEventListener("submit", adminAddAccount);
   $("#adminBatchBotForm").addEventListener("submit", adminBatchAddBots);
-  $("#adminNewAccountChannel").addEventListener("change", toggleAdminAccountToken);
-  toggleAdminAccountToken();
+  $("#accountsNewChannel").addEventListener("change", toggleAccountsToken);
+  toggleAccountsToken();
+  $("#adminOpenChannels").addEventListener("click", openChannelsModal);
+  $("#adminOpenDispatch").addEventListener("click", () => {
+    $("#adminModal").hidden = true;
+    openDispatch();
+  });
+  for (const id of ["#adminOpenGroups", "#adminOpenGroupsFromDispatch"]) {
+    $(id)?.addEventListener("click", () => {
+      $("#adminModal").hidden = true;
+      openGroupsModal();
+    });
+  }
   $("#adminAccountConversations").addEventListener("change", event => {
     const select = event.target.closest("[data-admin-assign-conversation]");
     if (!select) return;

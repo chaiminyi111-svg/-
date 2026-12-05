@@ -708,10 +708,10 @@ textarea {
 .conversation-team {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  width: calc(100% - 32px);
   margin: 10px 16px 4px;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border: 1px solid var(--ui-line);
   border-radius: 8px;
   background: var(--ui-soft);
@@ -719,7 +719,30 @@ textarea {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: .4px;
+  cursor: pointer;
+  text-align: left;
 }
+
+.conversation-team:hover { background: var(--ui-soft-2, rgba(0, 0, 0, .06)); }
+
+.conversation-team-chevron {
+  display: inline-block;
+  font-size: 9px;
+  line-height: 1;
+  transition: transform .15s ease;
+  transform-origin: 50% 45%;
+}
+
+.conversation-team.collapsed .conversation-team-chevron { transform: rotate(-90deg); }
+
+.conversation-team-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-team-body[hidden] { display: none; }
 
 .conversation-team:first-child {
   margin-top: 2px;
@@ -3312,7 +3335,88 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* ---------- Admin console ---------- */
+.topbar-icons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.icon-ghost {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .75;
+}
+
+.icon-ghost:hover {
+  background: var(--ui-soft, rgba(0, 0, 0, .05));
+  opacity: 1;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--ui-line, rgba(0, 0, 0, .12));
+  opacity: .7;
+}
+
+.topbar-right .topbar-primary {
+  border-color: var(--ui-accent, #ff8a3d);
+  color: var(--ui-accent, #ff8a3d);
+  font-weight: 800;
+}
+
+.topbar-right .topbar-primary:hover {
+  background: var(--ui-accent-soft, rgba(255, 138, 61, .12));
+}
+
 .admin-card { width: min(1180px, 100%); }
+
+/* 管理控制台：左侧竖向导航 + 右侧内容 */
+.admin-shell {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.admin-nav {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 12px;
+  background: var(--ui-modal-soft, #f8fbfd);
+  position: sticky;
+  top: 8px;
+}
+
+.admin-nav .admin-tab {
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 9px;
+  width: 100%;
+}
+
+.admin-main { min-width: 0; }
+.admin-main .admin-tab-hint { margin: 0 0 10px; }
+
+@media (max-width: 860px) {
+  .admin-shell { grid-template-columns: 1fr; }
+  .admin-nav {
+    display: flex;
+    flex-wrap: wrap;
+    position: static;
+  }
+  .admin-nav .admin-tab { width: auto; }
+}
 .admin-tabs {
   display: flex;
   flex-wrap: wrap;

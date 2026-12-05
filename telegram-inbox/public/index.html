@@ -113,19 +113,19 @@
       <div class="topbar-right">
         <span id="connectionStatus" class="connection"><i></i><span>连接中</span></span>
         <span id="currentUser" class="current-user"></span>
-        <button id="appearanceBtn" class="ghost" type="button" title="切换界面风格">外观</button>
-        <button id="soundBtn" class="ghost" type="button" title="新消息提示音">声音</button>
+        <div class="topbar-icons">
+          <button id="appearanceBtn" class="icon-ghost" type="button" title="切换界面风格" aria-label="切换界面风格">🎨</button>
+          <button id="soundBtn" class="icon-ghost" type="button" title="新消息提示音" aria-label="新消息提示音">🔔</button>
+          <button id="passwordBtn" class="icon-ghost" type="button" title="修改密码" aria-label="修改密码">🔑</button>
+        </div>
+        <span class="topbar-divider" aria-hidden="true"></span>
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="ticketsBtn" class="ghost ticket-topbar-btn" type="button" hidden>工单<span id="ticketsBadge" class="ticket-badge" hidden>0</span></button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
-        <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
-        <button id="accountsBtn" class="ghost" type="button" hidden title="飞机号 / WS 号账号池">账号池</button>
-        <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
-        <button id="groupsBtn" class="ghost" type="button" hidden>分组</button>
-        <button id="dispatchBtn" class="ghost" type="button" hidden title="调配所有组的会话窗口">调配</button>
-        <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
+        <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
-        <button id="passwordBtn" class="ghost" type="button">修改密码</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
       </div>
     </header>
@@ -214,7 +214,7 @@
           <p>左侧集中展示 Telegram、WhatsApp 和渠道账号的会话。管理员可看到客户从哪个账号进来，并在面板直接分配客服。</p>
           <div id="setupHint" class="setup-hint" hidden>
             <strong>还没有配置消息渠道</strong>
-            <p>点击顶栏「渠道」，填写 Telegram 或 WhatsApp 凭据，保存后即可收发消息；也可以在 <code>.env</code> 中配置。</p>
+            <p>点顶栏「上号」挂账号，Bot Token / WhatsApp 凭据在「管理 → 账号与渠道 → 渠道配置」里填；也可以在 <code>.env</code> 中配置。</p>
           </div>
         </div>
 
@@ -316,7 +316,7 @@
               <span id="charCount">0 / 4096</span>
               <button id="sendBtn" class="primary" type="submit">发送</button>
             </div>
-            <div id="translateHint" class="composer-hint" hidden>Google 翻译未配置，管理员可在「渠道」中启用后自动识别语言并翻译。</div>
+            <div id="translateHint" class="composer-hint" hidden>Google 翻译未配置，管理员可在「管理 → 账号与渠道 → 渠道配置」里启用后自动识别语言并翻译。</div>
             <input id="fileInput" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.apk,.apks,.xapk" hidden>
           </form>
           <div id="composerHint" class="composer-hint">Enter 发送 · Shift + Enter 换行</div>
@@ -722,7 +722,7 @@
       <header class="modal-head">
         <div>
           <h3 id="channelsTitle">管理员渠道设置</h3>
-          <p>配置 Telegram、WhatsApp 凭据。个人号请在顶栏「账号池」中添加。保存后立即生效，无需重启。</p>
+          <p>这里只填密钥和参数；Bot、飞机号、WhatsApp、Snapchat、Facebook 账号都在顶栏「上号」里添加。保存后立即生效，无需重启。</p>
         </div>
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -862,7 +862,7 @@
         <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
       </div>
 
-      <p class="channel-note">Telegram Bot 统一在「管理 → 渠道账号」添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
+      <p class="channel-note">Bot 统一在顶栏「上号」里添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
 
       <div class="channel-divider"></div>
 
@@ -958,7 +958,7 @@
         <div id="whatsappWebError" class="form-error" hidden></div>
       </div>
 
-      <p class="channel-note">WhatsApp 个人号已迁移到「管理 → 渠道账号」，请在那里添加、扫码和管理多个账号。</p>
+      <p class="channel-note">WhatsApp 个人号统一在顶栏「上号」里添加、扫码和管理，可以挂多个账号。</p>
 
       <div class="channel-divider"></div>
 
@@ -1211,8 +1211,8 @@
     <div class="modal-card accounts-card" role="dialog" aria-modal="true" aria-labelledby="accountsTitle">
       <header class="modal-head">
         <div>
-          <h3 id="accountsTitle">账号池 · 飞机号 / WhatsApp</h3>
-          <p>三步：① 填名称添加 → ② 点「扫码登录」→ ③ 用手机 Telegram / WhatsApp 扫码。Telegram Bot 不在这里，去「管理 → 渠道与账号」加。</p>
+          <h3 id="accountsTitle">上号 · 账号池</h3>
+          <p>所有渠道都在这里上号：① 选类型填名称 → ② 添加 → ③ 按提示扫码，或上传登录状态。Bot 只要粘 Token，不用扫码。</p>
         </div>
         <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1225,6 +1225,7 @@
           <form id="accountsAddForm" class="admin-form">
             <label>账号类型
               <select id="accountsNewChannel">
+                <option value="telegram_bot">Telegram Bot（填 Token，不用扫码）</option>
                 <option value="telegram_user">Telegram 个人号（飞机号）</option>
                 <option value="whatsapp_web">WhatsApp 个人号（WS）</option>
                 <option value="snapchat">Snapchat 账号</option>
@@ -1232,7 +1233,10 @@
               </select>
             </label>
             <label>账号名称
-              <input id="accountsNewLabel" maxlength="60" placeholder="例如：飞机号 1 / WS 客服 1">
+              <input id="accountsNewLabel" maxlength="60" placeholder="例如：飞机号 1 / WS 客服 1（Bot 可留空）">
+            </label>
+            <label id="accountsNewTokenWrap" hidden>Bot Token
+              <input id="accountsNewToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">
             </label>
             <label>归属分组
               <select id="accountsNewGroup">
@@ -1242,7 +1246,20 @@
             <button class="primary" type="submit">添加账号</button>
             <div id="accountsAddMessage" class="form-error" hidden></div>
           </form>
-          <p class="channel-note">这里只管理个人号。Telegram Bot 仍在「管理 → 渠道账号」添加。二维码只显示在当前管理员页面。Snapchat 和 Facebook 没有二维码：先在本机执行 <code>npm run snapchat:login</code> 或 <code>npm run facebook:login</code> 生成 storage-state.json，再点账号上的「上传登录状态」。</p>
+
+          <details class="admin-advanced" id="accountsBatchWrap" hidden>
+            <summary>批量上 Bot（每行一个 Token）</summary>
+            <div class="admin-block">
+              <p class="channel-note">每行一个 BotFather Token，可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
+              <form id="adminBatchBotForm" class="admin-form batch-bot-form">
+                <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
+                <button class="primary" type="submit">批量添加并启动</button>
+                <div id="adminBatchBotMessage" class="batch-result" hidden></div>
+              </form>
+            </div>
+          </details>
+
+          <p class="channel-note">Bot 粘 Token 即上线；飞机号 / WhatsApp 添加后点「扫码登录」用手机扫；Snapchat 和 Facebook 没有二维码，先在本机执行 <code>npm run snapchat:login</code> 或 <code>npm run facebook:login</code> 生成 storage-state.json，再点「上传登录状态」。二维码只显示在当前管理员页面。</p>
         </section>
 
         <section class="accounts-list-wrap">
@@ -1287,22 +1304,25 @@
       <header class="modal-head">
         <div>
           <h3 id="adminTitle">管理员控制台</h3>
-          <p>上面选一项，下面只看这一项的内容。日常最常用的是「渠道与账号」。</p>
+          <p>左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。</p>
         </div>
         <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <div class="admin-tabs" role="tablist" aria-label="管理功能">
-        <button class="admin-tab active" type="button" data-admin-tab="channels">渠道与账号</button>
-        <button class="admin-tab" type="button" data-admin-tab="overview">运行状态</button>
-        <button class="admin-tab" type="button" data-admin-tab="employees">员工与分组</button>
-        <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
-        <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
-        <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
-      </div>
-      <p id="adminTabHint" class="admin-tab-hint"></p>
+      <div class="admin-shell">
+        <nav class="admin-nav" role="tablist" aria-label="管理功能">
+          <button class="admin-tab active" type="button" data-admin-tab="overview">运行概览</button>
+          <button class="admin-tab" type="button" data-admin-tab="channels">账号与渠道</button>
+          <button class="admin-tab" type="button" data-admin-tab="employees">员工与分组</button>
+          <button class="admin-tab" type="button" data-admin-tab="dispatch">会话调配</button>
+          <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
+          <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
+          <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
+        </nav>
 
-      <div class="admin-panels">
+        <div class="admin-main">
+          <p id="adminTabHint" class="admin-tab-hint"></p>
+          <div class="admin-panels">
         <section class="admin-panel" data-admin-panel="overview">
           <div class="admin-toolbar">
             <div>
@@ -1330,7 +1350,8 @@
               <h4>员工与分组</h4>
               <p>新建、重置密码、停用/启用、强制下线、删除账号，并查看当前接待会话。渠道账号由管理员统一管理。</p>
             </div>
-            <button id="adminOpenTeam" class="ghost" type="button">完整团队管理</button>
+            <button id="adminOpenTeam" class="ghost" type="button">团队管理</button>
+            <button id="adminOpenGroups" class="ghost" type="button">分组与管理员</button>
           </div>
           <div class="admin-table-wrap">
             <table class="admin-table">
@@ -1417,11 +1438,12 @@
         <section class="admin-panel" data-admin-panel="channels" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>渠道与账号</h4>
-              <p>这一页只看两件事：每个号在不在线、每个号进来了哪些客户。添加 / 扫码 / 退出账号在顶栏「账号池」。</p>
+              <h4>账号与渠道</h4>
+              <p>这一页只看：每个号在不在线、每个号进来了哪些客户。加号请去顶栏「上号」，渠道密钥在「渠道配置」里填。</p>
             </div>
             <div class="admin-toolbar-actions">
-              <button id="adminOpenPool" class="ghost" type="button">打开账号池</button>
+              <button id="adminOpenPool" class="primary" type="button">去上号</button>
+              <button id="adminOpenChannels" class="ghost" type="button">渠道配置</button>
               <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
             </div>
           </div>
@@ -1429,49 +1451,36 @@
           <div id="adminChannelSummary" class="admin-channel-summary"></div>
 
           <div class="admin-block">
-            <h4 class="admin-step-title"><span class="admin-step">①</span> 添加 Telegram Bot</h4>
-            <p class="channel-note">Bot 只需粘贴 @BotFather 给的 Token，粘贴即上线，不用扫码。飞机号和 WhatsApp 请去顶栏「账号池」添加。</p>
-            <form id="adminAddAccountForm" class="admin-form">
-              <div class="admin-form-grid">
-                <label>渠道
-                  <select id="adminNewAccountChannel">
-                    <option value="telegram_bot">Telegram Bot（填 Token）</option>
-                  </select>
-                </label>
-                <label>账号名称<input id="adminNewAccountLabel" maxlength="60" placeholder="例如：客服 Bot 1（可留空，自动用机器人用户名）"></label>
-              </div>
-              <label id="adminNewAccountTokenWrap">Bot Token
-                <input id="adminNewAccountToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">
-              </label>
-              <button class="primary" type="submit">添加 Bot</button>
-              <div id="adminAccountMessage" class="form-error" hidden></div>
-            </form>
-            <p class="channel-note">要挂飞机号（Telegram 个人号）或 WhatsApp 个人号？<button id="adminOpenPoolInline" class="link-button" type="button">去账号池扫码登录</button></p>
-          </div>
-
-          <details class="admin-advanced">
-            <summary>高级：一次批量添加多个 Bot</summary>
-            <div class="admin-block">
-              <p class="channel-note">每行一个 BotFather Token，可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
-              <form id="adminBatchBotForm" class="admin-form batch-bot-form">
-                <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
-                <button class="primary" type="submit">批量添加并启动</button>
-                <div id="adminBatchBotMessage" class="batch-result" hidden></div>
-              </form>
-            </div>
-          </details>
-
-          <div class="admin-block">
-            <h4 class="admin-step-title"><span class="admin-step">②</span> 每个号的状态</h4>
+            <h4 class="admin-step-title"><span class="admin-step">①</span> 每个号的状态</h4>
             <p class="channel-note">在线 = 正在收消息；待扫码 = 还没登录；掉线 = 需要重新扫码。</p>
             <div id="adminDiagnostics" class="admin-diag"></div>
             <div id="adminDiagnosticAccounts" class="admin-account-list"></div>
           </div>
 
           <div class="admin-block">
-            <h4 class="admin-step-title"><span class="admin-step">③</span> 每个号进来的客户</h4>
+            <h4 class="admin-step-title"><span class="admin-step">②</span> 每个号进来的客户</h4>
             <p class="channel-note">按账号分组列出客户会话，可以直接在这里选客服分配，不用回主界面找。</p>
             <div id="adminAccountConversations" class="admin-account-list"></div>
+          </div>
+        </section>
+
+        <section class="admin-panel" data-admin-panel="dispatch" hidden>
+          <div class="admin-toolbar">
+            <div>
+              <h4>会话调配</h4>
+              <p>跨组查看全部会话，批量指派给客服或收回成未分配。日常单个会话直接在聊天窗口右上角改「客服」即可。</p>
+            </div>
+            <div class="admin-toolbar-actions">
+              <button id="adminOpenDispatch" class="primary" type="button">打开调配面板</button>
+            </div>
+          </div>
+
+          <div class="admin-block">
+            <h4>分配规则在哪设</h4>
+            <p class="channel-note">新客户进来自动分给谁，由「员工与分组」里每个小组的接待规则决定；这里只做人工批量调整。</p>
+            <div class="admin-actions">
+              <button id="adminOpenGroupsFromDispatch" class="ghost" type="button">去设分组规则</button>
+            </div>
           </div>
         </section>
 
@@ -1588,6 +1597,8 @@
             <span>查看客户问题、处理记录和关联会话。</span>
           </div>
         </section>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1634,23 +1645,23 @@
         <h4>客服说明</h4>
         <ul>
           <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由管理员或管理员设置。</li>
-          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。</li>
+          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
           <li><b>回复</b>：Enter 发送，Shift + Enter 换行；支持附件、快捷回复；管理员开启翻译后会自动识别语言。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
           <li><b>状态流转</b>：待处理 → 跟进中 → 已关闭；关闭后不再占用接单名额。</li>
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
           <li><b>工单</b>：客户问题可以建工单跟进，工单里的回复会同步到关联会话。</li>
         </ul>
-        <p class="help-note">新消息没有声音：点顶栏「声音」选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
+        <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
       </section>
 
       <section id="helpLeader" class="help-section" hidden>
         <h4>管理员说明</h4>
         <ul>
-          <li><b>账号池</b>：挂本组的飞机号（Telegram 个人号）和 WhatsApp 个人号。添加后点「扫码登录」，用手机扫码；二维码只显示在你的页面，不会写进日志。</li>
-          <li><b>团队</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
+          <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Snapchat、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Snapchat / Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
+          <li><b>管理 → 员工与分组</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
           <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
-          <li><b>分组</b>：查看本组接单号、设置本组自动分配规则（策略、每人同时接待上限）。</li>
+          <li><b>分组与规则</b>：在「管理 → 员工与分组 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
         <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
@@ -1659,11 +1670,12 @@
       <section id="helpSuper" class="help-section" hidden>
         <h4>超级管理员说明</h4>
         <ul>
-          <li><b>账号池</b>：全部组的号都在这里，可以改归属分组；<b>渠道</b>里配置 Telegram Bot Token、WhatsApp Cloud API。</li>
+          <li><b>上号</b>（顶栏）：全部组的账号都在这里添加，可以改归属分组；Bot Token 也在这里填。</li>
+          <li><b>渠道配置</b>：在「管理 → 账号与渠道 → 渠道配置」里填 WhatsApp Cloud API、翻译、AI 等密钥。</li>
           <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
-          <li><b>团队</b>：跨组管理成员、授予管理员、删除账号、重置密码。</li>
-          <li><b>管理</b>：运行状态、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
-          <li><b>调配</b>：跨组查看全部会话并批量指派或收回。</li>
+          <li><b>团队</b>：「管理 → 员工与分组 → 团队管理」跨组管理成员、授予管理员、删除账号、重置密码。</li>
+          <li><b>管理</b>：左侧七项——运行概览、账号与渠道、员工与分组、会话调配、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
+          <li><b>会话调配</b>：在「管理 → 会话调配」里跨组查看全部会话并批量指派或收回。</li>
         </ul>
       </section>
     </div>
