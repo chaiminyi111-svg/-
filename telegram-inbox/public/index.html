@@ -120,7 +120,6 @@
         </div>
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="statsBtn" class="ghost" type="button">数据</button>
-        <button id="ticketsBtn" class="ghost ticket-topbar-btn" type="button" hidden>工单<span id="ticketsBadge" class="ticket-badge" hidden>0</span></button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
@@ -234,7 +233,6 @@
               </div>
             </div>
             <div class="chat-actions">
-              <button id="conversationTicketBtn" class="ghost" type="button" hidden>建工单</button>
               <button id="customerBtn" class="ghost" type="button">资料</button>
               <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
               <label class="select-label">
@@ -549,33 +547,6 @@
         <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束（关闭会话）后才会接到下一个。手动分配也受这个上限约束。已关闭会话不占名额。</p>
       </div>
 
-      <div class="team-auto">
-        <div class="section-label">工单自动派单</div>
-        <form id="ticketAssignmentForm" class="assignment-form ticket-assignment-form">
-          <label class="checkline">
-            <input id="ticketAutoAssignEnabled" type="checkbox">
-            新工单自动分配
-          </label>
-          <label>
-            分配策略
-            <select id="ticketAutoAssignStrategy">
-              <option value="least_open">当前未结工单最少</option>
-              <option value="round_robin">轮询</option>
-            </select>
-          </label>
-          <label>
-            每人未结工单上限
-            <input id="ticketAutoAssignMax" type="number" min="0" max="999" step="1" value="0">
-          </label>
-          <button class="primary" type="submit" id="ticketAssignmentSaveBtn">保存工单派单</button>
-          <label class="checkline ticket-escalate">
-            <input id="ticketEscalateOverdue" type="checkbox">
-            SLA 超时未处理自动转给管理员
-          </label>
-          <div id="ticketAssignmentError" class="form-error" hidden></div>
-        </form>
-        <p class="channel-note">工单自动分配只选择已启用的客服账号；上限填 0 表示不限制。已升级过的工单不会重复升级，客服重新打开后才会重新计算。</p>
-      </div>
     </div>
   </div>
 
@@ -1549,87 +1520,9 @@
     </div>
   </div>
 
-  <div id="ticketsModal" class="modal ticket-modal" hidden>
-    <div class="modal-card tickets-card" role="dialog" aria-modal="true" aria-labelledby="ticketsTitle">
-      <header class="tickets-head">
-        <div>
-          <h3 id="ticketsTitle">工单</h3>
-          <p>账号池客户问题统一跟进，回复会同步到关联会话。</p>
-        </div>
-        <div class="tickets-head-actions">
-          <button id="ticketNewBtn" class="primary" type="button">+ 新建工单</button>
-          <button id="ticketsClose" class="modal-close" type="button" aria-label="关闭">×</button>
-        </div>
-      </header>
-      <div class="tickets-layout">
-        <aside class="tickets-rail">
-          <div id="ticketViews" class="ticket-views"></div>
-          <div class="ticket-rail-label">分类</div>
-          <div id="ticketCategories" class="ticket-categories"></div>
-          <div id="ticketSlaSummary" class="ticket-sla-summary"></div>
-        </aside>
-        <section class="tickets-list-pane">
-          <div class="ticket-search">
-            <input id="ticketSearch" type="search" placeholder="搜索编号、标题、客户…" autocomplete="off">
-          </div>
-          <div id="ticketFilterChips" class="ticket-filter-chips"></div>
-          <div class="ticket-list-meta">
-            <span id="ticketListCount"></span>
-            <span class="ticket-list-meta-right">
-              <label id="ticketSelectAllWrap" class="ticket-select-all" hidden>
-                <input id="ticketSelectAll" type="checkbox">
-                全选
-              </label>
-              <span>按 SLA 紧急度排序</span>
-            </span>
-          </div>
-          <div id="ticketBulkBar" class="ticket-bulk-bar" hidden>
-            <span id="ticketSelectedCount">0 个已选</span>
-            <select id="ticketBulkAssignee" aria-label="批量负责人"></select>
-            <button id="ticketBulkAssign" class="primary" type="button">批量派单</button>
-            <button id="ticketBulkClear" class="ghost" type="button">取消</button>
-          </div>
-          <div id="ticketList" class="ticket-items"></div>
-        </section>
-        <section id="ticketDetail" class="tickets-detail">
-          <div class="ticket-empty">
-            <strong>选择左侧工单</strong>
-            <span>查看客户问题、处理记录和关联会话。</span>
-          </div>
-        </section>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 
-  <div id="ticketCreateModal" class="modal ticket-create-modal" hidden>
-    <div class="modal-card ticket-create-card" role="dialog" aria-modal="true" aria-labelledby="ticketCreateTitleText">
-      <header class="modal-head">
-        <div>
-          <h3 id="ticketCreateTitleText">新建工单</h3>
-          <p id="ticketCreateSubtitle">把需要跟进的问题记录成工单。</p>
-        </div>
-        <button id="ticketCreateClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
-      <form id="ticketCreateForm" class="ticket-create-form">
-        <label>标题<input id="ticketCreateTitle" maxlength="160" placeholder="例如：客户付款成功但未开通会员" required></label>
-        <label>客户问题<textarea id="ticketCreateDescription" maxlength="5000" placeholder="描述客户遇到的问题、已尝试的处理方式…"></textarea></label>
-        <div class="ticket-form-row">
-          <label>优先级<select id="ticketCreatePriority"><option value="p2">P2 普通</option><option value="p1">P1 高</option><option value="p0">P0 紧急</option><option value="p3">P3 低</option></select></label>
-          <label>分类<select id="ticketCreateCategory"><option value="general">其他</option><option value="consult">咨询</option><option value="bug">故障</option><option value="billing">退款 / 售后</option><option value="complaint">投诉</option><option value="feature">功能请求</option></select></label>
-        </div>
-        <label id="ticketCreateAssigneeWrap">负责人<select id="ticketCreateAssignee"></select></label>
-        <div id="ticketCreateContext" class="ticket-create-context" hidden></div>
-        <input id="ticketCreateConversationId" type="hidden">
-        <div id="ticketCreateError" class="form-error" hidden></div>
-        <div class="ticket-create-actions">
-          <button id="ticketCreateCancel" class="ghost" type="button">取消</button>
-          <button class="primary" type="submit">创建工单</button>
-        </div>
-      </form>
-    </div>
-  </div>
 
   <div id="helpModal" class="modal" hidden>
     <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
@@ -1650,7 +1543,6 @@
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
           <li><b>状态流转</b>：待处理 → 跟进中 → 已关闭；关闭后不再占用接单名额。</li>
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
-          <li><b>工单</b>：客户问题可以建工单跟进，工单里的回复会同步到关联会话。</li>
         </ul>
         <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
       </section>
@@ -1693,6 +1585,5 @@
   </div>
 
   <script src="/app.js"></script>
-  <script src="/tickets.js"></script>
 </body>
 </html>

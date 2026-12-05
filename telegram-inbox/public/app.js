@@ -161,22 +161,6 @@ const state = {
   supportHotspotDrag: null,
   supportImageDirty: false,
   shareCards: [],
-  ticketAssignment: null,
-  tickets: {
-    items: [],
-    total: 0,
-    counts: {},
-    summary: null,
-    activeId: null,
-    active: null,
-    events: [],
-    assignees: [],
-    selectedIds: [],
-    filters: { view: "mine", status: "all", priority: "all", category: "all", q: "" },
-    composerMode: "reply",
-    loading: false,
-    searchTimer: null
-  },
   eventSource: null,
   sseConnected: false,
   fallbackTimer: null,
@@ -328,8 +312,7 @@ async function enterInbox() {
     loadAiPreferences(),
     loadConversations(),
     loadSidebarStats(),
-    loadLeadStats(),
-    loadTicketSummary()
+    loadLeadStats()
   ]);
   connectRealtime();
   startFallbackPolling();
@@ -377,7 +360,6 @@ function showInbox() {
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
   $("#accountsBtn").hidden = !isAdminUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
-  $("#ticketsBtn").hidden = state.me.role === "viewer";
   $("#passwordBtn").hidden = false;
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
@@ -458,18 +440,7 @@ function showLogin() {
   state.filters = { scope: "all", status: "open", q: "" };
   state.aiSuggestion = null;
   state.aiPrefs = null;
-  clearTimeout(state.tickets.searchTimer);
-  state.tickets.items = [];
-  state.tickets.total = 0;
-  state.tickets.counts = {};
   updateTaskbarBadge(0);
-  state.tickets.summary = null;
-  state.tickets.activeId = null;
-  state.tickets.active = null;
-  state.tickets.events = [];
-  state.tickets.assignees = [];
-  state.tickets.filters = { view: "mine", status: "all", priority: "all", category: "all", q: "" };
-  state.tickets.composerMode = "reply";
   state.sending = false;
   state.uploading = false;
   document.body.classList.remove("mobile-chat-open");
@@ -702,14 +673,6 @@ function buildConversationItem(conversation) {
   status.textContent = statusLabel(conversation.status);
   meta.appendChild(status);
 
-  if (conversation.openTicketCount) {
-    const ticketChip = document.createElement("span");
-    ticketChip.className = "ticket-chat-chip";
-    ticketChip.textContent = conversation.latestTicketNo || "工单";
-    ticketChip.title = `${conversation.openTicketCount} 个未关闭工单`;
-    meta.appendChild(ticketChip);
-  }
-
   const tags = Array.isArray(conversation.tags) ? conversation.tags : [];
   for (const tag of tags.slice(0, 2)) {
     const chip = document.createElement("span");
@@ -797,7 +760,38 @@ function renderConversationTeamHead(team, items, collapsed) {
   return head;
 }
 
+// 合并同一帧内的多次重绘；后台标签页 rAF 会被暂停，用定时器兜底
+function scheduleFrame(callback, delay = 0) {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    callback();
+  };
+  if (delay > 0) {
+    setTimeout(run, delay);
+    return;
+  }
+  requestAnimationFrame(run);
+  setTimeout(run, 120);
+}
+
+let listRenderQueued = false;
+let listRenderedAt = 0;
+
+// 消息密集时最多 5 次/秒重绘左侧列表，避免每个事件都重建 50 个节点
 function renderConversationList() {
+  if (listRenderQueued) return;
+  listRenderQueued = true;
+  const delay = Math.max(0, 200 - (Date.now() - listRenderedAt));
+  scheduleFrame(() => {
+    listRenderQueued = false;
+    listRenderedAt = Date.now();
+    renderConversationListNow();
+  }, delay);
+}
+
+function renderConversationListNow() {
   const list = $("#conversationList");
   list.replaceChildren();
 
@@ -1050,7 +1044,22 @@ async function loadMoreMessages() {
   }
 }
 
+let messagesRenderQueued = false;
+let messagesPendingScroll = false;
+
 function renderMessages(options = {}) {
+  if (options.scrollToBottom) messagesPendingScroll = true;
+  if (messagesRenderQueued) return;
+  messagesRenderQueued = true;
+  scheduleFrame(() => {
+    messagesRenderQueued = false;
+    const scrollToBottom = messagesPendingScroll;
+    messagesPendingScroll = false;
+    renderMessagesNow({ scrollToBottom });
+  });
+}
+
+function renderMessagesNow(options = {}) {
   const list = $("#messageList");
   if (!list) return;
 
@@ -1434,16 +1443,6 @@ function renderChatHeader() {
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
   $("#deleteConversationBtn").hidden = !isAdminUser();
-  const ticketBtn = $("#conversationTicketBtn");
-  if (ticketBtn) {
-    ticketBtn.hidden = state.me?.role === "viewer";
-    ticketBtn.dataset.ticketId = conversation.latestTicketId ? String(conversation.latestTicketId) : "";
-    ticketBtn.textContent = conversation.latestTicketId
-      ? `工单 ${conversation.latestTicketNo || ""}`.trim()
-      : "建工单";
-    ticketBtn.title = conversation.latestTicketId ? "打开关联工单" : "从当前会话创建工单";
-  }
-
   $("#statusSelect").value = conversation.status;
   renderAssigneeOptions(conversation);
   renderReplyLanguageOptions(conversation);
@@ -1719,7 +1718,6 @@ function startFallbackPolling() {
   state.fallbackTimer = setInterval(() => {
     if (state.sseConnected) return;
     loadConversations({ silent: true });
-    loadTicketSummary();
     if (state.activeId) refreshActiveThread();
   }, 10000);
 }
@@ -1922,23 +1920,6 @@ function handleRealtime(event) {
     return;
   }
 
-  if (event.type.startsWith("ticket.")) {
-    loadTicketSummary();
-    loadConversations({ silent: true });
-    if (!$("#ticketsModal").hidden) {
-      loadTickets({ silent: true });
-      if (event.type === "ticket.removed" && state.tickets.activeId === event.ticketId) {
-        state.tickets.activeId = null;
-        state.tickets.active = null;
-        state.tickets.events = [];
-        renderTicketDetail();
-      } else if (event.ticket?.id === state.tickets.activeId) {
-        loadTicket(event.ticket.id);
-      }
-    }
-    return;
-  }
-
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
     forgetThread(event.conversationId);
@@ -2002,9 +1983,8 @@ function handleRealtime(event) {
       if (document.visibilityState === "visible") markRead(state.activeId, { silent: true });
     }
     renderConversationList();
-    if (state.active) renderChatHeader();
+    scheduleChatHeader();
     scheduleSidebarStats();
-    scheduleRefresh();
     return;
   }
 
@@ -2044,6 +2024,23 @@ function handleRealtime(event) {
     if (state.activeId === event.conversationId) renderChatHeader();
     scheduleSidebarStats();
   }
+}
+
+let headerRenderKey = "";
+
+function scheduleChatHeader() {
+  const conversation = state.active;
+  if (!conversation) return;
+  const key = [
+    conversation.id,
+    conversation.unreadCount,
+    conversation.status,
+    conversation.assigneeId || conversation.assigneeName || "",
+    conversation.accountId || ""
+  ].join("|");
+  if (key === headerRenderKey) return;
+  headerRenderKey = key;
+  scheduleFrame(() => renderChatHeader());
 }
 
 function upsertMessage(message) {
@@ -5110,17 +5107,10 @@ async function openTeamModal() {
   $("#teamModal").hidden = false;
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
-  setChannelError("ticketAssignmentError", "");
-  const ticketBox = $("#ticketAssignmentForm");
-  if (ticketBox) ticketBox.closest(".team-auto")?.toggleAttribute("hidden", !isSuperAdminUser());
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
   if (adminOption) adminOption.disabled = !isSuperAdminUser();
   renderTeamPlan();
-  await Promise.all([
-    loadTeamUsers(),
-    loadAssignmentSettings(),
-    isSuperAdminUser() ? loadTicketAssignmentSettings() : Promise.resolve()
-  ]);
+  await Promise.all([loadTeamUsers(), loadAssignmentSettings()]);
 }
 
 async function loadAssignmentSettings() {
@@ -5140,51 +5130,6 @@ function renderAssignmentSettings(settings) {
   $("#autoAssignEnabled").checked = Boolean(state.assignment.enabled);
   $("#autoAssignStrategy").value = state.assignment.strategy || "least_active";
   $("#autoAssignMax").value = Number(state.assignment.maxActive || 1);
-}
-
-async function loadTicketAssignmentSettings() {
-  try {
-    const data = await api("/api/admin/ticket-assignment");
-    state.ticketAssignment = data.assignment;
-    renderTicketAssignmentSettings(data.assignment);
-  } catch (error) {
-    setChannelError("ticketAssignmentError", error.message);
-  }
-}
-
-function renderTicketAssignmentSettings(settings) {
-  const value = settings || {};
-  $("#ticketAutoAssignEnabled").checked = Boolean(value.enabled);
-  $("#ticketAutoAssignStrategy").value = value.strategy || "least_open";
-  $("#ticketAutoAssignMax").value = Number(value.maxOpen || 0);
-  $("#ticketEscalateOverdue").checked = Boolean(value.escalateOverdue);
-}
-
-async function saveTicketAssignmentSettings(event) {
-  event.preventDefault();
-  const button = $("#ticketAssignmentSaveBtn");
-  button.disabled = true;
-  button.textContent = "保存中…";
-  setChannelError("ticketAssignmentError", "");
-  try {
-    const data = await api("/api/admin/ticket-assignment", {
-      method: "POST",
-      body: {
-        enabled: $("#ticketAutoAssignEnabled").checked,
-        strategy: $("#ticketAutoAssignStrategy").value,
-        maxOpen: Number($("#ticketAutoAssignMax").value) || 0,
-        escalateOverdue: $("#ticketEscalateOverdue").checked
-      }
-    });
-    state.ticketAssignment = data.assignment;
-    renderTicketAssignmentSettings(data.assignment);
-    showToast("工单派单设置已保存", "success");
-  } catch (error) {
-    setChannelError("ticketAssignmentError", error.message);
-  } finally {
-    button.disabled = false;
-    button.textContent = "保存工单派单";
-  }
 }
 
 function assignmentScopeGroupId() {
@@ -5311,14 +5256,12 @@ async function updateTeamUser(id, payload) {
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
       $("#accountsBtn").hidden = !isAdminUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
-      $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
         $("#accountsModal").hidden = true;
         $("#teamModal").hidden = true;
         $("#adminModal").hidden = true;
       }
-      if (state.me.role === "viewer") $("#ticketsModal").hidden = true;
       if (state.me.role === "viewer") {
         showToast("成员已更新", "success");
         await enterInbox();
@@ -5921,8 +5864,6 @@ async function deleteUserAccount(user) {
     if (result.unassignedTickets) details.push(`释放 ${result.unassignedTickets} 个工单`);
     showToast(`已删除 @${user.username}${details.length ? "，" + details.join("，") : ""}`, "success");
     await Promise.all([loadAdminUsers(), loadTeamUsers()]);
-    state.tickets.assignees = [];
-    if (state.tickets.activeId) await loadTicketAssignees();
     await loadConversations({ silent: true });
   } catch (error) {
     showToast(error.message, "error");
@@ -6924,33 +6865,6 @@ function bindEvents() {
   $("#viewerExport").addEventListener("click", exportStatsCsv);
   $("#statsRange").addEventListener("change", loadStats);
 
-  $("#ticketsBtn").addEventListener("click", () => openTickets());
-  $("#ticketsClose").addEventListener("click", () => { $("#ticketsModal").hidden = true; });
-  $("#ticketNewBtn").addEventListener("click", () => openTicketCreate(null));
-  $("#conversationTicketBtn").addEventListener("click", () => {
-    const id = Number($("#conversationTicketBtn").dataset.ticketId || 0);
-    if (id) openTickets({ ticketId: id });
-    else if (state.active) openTicketCreate(state.active);
-  });
-  $("#ticketSearch").addEventListener("input", event => {
-    state.tickets.filters.q = event.target.value.trim();
-    clearTimeout(state.tickets.searchTimer);
-    state.tickets.searchTimer = setTimeout(() => loadTickets({ selectFirst: !state.tickets.activeId }), 260);
-  });
-  $("#ticketSelectAll").addEventListener("change", event => {
-    state.tickets.selectedIds = event.target.checked
-      ? state.tickets.items.map(ticket => ticket.id)
-      : [];
-    renderTicketList();
-  });
-  $("#ticketBulkAssign").addEventListener("click", batchAssignTickets);
-  $("#ticketBulkClear").addEventListener("click", () => {
-    state.tickets.selectedIds = [];
-    renderTicketList();
-  });
-  $("#ticketCreateClose").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
-  $("#ticketCreateCancel").addEventListener("click", () => { $("#ticketCreateModal").hidden = true; });
-  $("#ticketCreateForm").addEventListener("submit", submitTicketCreate);
 
   $("#appearanceBtn").addEventListener("click", openAppearanceModal);
   $("#viewerAppearanceBtn").addEventListener("click", openAppearanceModal);
@@ -7120,7 +7034,6 @@ function bindEvents() {
     adminSubmitAccountPassword(Number(form.dataset.adminPasswordForm), password);
   });
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
-  $("#ticketAssignmentForm").addEventListener("submit", saveTicketAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
 
   $("#helpBtn").addEventListener("click", openHelpModal);
