@@ -1515,7 +1515,7 @@ function renderChatHeader() {
   const markUnreadBtn = $("#markUnreadBtn");
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
-  $("#deleteConversationBtn").hidden = !isAdminUser();
+  $("#deleteConversationBtn").hidden = !isSuperAdminUser();
   $("#statusSelect").value = conversation.status;
   renderAssigneeOptions(conversation);
   renderReplyLanguageOptions(conversation);

@@ -874,3 +874,69 @@ test("a conversation on a group's account inherits the group and auto-assigns to
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("only the super admin can delete a conversation", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "A 组" }
+  });
+  const groupId = group.data.group.id;
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "leaderA", password: "leaderA-pass" }
+  });
+  const leaderCookie = leader.cookie;
+
+  const now = new Date().toISOString();
+  const ownConversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, group_id, created_at, updated_at, last_message_at)
+     VALUES ('leader-own-chat', 'telegram', 'private', '本组客户', 'closed', ?, ?, ?, ?)`
+  ).run(groupId, now, now, now).lastInsertRowid);
+  const foreignGroup = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "B 组" }
+  });
+  const foreignConversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, group_id, created_at, updated_at, last_message_at)
+     VALUES ('leader-foreign-chat', 'telegram', 'private', '他组客户', 'closed', ?, ?, ?, ?)`
+  ).run(foreignGroup.data.group.id, now, now, now).lastInsertRowid);
+
+  const deleteOwn = await request(ctx.base, `/api/conversations/${ownConversationId}`, {
+    method: "DELETE",
+    cookie: leaderCookie
+  });
+  assert.equal(deleteOwn.response.status, 403);
+  const deleteForeign = await request(ctx.base, `/api/conversations/${foreignConversationId}`, {
+    method: "DELETE",
+    cookie: leaderCookie
+  });
+  assert.equal(deleteForeign.response.status, 403);
+  assert.ok(
+    ctx.db.prepare("SELECT id FROM conversations WHERE id = ?").get(ownConversationId),
+    "组长删除被拒后会话必须还在"
+  );
+
+  const closeInstead = await request(ctx.base, `/api/conversations/${ownConversationId}`, {
+    method: "PATCH",
+    cookie: leaderCookie,
+    body: { status: "closed" }
+  });
+  assert.equal(closeInstead.response.status, 200);
+
+  const deleteByRoot = await request(ctx.base, `/api/conversations/${ownConversationId}`, {
+    method: "DELETE",
+    cookie: rootCookie
+  });
+  assert.equal(deleteByRoot.response.status, 200);
+  assert.equal(ctx.db.prepare("SELECT id FROM conversations WHERE id = ?").get(ownConversationId), undefined);
+});

@@ -2176,7 +2176,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ conversation: toConversationSummary(conversation) });
   });
 
-  app.delete("/api/conversations/:id", requireAdmin, (req, res) => {
+  // 会话是物理删除，消息级联清空且统计按明细实时计算，删了历史就改不回来，只留给超管。
+  app.delete("/api/conversations/:id", requireSuperAdmin, (req, res) => {
     const id = parseId(req.params.id);
     const conversation = id ? getConversationById(db, id) : null;
     if (!conversation) return jsonError(res, 404, "会话不存在");

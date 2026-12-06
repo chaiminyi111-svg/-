@@ -249,7 +249,7 @@
                 <select id="assigneeSelect"></select>
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
-              <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅管理员可删除会话" hidden>删除会话</button>
+              <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
             </div>
           </header>
 
@@ -1609,7 +1609,7 @@
           <li><b>分组与规则</b>：在「管理 → 员工与分组 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
-        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
+        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时把状态改成「已关闭」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
       </section>
 
       <section id="helpSuper" class="help-section" hidden>
