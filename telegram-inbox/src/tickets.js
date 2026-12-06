@@ -70,12 +70,14 @@ const TICKET_SELECT = `
          a.label AS account_label,
          a.display_name AS account_display_name,
          a.channel AS account_channel,
-         cb.display_name AS created_by_name
+         cb.display_name AS created_by_name,
+         g.name AS group_name
   FROM tickets t
   LEFT JOIN users u ON u.id = t.assignee_id
   LEFT JOIN conversations c ON c.id = t.conversation_id
   LEFT JOIN channel_accounts a ON a.id = t.account_id
   LEFT JOIN users cb ON cb.id = t.created_by
+  LEFT JOIN groups g ON g.id = t.group_id
 `;
 
 function addMinutes(iso, minutes) {
@@ -127,6 +129,8 @@ function toTicket(row) {
     category: row.category || "general",
     requesterName: row.requester_name || "",
     requesterHandle: row.requester_handle || "",
+    groupId: row.group_id === null || row.group_id === undefined ? null : Number(row.group_id),
+    groupName: row.group_name || "",
     conversationId: row.conversation_id || null,
     conversationTitle: row.conversation_title || "",
     conversationChannel: row.conversation_channel || "",
@@ -184,18 +188,37 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     return db.prepare(`${TICKET_SELECT} WHERE t.id = ?`).get(id);
   }
 
+  // 工单跟会话一样按组隔离：超管看全部，组长看本组，客服看本组里自己的和未分配的。
+  // 没有分组的人只看 group_id 为空的平台工单，绝不能把 null 当成「不过滤」。
+  function userGroupId(user) {
+    return user?.groupId ? Number(user.groupId) : null;
+  }
+
+  function groupFilter(user, alias = "t") {
+    const groupId = userGroupId(user);
+    return groupId === null
+      ? { sql: `${alias}.group_id IS NULL`, params: [] }
+      : { sql: `${alias}.group_id = ?`, params: [groupId] };
+  }
+
+  function sameGroup(user, row) {
+    if (user.role === "super_admin") return true;
+    const groupId = userGroupId(user);
+    if (groupId === null) return row.group_id === null || row.group_id === undefined;
+    return Number(row.group_id) === groupId;
+  }
+
   function canView(user, row) {
     if (!user || !row) return false;
-    if (user.role === "admin" || user.role === "super_admin") return true;
+    if (user.role === "super_admin") return true;
+    if (user.role === "admin") return sameGroup(user, row);
     if (user.role !== "agent") return false;
+    if (!sameGroup(user, row)) return false;
     return row.assignee_id === null || row.assignee_id === user.id;
   }
 
   function canEdit(user, row) {
-    if (!user || !row) return false;
-    if (user.role === "admin" || user.role === "super_admin") return true;
-    if (user.role !== "agent") return false;
-    return row.assignee_id === null || row.assignee_id === user.id;
+    return canView(user, row);
   }
 
   function requireTicket(user, id, options = {}) {
@@ -206,15 +229,20 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     return row;
   }
 
-  function validateAssignee(id) {
+  function validateAssignee(id, groupId = null) {
     if (id === null || id === undefined || id === "") return null;
     const value = Number.parseInt(id, 10);
     if (!Number.isFinite(value) || value <= 0) throw new TicketError("负责人 ID 不合法");
     const user = db.prepare(
-      "SELECT id, active, role FROM users WHERE id = ?"
+      "SELECT id, active, role, group_id FROM users WHERE id = ?"
     ).get(value);
     if (!user || !user.active || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("负责人不存在、已停用或不是客服账号");
+    }
+    const target = user.group_id === null || user.group_id === undefined ? null : Number(user.group_id);
+    const ticketGroup = groupId === null || groupId === undefined ? null : Number(groupId);
+    if (target !== ticketGroup) {
+      throw new TicketError("只能把工单派给本组的客服", "FORBIDDEN");
     }
     return user.id;
   }
@@ -233,18 +261,20 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     if (!Array.isArray(value)) return [];
     return parseTags(value).slice(0, 8);
   }
-  function chooseAutoAssignee() {
+  function chooseAutoAssignee(groupId = null) {
     const settings = readTicketAssignmentSettings(db);
     if (!settings.enabled) return null;
     const open = OPEN_STATUSES.map(status => `'${status}'`).join(", ");
+    const group = groupId === null || groupId === undefined ? null : Number(groupId);
     const agents = db.prepare(
       `SELECT u.id, u.display_name,
               (SELECT COUNT(*) FROM tickets t
                WHERE t.assignee_id = u.id AND t.status IN (${open})) AS open_count
        FROM users u
        WHERE u.active = 1 AND u.role = 'agent'
+         AND ${group === null ? "u.group_id IS NULL" : "u.group_id = ?"}
        ORDER BY u.id ASC`
-    ).all().map(row => ({
+    ).all(...(group === null ? [] : [group])).map(row => ({
       id: Number(row.id),
       displayName: row.display_name,
       openCount: Number(row.open_count || 0)
@@ -288,9 +318,17 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   }
 
   function scopedWhere(user, alias = "t") {
-    if (user.role === "admin" || user.role === "super_admin") return { sql: "1 = 1", params: [] };
+    if (!user) throw new TicketError("没有权限访问工单", "FORBIDDEN");
+    if (user.role === "super_admin") return { sql: "1 = 1", params: [] };
+    const group = groupFilter(user, alias);
+    if (user.role === "admin") {
+      return group;
+    }
     if (user.role === "agent") {
-      return { sql: `(${alias}.assignee_id = ? OR ${alias}.assignee_id IS NULL)`, params: [user.id] };
+      return {
+        sql: `${group.sql} AND (${alias}.assignee_id = ? OR ${alias}.assignee_id IS NULL)`,
+        params: [...group.params, user.id]
+      };
     }
     throw new TicketError("没有权限访问工单", "FORBIDDEN");
   }
@@ -306,7 +344,9 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const open = OPEN_STATUSES.map(status => `'${status}'`).join(", ");
     return {
       all: countTickets(user),
-      mine: Number(db.prepare("SELECT COUNT(*) AS c FROM tickets WHERE assignee_id = ?").get(user.id).c || 0),
+      mine: Number(db.prepare(
+        `SELECT COUNT(*) AS c FROM tickets t WHERE t.assignee_id = ? AND ${scopedWhere(user).sql}`
+      ).get(user.id, ...scopedWhere(user).params).c || 0),
       unassigned: countTickets(user, "t.assignee_id IS NULL"),
       open: countTickets(user, `t.status IN (${open})`),
       overdue: countTickets(
@@ -422,7 +462,15 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
       if (!["admin", "super_admin"].includes(user.role) && conversation.assignee_id !== user.id) {
         throw new TicketError("只能从分配给自己的会话创建工单", "FORBIDDEN");
       }
+      if (user.role !== "super_admin" && !sameGroup(user, conversation)) {
+        throw new TicketError("只能从本组的会话创建工单", "FORBIDDEN");
+      }
     }
+
+    // 工单跟着会话的组走；没有会话就跟着创建人走；都没有就是平台级（只有超管看得到）。
+    const groupId = conversation
+      ? (conversation.group_id === null || conversation.group_id === undefined ? null : Number(conversation.group_id))
+      : userGroupId(user);
 
     let title = String(input.title || "").trim();
     if (!title && conversation) title = `${conversation.title} · 客服工单`;
@@ -442,7 +490,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     const hasAssigneeInput = Object.prototype.hasOwnProperty.call(input, "assigneeId") && !autoRequested;
     let assigneeId = null;
     if (hasAssigneeInput && input.assigneeId !== null && input.assigneeId !== "") {
-      assigneeId = validateAssignee(input.assigneeId);
+      assigneeId = validateAssignee(input.assigneeId, groupId);
       if (!["admin", "super_admin"].includes(user.role) && assigneeId !== user.id) {
         throw new TicketError("客服只能把工单分配给自己", "FORBIDDEN");
       }
@@ -452,7 +500,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
 
     let autoAssignee = null;
     if (!assigneeId && !hasAssigneeInput) {
-      autoAssignee = chooseAutoAssignee();
+      autoAssignee = chooseAutoAssignee(groupId);
       if (autoAssignee) assigneeId = autoAssignee.id;
     }
 
@@ -466,8 +514,8 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
         `INSERT INTO tickets
            (ticket_no, title, description, status, priority, category,
             requester_name, requester_handle, conversation_id, account_id, assignee_id,
-            created_by, first_response_due_at, resolution_due_at, tags_json, created_at, updated_at)
-         VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            created_by, group_id, first_response_due_at, resolution_due_at, tags_json, created_at, updated_at)
+         VALUES (?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         ticketNo,
         title,
@@ -480,6 +528,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
         conversation ? conversation.account_id : null,
         assigneeId,
         user.id,
+        groupId,
         due.firstResponseDueAt,
         due.resolutionDueAt,
         JSON.stringify(tags),
@@ -569,7 +618,7 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     if (Object.prototype.hasOwnProperty.call(body, "assigneeId")) {
       let assigneeId = null;
       if (body.assigneeId !== null && body.assigneeId !== "") {
-        assigneeId = validateAssignee(body.assigneeId);
+        assigneeId = validateAssignee(body.assigneeId, row.group_id);
         if (!["admin", "super_admin"].includes(user.role) && assigneeId !== user.id) {
           throw new TicketError("客服只能把工单分配给自己", "FORBIDDEN");
         }
@@ -737,10 +786,22 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
       .filter(id => Number.isFinite(id) && id > 0)
       .slice(0, 100);
     if (!ids.length) throw new TicketError("请选择要派单的工单");
-    const targetId = assigneeId === null || assigneeId === undefined || assigneeId === ""
-      ? null : validateAssignee(assigneeId);
     const placeholders = ids.map(() => "?").join(",");
-    const rows = db.prepare(`SELECT * FROM tickets WHERE id IN (${placeholders})`).all(...ids);
+    const scope = scopedWhere(user);
+    const rows = db.prepare(
+      `SELECT t.* FROM tickets t WHERE t.id IN (${placeholders}) AND ${scope.sql}`
+    ).all(...ids, ...scope.params);
+    if (rows.length !== ids.length) {
+      throw new TicketError("只能给本组的工单派单", "FORBIDDEN");
+    }
+    const groupIds = [...new Set(rows.map(row =>
+      row.group_id === null || row.group_id === undefined ? null : Number(row.group_id)
+    ))];
+    if (groupIds.length > 1) {
+      throw new TicketError("一次只能给同一组的工单派单");
+    }
+    const targetId = assigneeId === null || assigneeId === undefined || assigneeId === ""
+      ? null : validateAssignee(assigneeId, groupIds[0] ?? null);
     const now = nowIso();
     const changed = [];
     withTransaction(db, () => {
@@ -766,10 +827,19 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   function escalateOverdue() {
     const settings = readTicketAssignmentSettings(db);
     if (!settings.escalateOverdue) return { count: 0, ticketIds: [] };
-    const admin = db.prepare(
-      "SELECT id, display_name FROM users WHERE role IN ('admin', 'super_admin') AND active = 1 ORDER BY id ASC LIMIT 1"
+    const superAdmin = db.prepare(
+      "SELECT id, display_name FROM users WHERE role = 'super_admin' AND active = 1 ORDER BY id ASC LIMIT 1"
     ).get();
-    if (!admin) return { count: 0, ticketIds: [] };
+    const groupLeaderStmt = db.prepare(
+      "SELECT id, display_name FROM users WHERE role = 'admin' AND active = 1 AND group_id IS ? ORDER BY id ASC LIMIT 1"
+    );
+    // 超时工单升级给本组组长；组里没有组长（或平台工单）才退给超管。
+    const leaderFor = groupId => (groupId === null || groupId === undefined
+      ? null
+      : groupLeaderStmt.get(Number(groupId)) || null);
+    if (!superAdmin && !db.prepare("SELECT 1 FROM users WHERE role = 'admin' AND active = 1 LIMIT 1").get()) {
+      return { count: 0, ticketIds: [] };
+    }
     const now = nowIso();
     const rows = db.prepare(
       `SELECT t.*
@@ -787,24 +857,23 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
         "UPDATE tickets SET assignee_id = ?, escalated_at = ?, updated_at = ? WHERE id = ? AND escalated_at IS NULL"
       );
       for (const row of rows) {
-        if (!Number(update.run(admin.id, now, now, row.id).changes)) continue;
+        const target = leaderFor(row.group_id) || superAdmin;
+        if (!target) continue;
+        if (!Number(update.run(target.id, now, now, row.id).changes)) continue;
         addEvent(
           row.id,
           null,
           "escalated",
           row.assignee_id,
-          admin.id,
-          `SLA 超时，自动升级给 ${admin.display_name || "管理员"}`,
+          target.id,
+          `SLA 超时，自动升级给 ${target.display_name || "管理员"}`,
           now
         );
         changed.push(row.id);
       }
     });
     if (changed.length) {
-      audit(db, null, "ticket.escalated", "ticket", null, JSON.stringify({
-        assigneeId: admin.id,
-        ticketIds: changed
-      }));
+      audit(db, null, "ticket.escalated", "ticket", null, JSON.stringify({ ticketIds: changed }));
     }
     for (const id of changed) {
       const ticket = toTicket(ticketRow(id));
@@ -817,12 +886,15 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
     if (!user || !["admin", "super_admin", "agent"].includes(user.role)) {
       throw new TicketError("没有权限查看负责人列表", "FORBIDDEN");
     }
+    const groupId = userGroupId(user);
+    const scoped = user.role !== "super_admin";
     return db.prepare(
       `SELECT id, username, display_name, role
        FROM users
        WHERE active = 1 AND role IN ('admin', 'agent')
+         ${scoped ? (groupId === null ? "AND group_id IS NULL" : "AND group_id = ?") : ""}
        ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, display_name ASC`
-    ).all().map(row => ({
+    ).all(...(scoped && groupId !== null ? [groupId] : [])).map(row => ({
       id: row.id,
       username: row.username,
       displayName: row.display_name,
@@ -833,7 +905,10 @@ function createTicketsService({ db, config = {}, logger, broadcaster, sendReply 
   function listForConversation(user, conversationId) {
     const conversation = db.prepare("SELECT * FROM conversations WHERE id = ?").get(conversationId);
     if (!conversation) throw new TicketError("会话不存在", "NOT_FOUND");
-    if (user.role !== "admin" && conversation.assignee_id !== user.id) {
+    if (!["admin", "super_admin"].includes(user.role) && conversation.assignee_id !== user.id) {
+      throw new TicketError("没有权限访问这个会话的工单", "FORBIDDEN");
+    }
+    if (user.role !== "super_admin" && !sameGroup(user, conversation)) {
       throw new TicketError("没有权限访问这个会话的工单", "FORBIDDEN");
     }
     const scope = scopedWhere(user);

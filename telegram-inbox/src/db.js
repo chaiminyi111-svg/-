@@ -275,6 +275,7 @@ function openDatabase(dbPath) {
   db.exec("UPDATE users SET ai_allowed = 1 WHERE role IN ('admin', 'super_admin')");
   migrateSuperAdminRole(db);
   migrateGroups(db);
+  migrateTicketGroups(db);
   db.exec(`
     UPDATE conversations
     SET assigned_at = COALESCE(last_message_at, created_at, updated_at)
@@ -438,6 +439,22 @@ function migrateGroups(db) {
           WHERE a.id = conversations.account_id
        )
      WHERE group_id IS NULL AND account_id IS NOT NULL
+  `);
+}
+
+function migrateTicketGroups(db) {
+  ensureColumn(db, "tickets", "group_id", "INTEGER");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_group ON tickets(group_id)");
+  // 老工单没有分组：先跟会话走，再跟创建人走，剩下的留在 null（平台级，只有超管看得到）。
+  db.exec(`
+    UPDATE tickets
+       SET group_id = (SELECT c.group_id FROM conversations c WHERE c.id = tickets.conversation_id)
+     WHERE group_id IS NULL AND conversation_id IS NOT NULL
+  `);
+  db.exec(`
+    UPDATE tickets
+       SET group_id = (SELECT u.group_id FROM users u WHERE u.id = tickets.created_by)
+     WHERE group_id IS NULL AND created_by IS NOT NULL
   `);
 }
 

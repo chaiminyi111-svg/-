@@ -395,6 +395,71 @@ test("overdue tickets escalate to an admin once and reset when reopened", () => 
   }
 });
 
+test("tickets stay inside their group", () => {
+  const fixture = createFixture();
+  const { db } = fixture;
+  try {
+    const tickets = createTicketsService({
+      db,
+      config: {},
+      logger: createLogger("error"),
+      sendReply: async () => ({})
+    });
+    const now = new Date().toISOString();
+    const groupA = Number(db.prepare(
+      "INSERT INTO groups (name, active, created_at, updated_at) VALUES ('A 组', 1, ?, ?)"
+    ).run(now, now).lastInsertRowid);
+    const groupB = Number(db.prepare(
+      "INSERT INTO groups (name, active, created_at, updated_at) VALUES ('B 组', 1, ?, ?)"
+    ).run(now, now).lastInsertRowid);
+    const insertUser = db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES (?, ?, 'x', ?, 1, ?, ?, ?)`
+    );
+    const leaderA = { id: Number(insertUser.run("leader-a", "A 组长", "admin", groupA, now, now).lastInsertRowid), role: "admin", groupId: groupA };
+    const leaderB = { id: Number(insertUser.run("leader-b", "B 组长", "admin", groupB, now, now).lastInsertRowid), role: "admin", groupId: groupB };
+    const agentA = { id: Number(insertUser.run("agent-a2", "A 客服", "agent", groupA, now, now).lastInsertRowid), role: "agent", groupId: groupA };
+    const agentB = { id: Number(insertUser.run("agent-b2", "B 客服", "agent", groupB, now, now).lastInsertRowid), role: "agent", groupId: groupB };
+    const superAdmin = { id: 1, role: "super_admin", groupId: null };
+
+    const ticketA = tickets.create(leaderA, { title: "A 组工单", assigneeId: agentA.id });
+    const ticketB = tickets.create(leaderB, { title: "B 组工单", assigneeId: agentB.id });
+    assert.equal(ticketA.groupId, groupA);
+    assert.equal(ticketB.groupId, groupB);
+
+    assert.deepEqual(tickets.list(leaderA, { view: "all" }).items.map(item => item.id), [ticketA.id]);
+    assert.equal(tickets.list(leaderB, { view: "all" }).total, 1);
+    assert.equal(tickets.list(superAdmin, { view: "all" }).total, 2);
+    assert.equal(tickets.list(leaderA, { view: "all" }).counts.mine, 0);
+
+    assert.throws(() => tickets.get(leaderA, ticketB.id), error => error.code === "FORBIDDEN");
+    assert.throws(() => tickets.update(leaderA, ticketB.id, { status: "resolved" }), error => error.code === "FORBIDDEN");
+    assert.throws(() => tickets.remove(leaderA, ticketB.id), error => error.code === "FORBIDDEN");
+    assert.throws(() => tickets.claim(agentA, ticketB.id), error => error.code === "FORBIDDEN");
+    assert.throws(
+      () => tickets.batchAssign(leaderA, [ticketB.id], agentA.id),
+      error => error.code === "FORBIDDEN"
+    );
+
+    assert.throws(
+      () => tickets.update(leaderA, ticketA.id, { assigneeId: agentB.id }),
+      error => error.code === "FORBIDDEN"
+    );
+    assert.deepEqual(tickets.assignees(leaderA).map(item => item.id).sort(), [agentA.id, leaderA.id].sort());
+    assert.equal(tickets.assignees(superAdmin).length, 6);
+
+    assert.throws(
+      () => tickets.create(leaderA, { title: "跨组派单", assigneeId: agentB.id }),
+      error => error.code === "FORBIDDEN"
+    );
+
+    const loneLeader = { id: Number(insertUser.run("leader-lone", "独立组长", "admin", null, now, now).lastInsertRowid), role: "admin", groupId: null };
+    assert.equal(tickets.list(loneLeader, { view: "all" }).total, 0, "没分组的组长看不到任何组的工单");
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 test("ticket assignment settings API is admin-only", async t => {
   const fixture = createFixture();
   const { config, db } = fixture;
