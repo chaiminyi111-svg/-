@@ -5580,7 +5580,7 @@ async function accountPoolAddAccount(event) {
 
 const ADMIN_TAB_HINTS = {
   overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
-  channels: "账号与渠道：只看每个号在不在线、每个号进来了哪些客户；加号去顶栏「上号」。",
+  channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号去顶栏「上号」，客户分配归组长。",
   employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
@@ -6060,15 +6060,6 @@ function accountStatusLabel(account) {
   return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
 
-function agentOptions(selectedId) {
-  const users = (state.admin.users || []).filter(user => user.role === "admin" || user.role === "agent");
-  const options = ['<option value="">未分配</option>'];
-  for (const user of users) {
-    options.push(`<option value="${user.id}"${user.id === selectedId ? " selected" : ""}>${escapeHtml(user.displayName || user.username)}</option>`);
-  }
-  return options.join("");
-}
-
 function renderAccountCards(container, accounts, overview, emptyText) {
   if (!container) return;
   container.replaceChildren();
@@ -6244,36 +6235,6 @@ function renderAdminDiagnostics() {
     overview,
     "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
   );
-
-  const convBox = $("#adminAccountConversations");
-  if (convBox) {
-    convBox.replaceChildren();
-    const conversations = data.accountConversations || [];
-    if (!conversations.length) {
-      const empty = document.createElement("p");
-      empty.className = "admin-empty";
-      empty.textContent = "暂无渠道账号的客户会话。";
-      convBox.appendChild(empty);
-    }
-    for (const conversation of conversations) {
-      const row = document.createElement("div");
-      row.className = "admin-account-item admin-account-conversation";
-      const info = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = conversation.title || "未命名客户";
-      const detail = document.createElement("div");
-      const statusLabel = conversation.status === "closed" ? "已关闭"
-        : conversation.status === "pending" ? "跟进中" : "待处理";
-      detail.textContent = `${conversation.accountLabel || "账号"} · ${conversation.lastMessagePreview || "暂无消息"} · ${conversation.unreadCount ? conversation.unreadCount + " 条未读 · " : ""}${statusLabel}`;
-      info.append(title, detail);
-      const select = document.createElement("select");
-      select.className = "mini-select";
-      select.dataset.adminAssignConversation = String(conversation.id);
-      select.innerHTML = agentOptions(conversation.assigneeId);
-      row.append(info, select);
-      convBox.appendChild(row);
-    }
-  }
 }
 
 function toggleAccountsToken() {
@@ -6422,21 +6383,6 @@ async function adminSubmitAccountPassword(accountId, password) {
     showToast(error.message, "error");
   }
 }
-
-async function adminAssignAccountConversation(conversationId, assigneeId) {
-  try {
-    await api(`/api/conversations/${conversationId}`, {
-      method: "PATCH",
-      body: { assigneeId: assigneeId ? Number(assigneeId) : null }
-    });
-    showToast(assigneeId ? "已分配给客服" : "已取消分配", "success");
-    await loadAdminChannels();
-  } catch (error) {
-    showToast(error.message, "error");
-    await loadAdminChannels();
-  }
-}
-
 
 async function loadAdminSecurity() {
   try {
@@ -7129,11 +7075,6 @@ function bindEvents() {
       openGroupsModal();
     });
   }
-  $("#adminAccountConversations").addEventListener("change", event => {
-    const select = event.target.closest("[data-admin-assign-conversation]");
-    if (!select) return;
-    adminAssignAccountConversation(Number(select.dataset.adminAssignConversation), select.value);
-  });
   $("#adminDiagnostics").addEventListener("click", event => {
     const button = event.target.closest("[data-admin-channel-action]");
     if (!button) return;
