@@ -843,6 +843,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.put("/api/groups/:id/assignment", requireAdmin, (req, res) => {
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (isSuperAdmin(req.user)) {
+      return jsonError(res, 403, "组内接待规则由本组组长设置");
+    }
     if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的分配规则");
     try {
       res.json({ assignment: saveGroupAssignment(db, req.user, id, req.body || {}) });
@@ -1148,49 +1151,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     destroyUserSessions(db, id);
     audit(db, req.user.id, "user.force_logout", "user", id);
     res.json({ ok: true });
-  });
-
-  app.post("/api/admin/conversations/bulk-assign", requireAdmin, (req, res) => {
-    const body = req.body || {};
-    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(parseId).filter(Boolean))];
-    if (!ids.length) return jsonError(res, 400, "请选择要调配的会话");
-    if (ids.length > 200) return jsonError(res, 400, "一次最多调配 200 个会话");
-
-    let assigneeId = null;
-    if (body.assigneeId !== null && body.assigneeId !== undefined && body.assigneeId !== "") {
-      assigneeId = parseId(body.assigneeId);
-      if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
-      const assignee = db.prepare(
-        "SELECT id, active, role, group_id, username, display_name FROM users WHERE id = ?"
-      ).get(assigneeId);
-      if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
-        return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
-      }
-      const capacityLimit = capacityLimitFor(db, config, assignee);
-      if (agentCapacity(db, assignee.id, ids) + ids.length > capacityLimit) {
-        return capacityError(res, assignee, capacityLimit);
-      }
-    }
-
-    const timestamp = nowIso();
-    const placeholders = ids.map(() => "?").join(", ");
-    const result = db.prepare(
-      `UPDATE conversations
-          SET assignee_id = ?,
-              assigned_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(assigned_at, ?) END,
-              updated_at = ?
-        WHERE id IN (${placeholders})`
-    ).run(assigneeId, assigneeId, timestamp, timestamp, ...ids);
-    const updated = Number(result.changes || 0);
-    audit(
-      db,
-      req.user.id,
-      "conversation.bulk_assigned",
-      "conversation",
-      ids.join(","),
-      JSON.stringify({ assigneeId, updated })
-    );
-    res.json({ ok: true, updated, assigneeId });
   });
 
   app.get("/api/admin/assignment", requireAdmin, (req, res) => {
@@ -2440,9 +2400,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         if (agentCapacity(db, assignee.id, [id]) >= capacityLimit) {
           return capacityError(res, assignee, capacityLimit);
         }
-        if (assignee.group_id) {
-          sets.push("group_id = ?");
-          params.push(assignee.group_id);
+        // 组内安排归组长：客服只能接本组的会话，指派不再顺带改会话归属组。
+        const conversationGroup = conversation.group_id ? Number(conversation.group_id) : null;
+        const assigneeGroup = assignee.group_id ? Number(assignee.group_id) : null;
+        if (conversationGroup !== assigneeGroup) {
+          return jsonError(res, 400, "只能分配给本组的客服");
         }
       }
 

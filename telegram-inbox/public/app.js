@@ -167,7 +167,6 @@ const state = {
   fallbackTimer: null,
   refreshTimer: null,
   searchTimer: null,
-  dispatch: { items: [], selected: new Set(), loading: false, total: 0, searchTimer: null },
   threadToken: 0,
   sending: false,
   drafts: new Map(),
@@ -363,6 +362,7 @@ function showInbox() {
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
   $("#accountsBtn").hidden = !isAdminUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
+  $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
   $("#passwordBtn").hidden = false;
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
@@ -1572,13 +1572,22 @@ function renderAssigneeOptions(conversation) {
 
   if (isAdmin) {
     addOption(null, "未分配");
+    // 组内安排归组长：候选只列这个会话所属组的客服，超管也不在候选里。
+    const conversationGroup = conversation.groupId ? Number(conversation.groupId) : null;
     for (const user of state.users) {
-      if (user.role === "viewer") continue;
+      if (user.role === "viewer" || user.role === "super_admin") continue;
+      const userGroup = user.groupId ? Number(user.groupId) : null;
+      if (userGroup !== conversationGroup) continue;
       addOption(user.id, user.displayName);
     }
     if (
       conversation.assigneeId &&
-      !state.users.some(user => user.id === conversation.assigneeId && user.role !== "viewer")
+      !state.users.some(user =>
+        user.id === conversation.assigneeId &&
+        user.role !== "viewer" &&
+        user.role !== "super_admin" &&
+        (user.groupId ? Number(user.groupId) : null) === conversationGroup
+      )
     ) {
       addOption(conversation.assigneeId, (conversation.assigneeName || "已停用客服") + "（不可分配）", true);
     }
@@ -5009,21 +5018,23 @@ function renderGroups() {
         ${canManage || isAdminUser() ? groupAccountsHtml(group, canManage) : ""}
         <div class="group-assign">
           <label class="checkline">
-            <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}>
+            <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}${canManage ? " disabled" : ""}>
             新客户会话自动分配给本组客服
           </label>
           <label>
             策略
-            <select data-group-field="strategy">
+            <select data-group-field="strategy"${canManage ? " disabled" : ""}>
               <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
               <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
             </select>
           </label>
           <label>
             每人上限
-            <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}">
+            <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}"${canManage ? " disabled" : ""}>
           </label>
-          <button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>
+          ${canManage
+            ? `<span class="channel-note">组内接待规则由本组组长设置，超级管理员只读。</span>`
+            : `<button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>`}
           ${canManage ? `
             <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
             <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
@@ -5178,6 +5189,7 @@ function openHelpModal() {
 async function openTeamModal() {
   if (!isAdminUser()) return;
   $("#teamModal").hidden = false;
+  $("#teamOpenGroups").hidden = isSuperAdminUser();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
@@ -5221,7 +5233,6 @@ async function saveAssignmentSettings(event) {
     const method = groupId ? "PUT" : "POST";
     const data = await api(endpoint, {
       method,
-      method: "POST",
       body: {
         enabled: $("#autoAssignEnabled").checked,
         strategy: $("#autoAssignStrategy").value,
@@ -5329,6 +5340,7 @@ async function updateTeamUser(id, payload) {
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
       $("#accountsBtn").hidden = !isAdminUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
+      $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
         $("#accountsModal").hidden = true;
@@ -5431,128 +5443,6 @@ function formatUptime(seconds) {
   if (days) return `${days} 天 ${hours} 小时`;
   if (hours) return `${hours} 小时 ${minutes} 分钟`;
   return `${minutes} 分钟`;
-}
-
-async function openDispatch() {
-  $("#dispatchModal").hidden = false;
-  await Promise.all([loadDispatchAssignees(), loadDispatch(true)]);
-}
-
-async function loadDispatchAssignees() {
-  const select = $("#dispatchAssignee");
-  if (select.dataset.loaded === "1") return;
-  try {
-    const data = await api("/api/users");
-    const users = (data.users || []).filter(user => user.active && ["admin", "agent"].includes(user.role));
-    select.replaceChildren();
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = "选择客服…";
-    select.append(placeholder);
-    for (const user of users) {
-      const option = document.createElement("option");
-      option.value = String(user.id);
-      const load = user.activeConversationCount ? `（进行中 ${user.activeConversationCount}）` : "";
-      option.textContent = `${user.displayName || user.username}${load}`;
-      select.append(option);
-    }
-    select.dataset.loaded = "1";
-  } catch (error) {
-    showToast(error.message, "error");
-  }
-}
-
-function dispatchQuery() {
-  const status = $("#dispatchStatus").value;
-  const scope = status === "unassigned" ? "unassigned" : "all";
-  const statusParam = status === "all" ? "all" : status === "unassigned" ? "open" : status;
-  return `scope=${scope}&status=${statusParam}&limit=100&q=${encodeURIComponent($("#dispatchSearch").value.trim())}`;
-}
-
-async function loadDispatch(reset = true) {
-  if (state.dispatch.loading) return;
-  state.dispatch.loading = true;
-  if (reset) state.dispatch.selected.clear();
-  try {
-    const data = await api(`/api/conversations?${dispatchQuery()}`);
-    state.dispatch.items = data.items || [];
-    state.dispatch.total = Number(data.total || 0);
-    renderDispatch();
-  } catch (error) {
-    showToast(error.message, "error");
-  } finally {
-    state.dispatch.loading = false;
-  }
-}
-
-function renderDispatch() {
-  const list = $("#dispatchList");
-  list.replaceChildren();
-  $("#dispatchTotal").textContent = `共 ${state.dispatch.total} 个`;
-  if (!state.dispatch.items.length) {
-    const empty = document.createElement("p");
-    empty.className = "dispatch-empty";
-    empty.textContent = "没有符合条件的会话";
-    list.append(empty);
-  }
-  for (const item of state.dispatch.items) {
-    const row = document.createElement("label");
-    row.className = "dispatch-row";
-
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.checked = state.dispatch.selected.has(item.id);
-    check.addEventListener("change", () => {
-      if (check.checked) state.dispatch.selected.add(item.id);
-      else state.dispatch.selected.delete(item.id);
-      updateDispatchSelection();
-    });
-
-    const main = document.createElement("div");
-    main.className = "dispatch-main";
-    const title = document.createElement("strong");
-    title.textContent = item.title || item.chatId || `会话 ${item.id}`;
-    const meta = document.createElement("span");
-    meta.className = "dispatch-meta";
-    meta.textContent = [
-      channelLabel(item.channel),
-      item.accountLabel || item.accountName || "",
-      item.lastMessageAt ? formatDateTime(item.lastMessageAt) : ""
-    ].filter(Boolean).join(" · ");
-    main.append(title, meta);
-
-    const who = document.createElement("span");
-    who.className = item.assigneeId ? "dispatch-who" : "dispatch-who unassigned";
-    who.textContent = item.assigneeName || "未分配";
-
-    row.append(check, main, who);
-    list.append(row);
-  }
-  updateDispatchSelection();
-}
-
-function updateDispatchSelection() {
-  const count = state.dispatch.selected.size;
-  $("#dispatchSelected").textContent = `已选 ${count} 个`;
-  $("#dispatchAssign").disabled = count === 0;
-  $("#dispatchUnassign").disabled = count === 0;
-  $("#dispatchSelectAll").checked = count > 0 && count === state.dispatch.items.length;
-}
-
-async function submitDispatch(assigneeId) {
-  const ids = [...state.dispatch.selected];
-  if (!ids.length) return;
-  try {
-    const data = await api("/api/admin/conversations/bulk-assign", {
-      method: "POST",
-      body: { ids, assigneeId }
-    });
-    showToast(assigneeId ? `已分配 ${data.updated} 个会话` : `已收回 ${data.updated} 个会话`, "success");
-    await loadDispatch(false);
-    await loadConversations();
-  } catch (error) {
-    showToast(error.message, "error");
-  }
 }
 
 function formatDateTime(iso) {
@@ -5692,7 +5582,6 @@ const ADMIN_TAB_HINTS = {
   overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
   channels: "账号与渠道：只看每个号在不在线、每个号进来了哪些客户；加号去顶栏「上号」。",
   employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
-  dispatch: "会话调配：跨组批量改负责人，单个会话直接在聊天窗口右上角改即可。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
   security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。",
@@ -5714,7 +5603,6 @@ function switchAdminTab(tab) {
 
 async function loadAdminPanel(tab) {
   if (tab === "overview") return loadAdminSystem();
-  if (tab === "dispatch") return undefined;
   if (tab === "employees") return loadAdminUsers();
   if (tab === "audit") return loadAdminAudit();
   if (tab === "data") return loadAdminData();
@@ -6950,29 +6838,6 @@ function bindEvents() {
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
 
-  $("#dispatchClose").addEventListener("click", () => { $("#dispatchModal").hidden = true; });
-  $("#dispatchReload").addEventListener("click", () => loadDispatch(true));
-  $("#dispatchStatus").addEventListener("change", () => loadDispatch(true));
-  $("#dispatchSearch").addEventListener("input", () => {
-    clearTimeout(state.dispatch.searchTimer);
-    state.dispatch.searchTimer = setTimeout(() => loadDispatch(true), 300);
-  });
-  $("#dispatchSelectAll").addEventListener("change", event => {
-    state.dispatch.selected.clear();
-    if (event.target.checked) {
-      for (const item of state.dispatch.items) state.dispatch.selected.add(item.id);
-    }
-    renderDispatch();
-  });
-  $("#dispatchAssign").addEventListener("click", () => {
-    const assigneeId = Number($("#dispatchAssignee").value || 0);
-    if (!assigneeId) {
-      showToast("请先选择要分配的客服", "error");
-      return;
-    }
-    submitDispatch(assigneeId);
-  });
-  $("#dispatchUnassign").addEventListener("click", () => submitDispatch(null));
 
 
   const input = $("#messageInput");
@@ -7217,6 +7082,11 @@ function bindEvents() {
     tab.addEventListener("click", () => switchAdminTab(tab.dataset.adminTab));
   });
   $("#adminSystemRefresh").addEventListener("click", loadAdminSystem);
+  $("#teamBtn").addEventListener("click", () => openTeamModal());
+  $("#teamOpenGroups").addEventListener("click", () => {
+    $("#teamModal").hidden = true;
+    openGroupsModal();
+  });
   $("#adminOpenTeam").addEventListener("click", () => {
     $("#adminModal").hidden = true;
     openTeamModal();
@@ -7253,11 +7123,7 @@ function bindEvents() {
   $("#accountsNewChannel").addEventListener("change", toggleAccountsToken);
   toggleAccountsToken();
   $("#adminOpenChannels").addEventListener("click", openChannelsModal);
-  $("#adminOpenDispatch").addEventListener("click", () => {
-    $("#adminModal").hidden = true;
-    openDispatch();
-  });
-  for (const id of ["#adminOpenGroups", "#adminOpenGroupsFromDispatch"]) {
+  for (const id of ["#adminOpenGroups"]) {
     $(id)?.addEventListener("click", () => {
       $("#adminModal").hidden = true;
       openGroupsModal();

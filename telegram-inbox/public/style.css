@@ -1543,6 +1543,12 @@ textarea {
   margin-bottom: 16px;
 }
 
+.modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .modal-head h3 { margin: 0; font-size: 18px; }
 .modal-head p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
 

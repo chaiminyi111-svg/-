@@ -113,13 +113,6 @@ test("one agent only holds one open customer at a time", async t => {
     null
   );
 
-  const bulk = await request(ctx.base, "/api/admin/conversations/bulk-assign", {
-    method: "POST",
-    cookie: adminCookie,
-    body: { ids: [second], assigneeId: agentId }
-  });
-  assert.equal(bulk.response.status, 409);
-
   await request(ctx.base, `/api/conversations/${first}`, {
     method: "PATCH",
     cookie: adminCookie,

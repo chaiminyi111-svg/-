@@ -360,11 +360,29 @@ test("group assignment rules route new conversations to the group agents only", 
     body: { username: "out-agent", password: "out-agent-pass", displayName: "组外客服" }
   });
 
-  await request(ctx.base, `/api/groups/${groupId}/assignment`, {
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "assign-leader", password: "assign-leader-pass" }
+  });
+  const leaderCookie = leader.cookie;
+
+  const rootAttempt = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
     method: "PUT",
     cookie: rootCookie,
     body: { enabled: true, strategy: "round_robin", maxActive: 0 }
   });
+  assert.equal(rootAttempt.response.status, 403, "组内接待规则超级管理员只读");
+
+  const saved = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
+    method: "PUT",
+    cookie: leaderCookie,
+    body: { enabled: true, strategy: "round_robin", maxActive: 0 }
+  });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
 
   const now = new Date().toISOString();
   const conversationId = Number(
@@ -939,4 +957,70 @@ test("only the super admin can delete a conversation", async t => {
   });
   assert.equal(deleteByRoot.response.status, 200);
   assert.equal(ctx.db.prepare("SELECT id FROM conversations WHERE id = ?").get(ownConversationId), undefined);
+});
+
+test("a conversation can only be assigned to agents of its own group", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const createGroupWithAgent = async (name, username) => {
+    const group = await request(ctx.base, "/api/groups", {
+      method: "POST",
+      cookie: rootCookie,
+      body: { name }
+    });
+    const groupId = group.data.group.id;
+    const agent = await request(ctx.base, "/api/users", {
+      method: "POST",
+      cookie: rootCookie,
+      body: { username, password: `${username}-pass`, displayName: username, groupId }
+    });
+    const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+      method: "POST",
+      cookie: rootCookie
+    });
+    const leader = await request(ctx.base, "/api/auth/register", {
+      method: "POST",
+      body: { code: invite.data.invite.code, username: `${username}-leader`, password: `${username}-leader-pass` }
+    });
+    return { groupId, agentId: agent.data.user.id, leaderCookie: leader.cookie };
+  };
+
+  const groupA = await createGroupWithAgent("指派A组", "assign-a");
+  const groupB = await createGroupWithAgent("指派B组", "assign-b");
+
+  const now = new Date().toISOString();
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, group_id, created_at, updated_at, last_message_at)
+     VALUES ('assign-group-chat', 'telegram', 'private', 'A组客户', 'open', ?, ?, ?, ?)`
+  ).run(groupA.groupId, now, now, now).lastInsertRowid);
+
+  const crossGroup = await request(ctx.base, `/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    cookie: groupA.leaderCookie,
+    body: { assigneeId: groupB.agentId }
+  });
+  assert.equal(crossGroup.response.status, 400, JSON.stringify(crossGroup.data));
+  const afterCross = ctx.db.prepare(
+    "SELECT assignee_id, group_id FROM conversations WHERE id = ?"
+  ).get(conversationId);
+  assert.equal(afterCross.assignee_id, null);
+  assert.equal(afterCross.group_id, groupA.groupId, "跨组指派不能把会话搬到别组");
+
+  const rootCross = await request(ctx.base, `/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { assigneeId: groupB.agentId }
+  });
+  assert.equal(rootCross.response.status, 400, "超级管理员也不能跨组派单");
+
+  const ownGroup = await request(ctx.base, `/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    cookie: groupA.leaderCookie,
+    body: { assigneeId: groupA.agentId }
+  });
+  assert.equal(ownGroup.response.status, 200, JSON.stringify(ownGroup.data));
+  const afterOwn = ctx.db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(conversationId);
+  assert.equal(afterOwn.assignee_id, groupA.agentId);
 });

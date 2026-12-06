@@ -124,6 +124,7 @@
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
+        <button id="teamBtn" class="ghost" type="button" hidden title="本组客服与接待规则">团队</button>
         <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
@@ -441,41 +442,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <div id="dispatchModal" class="modal" hidden>
-    <div class="modal-card dispatch-card" role="dialog" aria-modal="true" aria-labelledby="dispatchTitle">
-      <header class="modal-head">
-        <div>
-          <h3 id="dispatchTitle">会话调配</h3>
-          <p>跨组查看全部窗口，批量指派给客服，或收回成未分配。</p>
-        </div>
-        <button id="dispatchClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
-
-      <div class="dispatch-toolbar">
-        <input id="dispatchSearch" type="search" placeholder="搜索客户、账号或备注">
-        <select id="dispatchStatus">
-          <option value="open">进行中</option>
-          <option value="unassigned">未分配</option>
-          <option value="pending">待处理</option>
-          <option value="closed">已关闭</option>
-          <option value="all">全部状态</option>
-        </select>
-        <button id="dispatchReload" class="ghost" type="button">刷新</button>
-        <span id="dispatchTotal" class="dispatch-total"></span>
-      </div>
-
-      <div id="dispatchList" class="dispatch-list"></div>
-
-      <footer class="dispatch-foot">
-        <label class="dispatch-selectall"><input id="dispatchSelectAll" type="checkbox"> 全选</label>
-        <span id="dispatchSelected" class="dispatch-selected">已选 0 个</span>
-        <select id="dispatchAssignee"></select>
-        <button id="dispatchAssign" class="primary" type="button" disabled>分配</button>
-        <button id="dispatchUnassign" class="ghost" type="button" disabled>取消分配</button>
-      </footer>
-    </div>
-  </div>
-
   <div id="teamModal" class="modal" hidden>
     <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="teamTitle">
       <header class="modal-head">
@@ -485,7 +451,10 @@
           <p id="teamPlanLine" class="channel-note" hidden></p>
           <p id="teamPlanContact" class="channel-note" hidden></p>
         </div>
-        <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button id="teamOpenGroups" class="ghost" type="button" hidden>分组与管理员</button>
+          <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div class="team-layout">
@@ -1308,7 +1277,6 @@
           <button class="admin-tab active" type="button" data-admin-tab="overview">运行概览</button>
           <button class="admin-tab" type="button" data-admin-tab="channels">账号与渠道</button>
           <button class="admin-tab" type="button" data-admin-tab="employees">员工与分组</button>
-          <button class="admin-tab" type="button" data-admin-tab="dispatch">会话调配</button>
           <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
           <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
           <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
@@ -1459,26 +1427,6 @@
           </div>
         </section>
 
-        <section class="admin-panel" data-admin-panel="dispatch" hidden>
-          <div class="admin-toolbar">
-            <div>
-              <h4>会话调配</h4>
-              <p>跨组查看全部会话，批量指派给客服或收回成未分配。日常单个会话直接在聊天窗口右上角改「客服」即可。</p>
-            </div>
-            <div class="admin-toolbar-actions">
-              <button id="adminOpenDispatch" class="primary" type="button">打开调配面板</button>
-            </div>
-          </div>
-
-          <div class="admin-block">
-            <h4>分配规则在哪设</h4>
-            <p class="channel-note">新客户进来自动分给谁，由「员工与分组」里每个小组的接待规则决定；这里只做人工批量调整。</p>
-            <div class="admin-actions">
-              <button id="adminOpenGroupsFromDispatch" class="ghost" type="button">去设分组规则</button>
-            </div>
-          </div>
-        </section>
-
         <section class="admin-panel" data-admin-panel="contact" hidden>
           <div class="admin-toolbar">
             <div>
@@ -1604,9 +1552,9 @@
         <h4>管理员说明</h4>
         <ul>
           <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Snapchat、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Snapchat / Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
-          <li><b>管理 → 员工与分组</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
+          <li><b>顶栏「团队」</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
           <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
-          <li><b>分组与规则</b>：在「管理 → 员工与分组 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。</li>
+          <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
         <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时把状态改成「已关闭」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
@@ -1619,8 +1567,8 @@
           <li><b>渠道配置</b>：在「管理 → 账号与渠道 → 渠道配置」里填 WhatsApp Cloud API、翻译、AI 等密钥。</li>
           <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
           <li><b>团队</b>：「管理 → 员工与分组 → 团队管理」跨组管理成员、授予管理员、删除账号、重置密码。</li>
-          <li><b>管理</b>：左侧七项——运行概览、账号与渠道、员工与分组、会话调配、数据与备份、操作记录、安全设置（IP 白名单、两步验证）。</li>
-          <li><b>会话调配</b>：在「管理 → 会话调配」里跨组查看全部会话并批量指派或收回。</li>
+          <li><b>管理</b>：左侧六项——运行概览、账号与渠道、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证），外加「平台信息」。</li>
+          <li><b>组内安排</b>：谁接哪个客户、自动分配规则、每人上限都归组长，你这边只读；单个会话的「客服」下拉也只列该会话所属组的客服，跨组派单会被拒绝。</li>
         </ul>
       </section>
     </div>
