@@ -5190,6 +5190,8 @@ async function openTeamModal() {
   if (!isAdminUser()) return;
   $("#teamModal").hidden = false;
   $("#teamOpenGroups").hidden = isSuperAdminUser();
+  $("#teamAutoBlock").hidden = !isSuperAdminUser() && !state.me?.groupId;
+  $("#teamAutoScope").hidden = !isSuperAdminUser();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
@@ -5199,6 +5201,7 @@ async function openTeamModal() {
 }
 
 async function loadAssignmentSettings() {
+  if ($("#teamAutoBlock").hidden) return;
   try {
     const groupId = assignmentScopeGroupId();
     const data = groupId

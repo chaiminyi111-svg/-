@@ -494,8 +494,9 @@
         </form>
       </div>
 
-      <div class="team-auto">
+      <div class="team-auto" id="teamAutoBlock">
         <div class="section-label">自动分配</div>
+        <p id="teamAutoScope" class="channel-note" hidden>这里是平台默认：只影响没有分组的会话。分组内的自动分配归组长，在「分组与管理员」里只读查看。</p>
         <form id="assignmentForm" class="assignment-form">
           <label class="checkline">
             <input id="autoAssignEnabled" type="checkbox">
@@ -1533,7 +1534,7 @@
       <section id="helpAgent" class="help-section">
         <h4>客服说明</h4>
         <ul>
-          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由管理员或管理员设置。</li>
+          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
           <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
           <li><b>回复</b>：Enter 发送，Shift + Enter 换行；支持附件、快捷回复；管理员开启翻译后会自动识别语言。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>

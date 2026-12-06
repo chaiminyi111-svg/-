@@ -108,7 +108,11 @@ function isGroupAdminUser(user) {
 }
 
 function scopedGroupId(user) {
-  return isSuperAdmin(user) ? null : user.groupId || null;
+  if (isSuperAdmin(user)) return null;
+  // 没有分组的组长不能因为 groupId 为空就看到全站数据，用不存在的分组号兜底；
+  // 客服和统计员本来就按本人 / 只读范围取数，保持原样。
+  if (user?.role === "admin") return user.groupId || -1;
+  return user.groupId || null;
 }
 
 function asyncRoute(handler) {
@@ -2527,8 +2531,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         duplicates: duplicatesIn(group.id).length,
         totals: getStats(db, req.query.days, { ...options, groupId: group.id }).totals
       }));
-    const ungrouped = getStats(db, req.query.days, { ...options, ungrouped: true }).totals;
-    if (ungrouped.conversations || ungrouped.newConversations || ungrouped.messagesIn) {
+    const ungrouped = scoped ? null : getStats(db, req.query.days, { ...options, ungrouped: true }).totals;
+    if (ungrouped && (ungrouped.conversations || ungrouped.newConversations || ungrouped.messagesIn)) {
       rows.push({
         groupId: null,
         groupName: "未分组",

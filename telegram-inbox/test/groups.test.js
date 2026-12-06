@@ -1024,3 +1024,68 @@ test("a conversation can only be assigned to agents of its own group", async t =
   const afterOwn = ctx.db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(conversationId);
   assert.equal(afterOwn.assignee_id, groupA.agentId);
 });
+
+test("a leader without a group sees no data from other groups", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "有数据组" }
+  });
+  const groupId = group.data.group.id;
+
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "leader9", password: "leader-pass-9", displayName: "组长九" }
+  });
+
+  const now = new Date().toISOString();
+  ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, group_id, created_at, updated_at)
+     VALUES ('tg:7001', 'telegram', '组内客户', 'open', ?, ?, ?)`
+  ).run(groupId, now, now);
+
+  const lone = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "lone1", password: "lone-pass-1", displayName: "独立管理员", role: "agent" }
+  });
+  assert.equal(lone.response.status, 201, JSON.stringify(lone.data));
+  assert.equal(lone.data.user.groupId, null);
+
+  const promoted = await request(ctx.base, `/api/users/${lone.data.user.id}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { role: "admin" }
+  });
+  assert.equal(promoted.response.status, 200, JSON.stringify(promoted.data));
+  assert.equal(promoted.data.user.role, "admin");
+
+  const loneCookie = await login(ctx.base, "lone1", "lone-pass-1");
+
+  const conversations = await request(ctx.base, "/api/conversations?scope=all", { cookie: loneCookie });
+  assert.equal(conversations.response.status, 200);
+  assert.deepEqual(conversations.data.items, [], "没有分组就看不到任何会话");
+
+  const users = await request(ctx.base, "/api/users", { cookie: loneCookie });
+  assert.equal(users.response.status, 200);
+  assert.deepEqual(users.data.users, [], "没有分组就看不到任何成员");
+
+  const stats = await request(ctx.base, "/api/stats", { cookie: loneCookie });
+  assert.equal(stats.response.status, 200);
+  assert.equal(stats.data.stats.totals.conversations, 0, "没有分组就统计不到别的组的会话");
+
+  const globalSettings = await request(ctx.base, "/api/admin/assignment", {
+    method: "POST",
+    cookie: loneCookie,
+    body: { enabled: true, strategy: "round_robin", maxActive: 5 }
+  });
+  assert.equal(globalSettings.response.status, 403, "平台默认分配只能超级管理员改");
+});
