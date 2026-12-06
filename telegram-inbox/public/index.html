@@ -97,7 +97,7 @@
           <p class="help-note">生产地址建议收藏，客户接待页是 <code>/go</code>，Windows 客服端在 <code>/download</code>。</p>
         </div>
       </details>
-      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginContactBtn" class="link-button" type="button" hidden>租用 / 定制</button> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
     </div>
   </section>
 
@@ -122,6 +122,7 @@
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
         <span class="topbar-divider" aria-hidden="true"></span>
+        <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
         <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
@@ -482,6 +483,7 @@
           <h3 id="teamTitle">团队与客服</h3>
           <p>创建客服账号、调整角色、停用或删除账号。</p>
           <p id="teamPlanLine" class="channel-note" hidden></p>
+          <p id="teamPlanContact" class="channel-note" hidden></p>
         </div>
         <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1150,6 +1152,26 @@
     </div>
   </div>
 
+  <div id="contactModal" class="modal" hidden>
+    <div class="modal-card contact-card" role="dialog" aria-modal="true" aria-labelledby="contactTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="contactTitle">租用 / 续费联系</h3>
+          <p>整套系统可按月租用，也可以代部署到你自己的服务器。</p>
+        </div>
+        <button id="contactClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="contact-body">
+        <img id="contactQr" class="contact-qr" alt="联系二维码" hidden>
+        <dl class="contact-list">
+          <div id="contactTelegramRow" hidden><dt>Telegram</dt><dd id="contactTelegram"></dd></div>
+          <div id="contactWechatRow" hidden><dt>微信</dt><dd id="contactWechat"></dd></div>
+        </dl>
+        <p id="contactNote" class="channel-note" hidden></p>
+      </div>
+    </div>
+  </div>
+
   <div id="passwordModal" class="modal" hidden>
     <div class="modal-card password-card" role="dialog" aria-modal="true" aria-labelledby="passwordTitle">
       <header class="modal-head">
@@ -1290,6 +1312,7 @@
           <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
           <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
           <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
+          <button class="admin-tab" type="button" data-admin-tab="contact">平台信息</button>
         </nav>
 
         <div class="admin-main">
@@ -1453,6 +1476,35 @@
             <div class="admin-actions">
               <button id="adminOpenGroupsFromDispatch" class="ghost" type="button">去设分组规则</button>
             </div>
+          </div>
+        </section>
+
+        <section class="admin-panel" data-admin-panel="contact" hidden>
+          <div class="admin-toolbar">
+            <div>
+              <h4>平台信息</h4>
+              <p>联系方式显示在登录页（招租）和组长看到的套餐到期提示（续费）。留空则那一处不显示。</p>
+            </div>
+            <button id="adminContactRefresh" class="ghost" type="button">刷新</button>
+          </div>
+
+          <div class="admin-block">
+            <form id="adminContactForm" class="admin-form">
+              <label class="admin-check">
+                <input id="adminContactEnabled" type="checkbox" checked>
+                在页面上显示联系方式
+              </label>
+              <div class="admin-form-grid">
+                <label>Telegram<input id="adminContactTelegram" maxlength="64" placeholder="例如 @yourid"></label>
+                <label>微信<input id="adminContactWechat" maxlength="64" placeholder="例如 your_wechat"></label>
+              </div>
+              <label>一句话说明<input id="adminContactNote" maxlength="200" placeholder="例如：整套系统按月租用，可代部署到你的服务器"></label>
+              <label>二维码图片地址<input id="adminContactQr" maxlength="500" placeholder="https://... 或 /uploads/qr.png，可留空"></label>
+              <div class="admin-actions">
+                <button class="primary" type="submit">保存</button>
+              </div>
+              <div id="adminContactMessage" class="channel-note"></div>
+            </form>
           </div>
         </section>
 

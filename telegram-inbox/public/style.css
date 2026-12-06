@@ -1245,6 +1245,17 @@ textarea {
 }
 
 .password-card { width: min(420px, 100%); }
+.plan-chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-soft, rgba(255,255,255,.16)); }
+.plan-chip.warn { color: #ffb4a2; border-color: rgba(255,120,90,.45); }
+.contact-card { width: min(420px, 100%); }
+.contact-body { display: grid; gap: 14px; padding: 4px 2px 2px; }
+.contact-qr { width: 180px; height: 180px; object-fit: contain; border-radius: 12px; background: #fff; padding: 8px; justify-self: center; }
+.contact-list { display: grid; gap: 8px; margin: 0; }
+.contact-list div { display: grid; grid-template-columns: 90px 1fr; gap: 10px; align-items: baseline; }
+.contact-list dt { font-size: 12px; color: var(--muted); }
+.contact-list dd { margin: 0; font-size: 15px; font-weight: 600; word-break: break-all; user-select: all; }
+.admin-form .admin-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.admin-form .admin-check input { width: auto; }
 
 .channels-card { width: min(620px, 100%); }
 

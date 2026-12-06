@@ -99,6 +99,7 @@ const {
 } = require("./groups");
 const { getGroupPlan, agentLimitFor, viewerLimitFor, describePlan } = require("./plans");
 const { duplicateReport } = require("./duplicates");
+const { createSiteService } = require("./site");
 
 const VERSION = "0.1.0";
 
@@ -351,6 +352,7 @@ function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
 }
 
 function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
+  const site = createSiteService({ db });
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy ? 1 : false);
@@ -572,6 +574,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     next();
   });
 
+  app.get("/api/site/contact", (req, res) => {
+    res.json({ contact: site.contact() });
+  });
+
   app.get("/api/health", (req, res) => {
     const telegramBotAccounts = Number(
       db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE channel = 'telegram_bot'").get().c
@@ -692,6 +698,20 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/api/alerts", requireAuth, (req, res) => {
     res.json({ alerts: app.locals.ops ? app.locals.ops.currentAlerts() : [] });
+  });
+
+  app.get("/api/admin/contact", requireSuperAdmin, (req, res) => {
+    res.json({ contact: site.contact() });
+  });
+
+  app.put("/api/admin/contact", requireSuperAdmin, (req, res) => {
+    const contact = site.saveContact(req.body || {});
+    audit(db, req.user.id, "site.contact_saved", "settings", "contact", JSON.stringify({
+      enabled: contact.enabled,
+      telegram: contact.telegram,
+      wechat: contact.wechat
+    }));
+    res.json({ contact });
   });
 
   app.post("/api/admin/ops/test-notify", requireAdmin, async (req, res) => {

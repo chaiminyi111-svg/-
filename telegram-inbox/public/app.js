@@ -134,6 +134,7 @@ const state = {
   sidebarTimer: null,
   viewerDays: 1,
   translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
+  contact: { visible: false, enabled: false, telegram: "", wechat: "", note: "", qr: "" },
   replyLanguages: {},
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
   channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null },
@@ -281,6 +282,7 @@ function setLoginError(message) {
 }
 
 async function boot() {
+  await loadSiteContact();
   try {
     const health = await api("/api/health");
     state.telegramConfigured = Boolean(health.telegramConfigured);
@@ -304,6 +306,7 @@ async function enterInbox() {
     return;
   }
   showInbox();
+  renderContactEntries();
   ensureNotificationPermission();
   updateSoundButton();
   if (isAdminUser()) await loadUsers();
@@ -384,6 +387,75 @@ async function loadMe() {
   } catch {}
 }
 
+async function loadSiteContact() {
+  try {
+    const data = await api("/api/site/contact");
+    state.contact = { ...state.contact, ...(data.contact || {}) };
+  } catch {}
+  renderContactEntries();
+}
+
+function renderContactEntries() {
+  const contact = state.contact || {};
+  const loginBtn = $("#loginContactBtn");
+  if (loginBtn) loginBtn.hidden = !contact.visible;
+  renderPlanChip();
+  const planContact = $("#teamPlanContact");
+  if (planContact) {
+    const show = Boolean(contact.visible && state.plan?.tier && isAdminUser());
+    planContact.hidden = !show;
+    if (show) {
+      planContact.innerHTML = `续费或加席位：<button class="link-button" type="button" data-open-contact>联系平台</button>`;
+    }
+  }
+}
+
+// 组长看得到本组套餐，到期前能直接找到续费入口；超管不需要
+function renderPlanChip() {
+  const chip = $("#planChipBtn");
+  if (!chip) return;
+  const plan = state.plan;
+  const show = Boolean(isAdminUser() && !isSuperAdminUser() && plan?.tier);
+  chip.hidden = !show;
+  if (!show) return;
+  const days = Number(plan.daysLeft);
+  const text = plan.expired ? "套餐已到期" : Number.isFinite(days) ? `套餐剩 ${days} 天` : "套餐";
+  chip.textContent = text;
+  chip.classList.toggle("warn", Boolean(plan.expired) || (Number.isFinite(days) && days <= 7));
+}
+
+function openPlanChip() {
+  if (state.contact?.visible) return openContactModal();
+  const plan = state.plan;
+  const text = plan?.expired ? "套餐已到期" : `套餐剩 ${Number(plan?.daysLeft) || 0} 天`;
+  showToast(`${text}，请联系超级管理员续费`, "info");
+}
+
+function openContactModal() {
+  const contact = state.contact || {};
+  const qr = $("#contactQr");
+  if (qr) {
+    qr.hidden = !contact.qr;
+    if (contact.qr) qr.src = contact.qr;
+  }
+  const telegramRow = $("#contactTelegramRow");
+  if (telegramRow) {
+    telegramRow.hidden = !contact.telegram;
+    if (contact.telegram) $("#contactTelegram").textContent = contact.telegram;
+  }
+  const wechatRow = $("#contactWechatRow");
+  if (wechatRow) {
+    wechatRow.hidden = !contact.wechat;
+    if (contact.wechat) $("#contactWechat").textContent = contact.wechat;
+  }
+  const note = $("#contactNote");
+  if (note) {
+    note.hidden = !contact.note;
+    note.textContent = contact.note || "";
+  }
+  $("#contactModal").hidden = false;
+}
+
 function planSummaryText(plan) {
   if (!plan || !plan.tier) return "";
   const expiry = plan.expiresAt
@@ -400,6 +472,7 @@ function renderTeamPlan() {
   const text = planSummaryText(state.plan);
   el.textContent = text;
   el.hidden = !text;
+  renderContactEntries();
 }
 
 async function logout() {
@@ -5622,7 +5695,8 @@ const ADMIN_TAB_HINTS = {
   dispatch: "会话调配：跨组批量改负责人，单个会话直接在聊天窗口右上角改即可。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
-  security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。"
+  security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。",
+  contact: "平台信息：登录页和续费提示上显示的联系方式，改完立即生效。"
 };
 
 function switchAdminTab(tab) {
@@ -5646,6 +5720,7 @@ async function loadAdminPanel(tab) {
   if (tab === "data") return loadAdminData();
   if (tab === "channels") return loadAdminChannels();
   if (tab === "security") return loadAdminSecurity();
+  if (tab === "contact") return loadAdminContact();
 }
 
 async function loadAdminSystem() {
@@ -6485,6 +6560,52 @@ async function loadAdminSecurity() {
   }
 }
 
+async function loadAdminContact() {
+  try {
+    const data = await api("/api/admin/contact");
+    state.admin.contact = data.contact;
+    renderAdminContact();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+function renderAdminContact() {
+  const contact = state.admin.contact;
+  if (!contact) return;
+  $("#adminContactEnabled").checked = Boolean(contact.enabled);
+  $("#adminContactTelegram").value = contact.telegram || "";
+  $("#adminContactWechat").value = contact.wechat || "";
+  $("#adminContactNote").value = contact.note || "";
+  $("#adminContactQr").value = contact.qr || "";
+}
+
+async function saveAdminContact(event) {
+  event.preventDefault();
+  const message = $("#adminContactMessage");
+  message.hidden = true;
+  try {
+    const data = await api("/api/admin/contact", {
+      method: "PUT",
+      body: {
+        enabled: $("#adminContactEnabled").checked,
+        telegram: $("#adminContactTelegram").value.trim(),
+        wechat: $("#adminContactWechat").value.trim(),
+        note: $("#adminContactNote").value.trim(),
+        qr: $("#adminContactQr").value.trim()
+      }
+    });
+    state.admin.contact = data.contact;
+    state.contact = { ...state.contact, ...data.contact };
+    renderAdminContact();
+    renderContactEntries();
+    showToast("平台信息已保存", "success");
+  } catch (error) {
+    message.textContent = error.message;
+    message.hidden = false;
+  }
+}
+
 function renderAdminSecurity() {
   const security = state.admin.security;
   if (!security) return;
@@ -6884,6 +7005,14 @@ function bindEvents() {
   $("#appearanceBtn").addEventListener("click", openAppearanceModal);
   $("#viewerAppearanceBtn").addEventListener("click", openAppearanceModal);
   $("#loginThemeBtn").addEventListener("click", openAppearanceModal);
+  $("#loginContactBtn").addEventListener("click", openContactModal);
+  $("#contactClose").addEventListener("click", () => { $("#contactModal").hidden = true; });
+  $("#contactModal").addEventListener("click", event => {
+    if (event.target === $("#contactModal")) $("#contactModal").hidden = true;
+  });
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-open-contact]")) openContactModal();
+  });
   $("#channelsAppearanceBtn").addEventListener("click", () => {
     stopWhatsAppWebPolling();
     $("#channelsModal").hidden = true;
@@ -7019,6 +7148,7 @@ function bindEvents() {
     }
   });
   $("#accountsBtn").addEventListener("click", openAccountsModal);
+  $("#planChipBtn").addEventListener("click", openPlanChip);
   $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
   $("#accountsRefresh").addEventListener("click", loadAdminChannels);
   $("#accountsAddForm").addEventListener("submit", accountPoolAddAccount);
@@ -7170,6 +7300,8 @@ function bindEvents() {
     adminSubmitAccountPassword(Number(form.dataset.adminPasswordForm), password);
   });
   $("#adminSecurityRefresh").addEventListener("click", loadAdminSecurity);
+  $("#adminContactRefresh").addEventListener("click", loadAdminContact);
+  $("#adminContactForm").addEventListener("submit", saveAdminContact);
   $("#adminPasswordForm").addEventListener("submit", async event => {
     event.preventDefault();
     const message = $("#adminPasswordMessage");
