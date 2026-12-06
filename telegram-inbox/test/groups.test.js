@@ -1013,7 +1013,38 @@ test("a conversation can only be assigned to agents of its own group", async t =
     cookie: rootCookie,
     body: { assigneeId: groupB.agentId }
   });
-  assert.equal(rootCross.response.status, 400, "超级管理员也不能跨组派单");
+  assert.equal(rootCross.response.status, 403, "有分组的会话超管不派单");
+  assert.equal(rootCross.data.error, "组内派单归组长，超级管理员只读");
+
+  const rootSameGroup = await request(ctx.base, `/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { assigneeId: groupA.agentId }
+  });
+  assert.equal(rootSameGroup.response.status, 403, "同组也不派，派单是组长的事");
+
+  const ungroupedId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, created_at, updated_at, last_message_at)
+     VALUES ('assign-ungrouped-chat', 'telegram', 'private', '无组客户', 'open', ?, ?, ?)`
+  ).run(now, now, now).lastInsertRowid);
+  const rootUngrouped = await request(ctx.base, `/api/conversations/${ungroupedId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { assigneeId: groupA.agentId }
+  });
+  assert.equal(rootUngrouped.response.status, 400, "无分组会话只能派给无分组客服");
+  const ungroupedAgent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "assign-loose", password: "loose-pass-1", displayName: "无组客服" }
+  });
+  const rootUngroupedOk = await request(ctx.base, `/api/conversations/${ungroupedId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { assigneeId: ungroupedAgent.data.user.id }
+  });
+  assert.equal(rootUngroupedOk.response.status, 200, "无分组会话由超管兜底派单");
+  assert.equal(rootUngroupedOk.data.conversation.assigneeId, ungroupedAgent.data.user.id);
 
   const ownGroup = await request(ctx.base, `/api/conversations/${conversationId}`, {
     method: "PATCH",

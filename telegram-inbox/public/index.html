@@ -248,6 +248,7 @@
               <label class="select-label" id="assigneeLabel">
                 <span>客服</span>
                 <select id="assigneeSelect"></select>
+                <em id="assigneeHint" class="assignee-hint" hidden>组长安排</em>
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
               <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
@@ -1564,7 +1565,7 @@
           <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
           <li><b>团队</b>：「管理 → 员工与分组 → 团队管理」跨组管理成员、授予管理员、删除账号、重置密码。</li>
           <li><b>管理</b>：左侧六项——运行概览、账号与渠道、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证），外加「平台信息」。</li>
-          <li><b>组内安排</b>：谁接哪个客户、自动分配规则、每人上限都归组长，你这边只读；单个会话的「客服」下拉也只列该会话所属组的客服，跨组派单会被拒绝。</li>
+          <li><b>组内安排</b>：谁接哪个客户、自动分配规则、每人上限都归组长，你这边只读。有分组的会话里「客服」只显示当前是谁，改不了（后端也会拒绝）；没有分组的会话由你兜底安排。</li>
         </ul>
       </section>
     </div>

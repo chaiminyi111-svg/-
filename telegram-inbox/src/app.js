@@ -2391,6 +2391,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (!isAdminRole(req.user.role)) {
         return jsonError(res, 403, "只有管理员可以分配会话");
       }
+      // 组内派单归组长：有分组的会话超管只读，只有无分组的会话由超管兜底。
+      if (isSuperAdmin(req.user) && conversation.group_id) {
+        return jsonError(res, 403, "组内派单归组长，超级管理员只读");
+      }
       if (body.assigneeId !== null && body.assigneeId !== "") {
         assigneeId = parseId(body.assigneeId);
         if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");

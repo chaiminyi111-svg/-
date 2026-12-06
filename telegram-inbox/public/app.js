@@ -1567,10 +1567,13 @@ function renderAssigneeOptions(conversation) {
     select.appendChild(option);
   };
 
-  const isAdmin = isAdminUser();
-  select.disabled = !isAdmin;
+  const isSuper = isSuperAdminUser();
+  // 组内派单归组长：有分组的会话超管只读，无分组的会话才由超管兜底。
+  const canAssign = isAdminUser() && !(isSuper && conversation.groupId);
+  select.disabled = !canAssign;
+  $("#assigneeHint").hidden = !(isSuper && conversation.groupId);
 
-  if (isAdmin) {
+  if (canAssign) {
     addOption(null, "未分配");
     // 组内安排归组长：候选只列这个会话所属组的客服，超管也不在候选里。
     const conversationGroup = conversation.groupId ? Number(conversation.groupId) : null;
@@ -1591,14 +1594,14 @@ function renderAssigneeOptions(conversation) {
     ) {
       addOption(conversation.assigneeId, (conversation.assigneeName || "已停用客服") + "（不可分配）", true);
     }
-  } else if (conversation.assigneeId) {
+  } else {
     addOption(
-      conversation.assigneeId,
-      conversation.assigneeId === state.me.id ? "我" : (conversation.assigneeName || "其他客服"),
+      conversation.assigneeId || null,
+      conversation.assigneeId
+        ? (conversation.assigneeId === state.me?.id ? "我" : (conversation.assigneeName || "其他客服"))
+        : "未分配",
       true
     );
-  } else {
-    addOption(null, "未分配", true);
   }
 
   select.value = conversation.assigneeId ? String(conversation.assigneeId) : "";
