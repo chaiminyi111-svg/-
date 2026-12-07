@@ -41,6 +41,8 @@
 - 超管（`super_admin`）：无分组，看全站，建分组和组长。`POST /api/users` 里选「管理员（组长）」+ 分组时，会同步 `setGroupLeader`，分组卡片立刻显示管理员。
 - 组长（`admin`）：必须有 `group_id`，否则上号会报「你还没有被加入分组」。上号自动挂本组，只能建本组的客服和统计员。
 - 统计员 / 推广（`viewer`）：由组长在「团队 → 新增成员」里建，自动落到组长所在分组；只读，看本组账号、进人、重复，看不到会话、凭据和邀请码。
+- 上号权限（`b10757a` 之后）：`super_admin` 只做配置，**不能上号**（`createAccount` / `beginLogin` / `logout` / `reconnect` / `importSession` 全 403）；`admin|agent|viewer` 是「组长级」，都能上本组的号，号自动归本组。服务层用 `LEADER_ROLES` / `isLeader()`，路由层用 `requireLeaderOrAdmin`（超管保留只读和改分组）。`GET /api/accounts`、`/api/users`、`/api/groups` 对组长级开放；没分组的组长级用户在 `/api/users` 里只看得到自己。
+- 前端对应 `isGroupLeaderUser()`（`public/app.js`）控制 `#accountsBtn`、上号弹窗、`loadLeaderChannels()`（组长级走 `/api/accounts` 渲染，不能调 `/api/admin/diagnostics`）。
 - 没分组的统计员看不到任何账号（`listForGroup` 返回空），前端提示「你的账号还没加入分组」。
 
 ## Snapchat / Facebook 网页渠道（浏览器驱动）
