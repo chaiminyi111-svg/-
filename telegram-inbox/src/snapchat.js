@@ -167,6 +167,12 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         "--disable-background-networking",
         "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
         "--enable-low-end-device-mode",
+        // 后台标签页被降频会让轮询计时器停摆，低内存机器上照样要跑
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+        "--disable-accelerated-2d-canvas",
+        "--disable-software-rasterizer",
         // 只处理文字消息，图片解码是这台小机器的主要内存开销
         "--blink-settings=imagesEnabled=false",
         "--force-device-scale-factor=1",

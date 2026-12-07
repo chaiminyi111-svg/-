@@ -52,4 +52,9 @@
 - 实测 DOM：会话列表 `[role="listitem"]`，标题在 `[role="button"]` 的 `aria-labelledby="title-<uuid>"`，会话 id 就是这个 uuid；消息是 `li:has(> header time)`，正文 `span[dir="auto"]`，自己发的 header 是 `ME`。
 - 左侧「开启通知」横幅（`div.UriZL`）会拦截点击，打开页面后要关掉。
 - 打开过的会话会常驻内存，轮询只看列表预览、有新消息才点进去，否则 DOM 越跑越大。
-- 内存门槛：Chrome 稳定工作集约 300MB 以上。894MB 的阿里云实例跑不起来（load 冲到 8~10、swap 打满、轮询超时），需要 2G 内存或把浏览器放另一台机器用 CDP 连。
+- 内存门槛：Chrome 稳定工作集约 250~300MB。894MB 的阿里云实例**能跑一个号**（实测 2026-12：RSS 288MB、swap 用 670MB、load < 1），前提是：
+  - 磁盘 swap（`/swapfile` 4G，已写进 `/etc/fstab`；zram 2G 之外再加真实 swap，zram 压缩不增加容量）；
+  - `SNAPCHAT_MIN_AVAILABLE_MB=300`；
+  - **同一时刻只跑一个 Chrome**——两个浏览器同时开会把内存挤爆，页面直接变成 Snapchat 的「Oops! Something went wrong…」，`waitForSelector` 30s 超时、找不到输入框，看着像「登录失效」，其实是内存。
+  - systemd drop-in `/etc/systemd/system/telegram-inbox.service.d/oom.conf` 设 `OOMScoreAdjust=-600`，让内核优先杀 Chrome 而不是 node 服务（Chrome 被杀会自动重连）。
+- 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright + 真实 Chrome UA 打开 `web.snapchat.com`，能出 `[role="listitem"]` 说明 cookie 有效。
