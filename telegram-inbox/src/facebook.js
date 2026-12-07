@@ -618,7 +618,11 @@ function createFacebookService({
     loggedOut = false;
     lastError = null;
     await stop();
-    return start().then(() => status());
+    // 浏览器启动可能要十几秒，别让上传接口一直挂着：先返回，连接在后台继续
+    start().catch(error => {
+      lastError = error?.message || String(error);
+    });
+    return status();
   }
 
   async function logout() {

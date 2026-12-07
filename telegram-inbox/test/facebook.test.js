@@ -117,6 +117,16 @@ function writeState(ctx) {
   );
 }
 
+
+async function waitForRunning(service, ms = 4000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (service.running) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return service.running;
+}
+
 test("chatKey 与远端会话 ID 可以互转", () => {
   const key = chatKeyFor(7, "t_123");
   assert.equal(key, "facebook:7:t_123");
@@ -254,11 +264,11 @@ test("回复通过 Facebook 发出并落库", async () => {
 test("上传登录状态后可以连接，退出登录会清掉状态文件", async () => {
   const ctx = createContext();
   try {
-    const status = await ctx.service.importSession({
+    await ctx.service.importSession({
       cookies: [{ name: "c_user", value: "x", domain: ".facebook.com", path: "/" }]
     });
     assert.equal(Boolean(readSessionState(ctx.sessionPath)), true);
-    assert.equal(status.running, true);
+    assert.equal(await waitForRunning(ctx.service), true);
 
     await ctx.service.logout();
     assert.equal(readSessionState(ctx.sessionPath), null);
@@ -291,7 +301,7 @@ test("accounts 服务允许管理员上传 Facebook 登录状态", async () => {
       cookies: [{ name: "c_user", value: "x", domain: ".facebook.com", path: "/" }]
     });
     assert.equal(account.channel, "facebook");
-    assert.equal(account.status.running, true);
+    assert.equal(await waitForRunning(ctx.service), true);
   } finally {
     ctx.cleanup();
   }
