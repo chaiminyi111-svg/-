@@ -58,9 +58,8 @@
   - `--single-process --no-zygote`：Chrome 158 直接崩，Playwright 报 `Target page, context or browser has been closed`，不能用。
   - 同一份 `storage-state.json` 在内存充裕的机器上 20s 就渲染出 3 个会话，说明 cookie 有效、问题纯在资源。
   - 结论：要 ≥2GB 内存（建议 4GB），或把浏览器放另一台机器用 CDP 连。已做的缓解：4G `/swapfile`、apt 定时任务限流（`CPUQuota=40%`+`Nice=19`）、`OOMScoreAdjust=-600`、浏览器 20 分钟回收（`SNAPCHAT_RECYCLE_MINUTES`）、图片/媒体/字体请求拦截、登录检查窗口 120s、导航超时 90s。
-- 内存门槛：Chrome 稳定工作集约 250~300MB。894MB 的阿里云实例**能跑一个号**（实测 2026-12：RSS 288MB、swap 用 670MB、load < 1），前提是：
+- 内存门槛：Chrome 稳定工作集约 250~300MB，加上 node 与系统，1GB 档机器是临界值。**同一时刻只能跑一个浏览器**——两个同时开必崩，页面变成 Snapchat 的「Oops! Something went wrong…」，`waitForSelector` 超时、找不到输入框，看着像登录失效，其实是内存。服务器侧的配套：
   - 磁盘 swap（`/swapfile` 4G，已写进 `/etc/fstab`；zram 2G 之外再加真实 swap，zram 压缩不增加容量）；
   - `SNAPCHAT_MIN_AVAILABLE_MB=300`；
-  - **同一时刻只跑一个 Chrome**——两个浏览器同时开会把内存挤爆，页面直接变成 Snapchat 的「Oops! Something went wrong…」，`waitForSelector` 30s 超时、找不到输入框，看着像「登录失效」，其实是内存。
   - systemd drop-in `/etc/systemd/system/telegram-inbox.service.d/oom.conf` 设 `OOMScoreAdjust=-600`，让内核优先杀 Chrome 而不是 node 服务（Chrome 被杀会自动重连）。
 - 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright + 真实 Chrome UA 打开 `web.snapchat.com`，能出 `[role="listitem"]` 说明 cookie 有效。
