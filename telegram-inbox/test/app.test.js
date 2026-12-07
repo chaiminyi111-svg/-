@@ -16,6 +16,7 @@ const { createAIService, isAfterHours, isKeylessEndpoint, isPublicKeylessEndpoin
 const { autoAssignConversation, saveSettings } = require("../src/assignment");
 const { getStats } = require("../src/store");
 const { createApp } = require("../src/app");
+const { createAccountsService } = require("../src/accounts");
 const { createLogger } = require("../src/util");
 
 function startMockTelegram() {
@@ -471,7 +472,8 @@ test("Telegram support inbox end-to-end API", async t => {
     broadcast(event, targetUserId);
   };
   const telegram = createTelegramService({ db, config, logger, broadcaster });
-  const app = createApp({ db, config, telegram, broadcaster, logger });
+  const accounts = createAccountsService({ db, config, logger });
+  const app = createApp({ db, config, telegram, broadcaster, logger, accounts });
   const server = await new Promise(resolve => {
     const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
   });
@@ -1426,7 +1428,41 @@ test("Telegram support inbox end-to-end API", async t => {
     const viewer = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
     assert.equal(viewer.response.status, 200);
     assert.ok(viewer.data.leads.all.total >= 1);
-    assert.equal(viewer.data.rows.length, 0);
+    assert.equal(viewer.data.role, "viewer");
+    assert.equal(viewer.data.invite, null, "统计员不能拿到邀请码");
+  });
+
+  await t.test("viewer sees own group accounts for promotion", async () => {
+    const viewerRow = db.prepare("SELECT id, group_id FROM users WHERE username = 'viewer'").get();
+    const stamp = new Date().toISOString();
+    const group = db.prepare(
+      "INSERT INTO groups (name, created_at, updated_at) VALUES ('推广测试组', ?, ?)"
+    ).run(stamp, stamp);
+    const groupId = Number(group.lastInsertRowid);
+    db.prepare("UPDATE users SET group_id = ? WHERE id = ?").run(groupId, viewerRow.id);
+    const inserted = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json, created_at, updated_at)
+       VALUES ('telegram_user', 1, ?, '@promo_iso', ?, '{}', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo"), stamp, stamp);
+
+    const result = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
+    assert.equal(result.response.status, 200);
+    const rows = result.data.rows;
+    assert.ok(rows.length >= 1, "本组挂的号要出现在推广列表里");
+    assert.equal(rows.every(row => row.groupName === "推广测试组"), true, "只返回本组的号");
+    const row = rows.find(entry => entry.id === Number(inserted.lastInsertRowid));
+    assert.ok(row, "新挂的号要出现在列表里");
+    assert.equal(row.username, "@promo_iso");
+    assert.equal(row.leadsToday, 0);
+    assert.equal(row.duplicateToday, 0);
+    assert.equal("sessionPath" in row, false, "不能把登录凭据带给统计员");
+    assert.equal("credentials" in row, false);
+    assert.equal(result.data.accounts.total, rows.length);
+
+    db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(inserted.lastInsertRowid);
+    db.prepare("UPDATE users SET group_id = NULL WHERE id = ?").run(viewerRow.id);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });
 
   await t.test("viewer role can only read statistics", async () => {

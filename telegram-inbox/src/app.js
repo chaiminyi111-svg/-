@@ -2530,7 +2530,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     );
     const idleCutoff = new Date(Date.now() - 7 * 86400000).toISOString();
 
-    const accountRows = (accounts?.enabled ? accounts.list(req.user) : []).map(account => {
+    // 统计员（推广）看自己分组挂的号；管理员沿用原来的可见范围。
+    const visibleAccounts = !accounts?.enabled
+      ? []
+      : req.user.role === "viewer"
+        ? accounts.listForGroup(req.user)
+        : accounts.list(req.user);
+    const accountRows = visibleAccounts.map(account => {
       const status = account.status || {};
       const online = Boolean(status.running) ||
         (account.channel === "telegram_bot" && Boolean(status.configured));
@@ -2574,6 +2580,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({
       generatedAt: new Date().toISOString(),
       dayStartHour,
+      role: req.user.role,
       groupName: groupId ? (getGroup(db, groupId)?.name || "") : "全站",
       leads: {
         today: { total: leadsToday.total, duplicate: leadsToday.duplicate, valid: leadsToday.valid },
@@ -2600,7 +2607,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         expired: plan.expired
       },
       seats: { assigned: plan.seats, used: agentCount },
-      invite: activeInvite
+      // 邀请码能开出管理员账号，只给管理员看，统计员（推广）一律不下发。
+      invite: activeInvite && req.user.role !== "viewer"
         ? { code: activeInvite.code, groupName: activeInvite.groupName, asLeader: activeInvite.asLeader }
         : null,
       features: [

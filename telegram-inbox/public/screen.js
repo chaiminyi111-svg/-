@@ -254,7 +254,9 @@ function renderScreenBoard(data) {
   if (inviteTitle) {
     inviteTitle.textContent = data.invite?.code
       ? `邀请码：${data.invite.code}`
-      : "邀请码：未生成";
+      : data.role === "viewer"
+        ? "邀请码：仅管理员可见"
+        : "邀请码：未生成";
   }
   const gauge = $("#screenGaugeValue");
   if (gauge) gauge.textContent = screenPair(data.leads?.today?.total, data.leads?.today?.valid);

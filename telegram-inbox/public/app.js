@@ -2602,6 +2602,61 @@ async function loadStats() {
   }
 }
 
+async function loadViewerAccounts() {
+  const tbody = $("#viewerAccountRows");
+  if (!tbody) return;
+  let data;
+  try {
+    data = await api("/api/stats/screen");
+  } catch {
+    return;
+  }
+  const rows = data.rows || [];
+  tbody.replaceChildren();
+  if (!rows.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 8;
+    cell.className = "stats-empty";
+    cell.textContent = "本组还没有挂账号，找组长把号挂到分组后再看。";
+    row.appendChild(cell);
+    tbody.appendChild(row);
+    return;
+  }
+  for (const account of rows) {
+    const row = document.createElement("tr");
+    const nameCell = document.createElement("td");
+    nameCell.className = "agent-cell";
+    const name = document.createElement("strong");
+    name.textContent = account.username || account.label || `#${account.id}`;
+    const channel = document.createElement("span");
+    channel.textContent = [account.channelLabel, account.groupName].filter(Boolean).join(" · ");
+    nameCell.append(name, channel);
+
+    const statusCell = document.createElement("td");
+    statusCell.textContent = account.online
+      ? (account.idle7d ? "在线（7 天没进人）" : "在线")
+      : (account.loginRequired ? "待登录" : "离线");
+
+    const values = [
+      account.nickname || "—",
+      account.groupName || "—",
+      account.leadsToday,
+      account.duplicateToday,
+      account.leadsTotal,
+      account.duplicateTotal
+    ];
+    row.appendChild(nameCell);
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = typeof value === "string" ? value : Number(value || 0).toLocaleString("zh-CN");
+      row.appendChild(cell);
+    }
+    row.appendChild(statusCell);
+    tbody.appendChild(row);
+  }
+}
+
 async function loadViewerStats() {
   const days = Number($("#viewerRange").value) || 1;
   try {
@@ -2615,6 +2670,7 @@ async function loadViewerStats() {
     renderStats();
     renderTeamDaily();
     void loadDuplicatePanel();
+    void loadViewerAccounts();
     $("#viewerSubtitle").textContent = days === 1
       ? "只读统计账号 · 今日数据 · 不显示客户会话内容。"
       : `只读统计账号 · 最近 ${days} 天 · 不显示客户会话内容。`;

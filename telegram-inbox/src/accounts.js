@@ -94,13 +94,15 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return Number(user?.groupId) || null;
   }
 
-  function rowsForUser(user) {
-    if (!isAdmin(user)) return [];
-    const select = `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
+  const ACCOUNT_SELECT = `SELECT a.*, u.display_name AS owner_display_name, u.username AS owner_username,
               g.name AS group_name
        FROM channel_accounts a
        LEFT JOIN users u ON u.id = a.owner_id
        LEFT JOIN groups g ON g.id = a.group_id`;
+
+  function rowsForUser(user) {
+    if (!isAdmin(user)) return [];
+    const select = ACCOUNT_SELECT;
     if (isSuperAdmin(user)) {
       return db.prepare(`${select} ORDER BY a.channel, a.id`).all();
     }
@@ -229,6 +231,16 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   function list(user) {
     return rowsForUser(user).map(row => serialize(row));
+  }
+
+  // 统计员（推广）只读：只能看自己分组挂的号，用来对外推广和对账。
+  function listForGroup(user) {
+    const groupId = ownGroupId(user);
+    if (!groupId) return [];
+    return db
+      .prepare(`${ACCOUNT_SELECT} WHERE a.group_id = ? ORDER BY a.channel, a.id`)
+      .all(groupId)
+      .map(row => serialize(row));
   }
 
   function get(user, id) {
@@ -501,6 +513,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     channelAvailable,
     channelHint,
     list,
+    listForGroup,
     setGroup,
     get,
     createAccount,

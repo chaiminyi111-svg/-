@@ -371,8 +371,8 @@
         <div class="help-body">
           <h4>这个账号能看什么</h4>
           <ul>
-            <li>看得到：进人数、新分配、当前接待、未读、待处理、跟进中、已关闭、平均首响、平均解决、SLA 超时、每日进人 / 有效聊天、客服明细、团队汇总，可导出 CSV。</li>
-            <li>看不到：客户会话内容与消息正文、账号池、账号二维码和加好友链接；也不能修改分配或回复客户。</li>
+            <li>看得到：本组推广账号（账号名、昵称、备注、今日进人、今日重复、总进人、总重复、在线状态）、进人数、新分配、当前接待、未读、待处理、跟进中、已关闭、平均首响、平均解决、SLA 超时、每日进人 / 有效聊天、客服明细、团队汇总，可导出 CSV。</li>
+            <li>看不到：客户会话内容与消息正文、账号登录凭据、账号二维码和加好友链接、邀请码；也不能修改分配或回复客户。</li>
             <li>数据范围：只统计你所属分组，其他组的数据不会出现。</li>
           </ul>
           <h4>指标口径</h4>
@@ -427,6 +427,30 @@
               </tr>
             </thead>
             <tbody id="viewerAgentRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="stats-section viewer-table-section">
+        <div class="stats-section-head">
+          <div class="section-label">推广账号</div>
+          <span class="viewer-table-hint" id="viewerAccountHint">本组挂的号 · 今日进人按会话创建时间统计</span>
+        </div>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>昵称</th>
+                <th>备注</th>
+                <th>今日进人</th>
+                <th>今日重复</th>
+                <th>总进人</th>
+                <th>总重复</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="viewerAccountRows"></tbody>
           </table>
         </div>
       </section>
