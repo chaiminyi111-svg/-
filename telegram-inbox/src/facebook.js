@@ -12,6 +12,7 @@ const STATE_FILE = "storage-state.json";
 const MESSENGER_URL = "https://www.facebook.com/messages/t/";
 const DEFAULT_POLL_MS = 8000;
 const RECONNECT_DELAY_MS = 15000;
+const MAX_RECONNECT_ATTEMPTS = 3;
 const LOGIN_CHECK_MS = 45000;
 const MAX_THREADS = 30;
 
@@ -306,6 +307,7 @@ function createFacebookService({
   let stopping = false;
   let pollTimer = null;
   let reconnectTimer = null;
+  let connectFailures = 0;
   let polling = false;
 
   function emit(event) {
@@ -338,13 +340,20 @@ function createFacebookService({
   function scheduleReconnect() {
     clearReconnect();
     if (stopping || !configuredNow()) return;
+    if (connectFailures >= MAX_RECONNECT_ATTEMPTS) {
+      logger?.warn(`${scopeLabel}：连续重连失败已达上限，停止自动重连，请检查登录状态后手动重连`);
+      return;
+    }
+    const delay = RECONNECT_DELAY_MS * 2 ** Math.max(0, connectFailures - 1);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect().catch(error => {
         lastError = error?.message || String(error);
+        connectFailures += 1;
         logger?.warn("Facebook 账号重连失败", lastError);
+        scheduleReconnect();
       });
-    }, RECONNECT_DELAY_MS);
+    }, delay);
     reconnectTimer.unref?.();
   }
 
@@ -382,6 +391,7 @@ function createFacebookService({
       }
       running = true;
       lastError = null;
+      connectFailures = 0;
       loggedOut = false;
       me = (await session.loggedInAs?.()) || me;
       startPolling();
@@ -592,7 +602,8 @@ function createFacebookService({
       await connect();
     } catch (error) {
       lastError = error?.message || String(error);
-      logger?.warn("Facebook 账号启动失败", lastError);
+      connectFailures += 1;
+      logger?.warn("Facebook 账号启动失败（第 %d 次）", lastError, connectFailures);
       scheduleReconnect();
     }
   }

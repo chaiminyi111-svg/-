@@ -11,6 +11,7 @@ const CHANNEL = "snapchat";
 const STATE_FILE = "storage-state.json";
 const DEFAULT_POLL_MS = 5000;
 const RECONNECT_DELAY_MS = 15000;
+const MAX_RECONNECT_ATTEMPTS = 3;
 const LOGIN_CHECK_MS = 45000;
 
 // Snapchat Web 是 React 单页应用，DOM 会随版本变化。默认选择器尽量宽松，
@@ -299,6 +300,7 @@ function createSnapchatService({
   let stopping = false;
   let pollTimer = null;
   let reconnectTimer = null;
+  let connectFailures = 0;
   let polling = false;
 
   function emit(event) {
@@ -331,13 +333,20 @@ function createSnapchatService({
   function scheduleReconnect() {
     clearReconnect();
     if (stopping || !configuredNow()) return;
+    if (connectFailures >= MAX_RECONNECT_ATTEMPTS) {
+      logger?.warn(`${scopeLabel}：连续重连失败已达上限，停止自动重连，请检查登录状态后手动重连`);
+      return;
+    }
+    const delay = RECONNECT_DELAY_MS * 2 ** Math.max(0, connectFailures - 1);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect().catch(error => {
         lastError = error?.message || String(error);
+        connectFailures += 1;
         logger?.warn("Snapchat 账号重连失败", lastError);
+        scheduleReconnect();
       });
-    }, RECONNECT_DELAY_MS);
+    }, delay);
     reconnectTimer.unref?.();
   }
 
@@ -375,6 +384,7 @@ function createSnapchatService({
       }
       running = true;
       lastError = null;
+      connectFailures = 0;
       loggedOut = false;
       me = (await session.loggedInAs?.()) || me;
       startPolling();
@@ -575,7 +585,8 @@ function createSnapchatService({
       await connect();
     } catch (error) {
       lastError = error?.message || String(error);
-      logger?.warn("Snapchat 账号启动失败", lastError);
+      connectFailures += 1;
+      logger?.warn("Snapchat 账号启动失败（第 %d 次）", lastError, connectFailures);
       scheduleReconnect();
     }
   }
