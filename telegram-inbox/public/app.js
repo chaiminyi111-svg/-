@@ -2618,7 +2618,9 @@ async function loadViewerAccounts() {
     const cell = document.createElement("td");
     cell.colSpan = 8;
     cell.className = "stats-empty";
-    cell.textContent = "本组还没有挂账号，找组长把号挂到分组后再看。";
+    cell.textContent = data.groupName === "全站"
+      ? "你的账号还没加入分组，先让管理员把你加到分组，再来看推广账号。"
+      : "本组还没有挂账号，找组长把号挂到分组后再看。";
     row.appendChild(cell);
     tbody.appendChild(row);
     return;
