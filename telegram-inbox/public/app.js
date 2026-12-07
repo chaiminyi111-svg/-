@@ -6337,13 +6337,13 @@ function renderAdminDiagnostics() {
     $("#adminDiagnosticAccounts"),
     accounts,
     overview,
-    "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp 或 Snapchat。"
+    "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp、Snapchat 或 Facebook。"
   );
   renderAccountCards(
     $("#accountsList"),
     accounts.filter(account => account.channel !== "telegram_bot"),
     overview,
-    "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat）。"
+    "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
   );
 }
 
