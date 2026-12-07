@@ -167,6 +167,8 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         "--disable-background-networking",
         "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
         "--enable-low-end-device-mode",
+        // 只处理文字消息，图片解码是这台小机器的主要内存开销
+        "--blink-settings=imagesEnabled=false",
         "--force-device-scale-factor=1",
         "--renderer-process-limit=1",
         "--js-flags=--max-old-space-size=320"
@@ -201,6 +203,20 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     } catch {
       return false;
     }
+  }
+
+  let lastShotAt = 0;
+
+  async function captureDebugShot(tag) {
+    if (!page || Date.now() - lastShotAt < 180000) return;
+    lastShotAt = Date.now();
+    try {
+      const dir = path.join(sessionPath, "..", "..", "..", "debug");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `snapchat-${tag}-${Date.now()}.png`);
+      await page.screenshot({ path: file, timeout: 10000 });
+      logger?.warn(`Snapchat 调试截图：${file}（页面：${page.url()}）`);
+    } catch {}
   }
 
   async function dismissOverlays() {
@@ -261,7 +277,12 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
 
   async function listConversations() {
     if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
-    await page.waitForSelector(selectors.conversationItem, { timeout: 20000 });
+    await page.waitForSelector(selectors.conversationItem, { timeout: 30000 }).catch(async () => {
+      await page.goto("https://web.snapchat.com/web/", { waitUntil: "domcontentloaded" }).catch(() => {});
+      await page.waitForTimeout(2000);
+      await dismissOverlays();
+      await page.waitForSelector(selectors.conversationItem, { timeout: 30000 });
+    });
     const items = await page.$$eval(
       selectors.conversationItem,
       (nodes, sels) => nodes.map((node, index) => {
@@ -541,6 +562,7 @@ function createSnapchatService({
           }
         } catch (error) {
           logger?.warn(`Snapchat 账号读取会话失败（${conversation.title || conversation.id}）`, error?.message || String(error));
+          await captureDebugShot("read-fail");
         }
       }
     } finally {
