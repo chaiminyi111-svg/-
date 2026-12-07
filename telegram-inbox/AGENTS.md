@@ -1,0 +1,27 @@
+# AGENTS.md
+
+聚合客服台（Telegram / WhatsApp / Snapchat / Facebook 账号池）后端 + 前端。
+
+## 常用命令
+
+- 测试：`npm test`（node:test，158 项）
+- 语法检查：`node --check src/<file>.js`
+- 生产服务：`systemctl restart telegram-inbox`（`/opt/-/telegram-inbox`，端口 3000，nginx 反代 443）
+
+## 部署流程（必须遵守）
+
+本地 `tar`（排除 `data`、`node_modules`、`desktop`、`public/downloads`、`.env`、`*.bak-*`）→ SFTP 到 `/tmp/deploy.tgz` → 解到 `/tmp/stage` → `sudo diff -rq` 确认只多不少 → 备份 `/opt/-/backup-*.tgz` → `sudo cp -a /tmp/stage/. /opt/-/telegram-inbox/` → `sudo chown -R inbox:inbox` → 重启 → 验证 `api/health`、`/app`、日志。
+
+## 媒体链路
+
+- Telegram 媒体**不落盘就靠实时回源**，服务器到 `api.telegram.org` 会间歇性抖动（历史上 24h 内 115 次失败），因此：
+  - `src/telegram.js` `withRetry()` 只重试 `NETWORK_ERROR` / `BAD_RESPONSE` / `FILE_ERROR`，`API_ERROR`（如 file is too big）不重试。
+  - 入站媒体在 `ingestUpdate` 后异步 `cacheInboundMedia()` 落盘到 `data/inbound-media`，写 `meta.localFile`，完成后广播 `message.updated`；外发媒体在 `sendMedia` 直接落盘 `data/outbound-media`。
+  - `GET /api/messages/:id/media` 优先读本地文件，Telegram 渠道本地缺失才回源。
+  - Bot API 只能下载 20MB 以内的文件，超出的文档永远 502（`MEDIA_MAX_BYTES`）。
+- 前端 `appendImagePreview()` 首次失败自动重试一次，仍失败显示「图片加载失败，点击重试」。
+
+## 已知坑
+
+- `public/tickets.js`、`src/groups.js` 等生产文件是 600 权限，`diff` 必须加 `sudo`。
+- 渠道账号（`channel_accounts`）与用户表（`users`）解耦，删除用户不影响 bot 收消息。
