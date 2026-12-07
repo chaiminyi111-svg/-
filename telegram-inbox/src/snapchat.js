@@ -11,6 +11,10 @@ const { availableMemoryMb } = require("./system");
 const CHANNEL = "snapchat";
 const STATE_FILE = "storage-state.json";
 const DEFAULT_POLL_MS = 5000;
+const DEFAULT_CHROME_MAJOR = "158";
+// Snapchat 网页版会拒绝 HeadlessChrome 的 UA（返回 "Browser not supported"），
+// 必须伪装成真实 Chrome，否则登录状态有效也进不去聊天界面。
+const UA_TEMPLATE = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36";
 const RECONNECT_DELAY_MS = 15000;
 const MAX_RECONNECT_ATTEMPTS = 3;
 const LOGIN_CHECK_MS = 45000;
@@ -18,12 +22,12 @@ const LOGIN_CHECK_MS = 45000;
 // Snapchat Web 是 React 单页应用，DOM 会随版本变化。默认选择器尽量宽松，
 // 页面改版时用 SNAPCHAT_SELECTORS 覆盖这个对象即可，不用改下面的业务逻辑。
 const DEFAULT_SELECTORS = {
-  conversationList: '[data-testid="conversation-list"], [aria-label="Conversations"], [role="list"]',
-  conversationItem: '[data-testid="conversation-item"], [data-conversation-id], [role="listitem"]',
-  conversationTitle: '[data-testid="conversation-title"], [class*="title"]',
-  messageItem: '[data-testid="message-item"], [data-message-id], [data-direction]',
-  messageText: '[data-testid="message-text"], [class*="message"]',
-  composer: '[contenteditable="true"][role="textbox"], textarea[placeholder], [data-testid="chat-input"]'
+  conversationList: '[role="list"]',
+  conversationItem: '[role="listitem"]',
+  conversationTitle: '[role="button"]',
+  messageItem: 'li:has(> header time)',
+  messageText: 'span[dir="auto"]',
+  composer: '[contenteditable="true"][role="textbox"]'
 };
 
 class SnapchatError extends Error {
@@ -32,6 +36,26 @@ class SnapchatError extends Error {
     this.name = "SnapchatError";
     this.code = code;
   }
+}
+
+let cachedChromeMajor = null;
+
+function chromeMajor(executablePath) {
+  if (cachedChromeMajor) return cachedChromeMajor;
+  try {
+    const out = require("node:child_process")
+      .execFileSync(executablePath || "google-chrome", ["--version"], { timeout: 5000 })
+      .toString();
+    const match = out.match(/(\d+)\./);
+    if (match) cachedChromeMajor = match[1];
+  } catch {}
+  return cachedChromeMajor || DEFAULT_CHROME_MAJOR;
+}
+
+function resolveUserAgent(config, executablePath) {
+  const custom = (config?.snapchatUserAgent || "").trim();
+  if (custom) return custom;
+  return UA_TEMPLATE.replace("%s", chromeMajor(executablePath));
 }
 
 function loadPlaywright() {
@@ -148,13 +172,33 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     });
     context = await browser.newContext({
       storageState: normalizeSessionState(state),
+      userAgent: resolveUserAgent(config, executablePath),
+      locale: "en-US",
       viewport: { width: 1280, height: 900 }
+    });
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
     });
     context.setDefaultTimeout(30000);
     page = await context.newPage();
     await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(3000);
+    await dismissOverlays();
     return page;
+  }
+
+  async function dismissOverlays() {
+    if (!page) return;
+    for (const label of ["Not now", "Not Now"]) {
+      try {
+        const button = page.getByRole("button", { name: label, exact: true });
+        if (await button.count()) {
+          await button.first().click({ timeout: 3000 });
+          await page.waitForTimeout(800);
+          break;
+        }
+      } catch {}
+    }
   }
 
   async function isLoggedIn() {
@@ -197,42 +241,43 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     const items = await page.$$eval(
       selectors.conversationItem,
       (nodes, sels) => nodes.map((node, index) => {
-        const titleNode = sels.conversationTitle ? node.querySelector(sels.conversationTitle) : null;
-        const title = (
-          node.getAttribute("data-title") ||
-          titleNode?.textContent ||
-          node.textContent ||
-          ""
-        ).trim().split("\n")[0];
+        const button = sels.conversationTitle ? node.querySelector(sels.conversationTitle) : null;
+        const labelIds = (button?.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+        const titleId = labelIds.find((token) => token.startsWith("title-")) || "";
+        const titleNode = titleId ? document.getElementById(titleId) : null;
+        const lines = (button?.innerText || "").split("\n").map((line) => line.trim()).filter(Boolean);
         return {
-          id: node.getAttribute("data-conversation-id") || node.getAttribute("data-id") || node.id || `idx-${index}`,
-          title: title || "Snapchat 用户",
-          username: node.getAttribute("data-username") || ""
+          id: titleId.replace(/^title-/, "") || `idx-${index}`,
+          title: (titleNode?.textContent || lines[0] || "").trim() || "Snapchat 用户",
+          username: "",
+          preview: lines[1] || ""
         };
       }),
       selectors
     );
     const seen = new Set();
     return items.filter(item => {
-      if (seen.has(item.id)) return false;
+      if (!item.id || seen.has(item.id)) return false;
       seen.add(item.id);
       return true;
     });
   }
 
   async function openConversation(remoteId) {
-    const escaped = String(remoteId).replace(/"/g, '\\"');
-    const candidates = [
-      `${selectors.conversationItem}[data-conversation-id="${escaped}"]`,
-      `${selectors.conversationItem}[data-id="${escaped}"]`
-    ];
-    for (const selector of candidates) {
-      const handle = await page.$(selector);
-      if (handle) {
-        await handle.click();
-        await page.waitForTimeout(1200);
-        return true;
-      }
+    if (!page) return false;
+    const id = String(remoteId);
+    const selector = `${selectors.conversationItem}:has([aria-labelledby*="title-${id}"])`;
+    const item = await page.$(selector).catch(() => null);
+    if (item) {
+      const button = await item.$('[role="button"]');
+      await (button || item).click();
+      await page.waitForTimeout(1500);
+      return true;
+    }
+    if (/^[0-9a-f-]{36}$/i.test(id)) {
+      await page.goto(`https://www.snapchat.com/web/${id}`, { waitUntil: "domcontentloaded" }).catch(() => {});
+      await page.waitForTimeout(3000);
+      return true;
     }
     return false;
   }
@@ -241,29 +286,33 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
     const opened = await openConversation(remoteId);
     if (!opened) return [];
-    await page.waitForSelector(selectors.messageItem, { timeout: 15000 });
-    return page.$$eval(
+    await page.waitForSelector(selectors.messageItem, { timeout: 15000 }).catch(() => {});
+    const rows = await page.$$eval(
       selectors.messageItem,
-      (nodes, sels) => nodes.map((node, index) => {
-        const textNode = sels.messageText ? node.querySelector(sels.messageText) : null;
-        const body = (
-          node.getAttribute("data-text") ||
-          textNode?.textContent ||
-          node.textContent ||
-          ""
-        ).trim();
-        const direction = node.getAttribute("data-direction") ||
-          (String(node.className || "").match(/\b(out|outgoing|sent)\b/i) ? "out" : "in");
-        return {
-          id: node.getAttribute("data-message-id") || node.getAttribute("data-id") || "",
-          direction: direction === "out" ? "out" : "in",
-          body,
-          createdAt: node.getAttribute("data-timestamp") || "",
-          index
+      (nodes, sels) => {
+        const hash = (value) => {
+          let h = 0;
+          for (let i = 0; i < value.length; i++) h = (h * 31 + value.charCodeAt(i)) | 0;
+          return Math.abs(h).toString(36);
         };
-      }),
+        return nodes.map((node, index) => {
+          const sender = (node.querySelector("header span")?.textContent || "").trim();
+          const createdAt = node.querySelector("header time")?.getAttribute("datetime") || "";
+          const textNode = sels.messageText ? node.querySelector(sels.messageText) : null;
+          const body = (textNode?.textContent || "").trim();
+          return {
+            id: hash(`${sender}|${createdAt}|${body}`) || `idx-${index}`,
+            direction: /^me$/i.test(sender) ? "out" : "in",
+            body,
+            createdAt,
+            sender,
+            index
+          };
+        });
+      },
       selectors
     );
+    return rows.filter((row) => row.body);
   }
 
   async function sendMessage(remoteId, text) {

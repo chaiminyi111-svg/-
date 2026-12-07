@@ -50,6 +50,7 @@ const config = {
   snapchatHeadless: readBool("SNAPCHAT_HEADLESS", true),
   snapchatPollIntervalMs: Math.max(readInt("SNAPCHAT_POLL_MS", 5000), 2000),
   snapchatSelectors: (process.env.SNAPCHAT_SELECTORS || "").trim(),
+  snapchatUserAgent: (process.env.SNAPCHAT_USER_AGENT || "").trim(),
   facebookEnabled: readBool("FACEBOOK_ENABLED", false),
   facebookBrowserExecutable: (process.env.FACEBOOK_BROWSER_EXECUTABLE || "").trim(),
   facebookHeadless: readBool("FACEBOOK_HEADLESS", true),
