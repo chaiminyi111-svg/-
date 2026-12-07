@@ -17,7 +17,8 @@ const DEFAULT_CHROME_MAJOR = "158";
 const UA_TEMPLATE = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36";
 const RECONNECT_DELAY_MS = 15000;
 const MAX_RECONNECT_ATTEMPTS = 3;
-const LOGIN_CHECK_MS = 45000;
+// 小机器上 Snapchat 冷启动渲染会话列表能到一分钟以上，检查窗口给足，别把慢当成没登录
+const LOGIN_CHECK_MS = Number(process.env.SNAPCHAT_LOGIN_CHECK_MS || 120000);
 
 // Snapchat Web 是 React 单页应用，DOM 会随版本变化。默认选择器尽量宽松，
 // 页面改版时用 SNAPCHAT_SELECTORS 覆盖这个对象即可，不用改下面的业务逻辑。
@@ -177,21 +178,30 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         "--blink-settings=imagesEnabled=false",
         "--force-device-scale-factor=1",
         "--renderer-process-limit=1",
-        "--js-flags=--max-old-space-size=320"
+        "--disk-cache-size=4194304",
+        "--js-flags=--max-old-space-size=320 --max-semi-space-size=2"
       ]
     });
     context = await browser.newContext({
       storageState: normalizeSessionState(state),
       userAgent: resolveUserAgent(config, executablePath),
       locale: "en-US",
-      viewport: { width: 1024, height: 720 }
+      viewport: { width: 900, height: 640 }
+    });
+    // 图片/视频/字体对文字客服没用，直接掐掉请求，省内存也省带宽
+    await context.route("**/*", route => {
+      const type = route.request().resourceType();
+      if (type === "image" || type === "media" || type === "font") return route.abort();
+      return route.continue();
     });
     await context.addInitScript(() => {
       Object.defineProperty(navigator, "webdriver", { get: () => undefined });
     });
     context.setDefaultTimeout(30000);
+    // 小机器上磁盘/CPU 抢得厉害时，30s 导航超时会把正常连接判成失败
+    context.setDefaultNavigationTimeout(60000);
     page = await context.newPage();
-    await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded" });
+    await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded", timeout: 90000 });
     await page.waitForTimeout(3000);
     await dismissOverlays();
     return page;
@@ -429,7 +439,12 @@ function createSnapchatService({
   let connectFailures = 0;
   let polling = false;
   let pollCount = 0;
+  let connectedAt = 0;
+  let recycling = false;
   const previewCache = new Map();
+  // Snapchat 网页版是 SPA，会话开得越久渲染进程越胖；低内存机器上必须定期重开浏览器。
+  const recycleMinutes = Number(config?.snapchatRecycleMinutes || process.env.SNAPCHAT_RECYCLE_MINUTES || 45);
+  const recycleMinFreeMb = Number(config?.snapchatRecycleMinFreeMb || process.env.SNAPCHAT_RECYCLE_MIN_FREE_MB || 150);
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -514,6 +529,7 @@ function createSnapchatService({
         );
       }
       running = true;
+      connectedAt = Date.now();
       lastError = null;
       connectFailures = 0;
       loggedOut = false;
@@ -535,9 +551,46 @@ function createSnapchatService({
     }
   }
 
+  function recycleDue() {
+    if (!connectedAt) return false;
+    if (recycleMinutes > 0 && Date.now() - connectedAt > recycleMinutes * 60000) return true;
+    return availableMemoryMb() < recycleMinFreeMb;
+  }
+
+  async function recycle(reason) {
+    if (recycling || connecting) return;
+    recycling = true;
+    try {
+      logger?.info(`${scopeLabel}：${reason}，重开浏览器释放内存`);
+      clearPoll();
+      running = false;
+      const current = browser;
+      browser = null;
+      connectedAt = 0;
+      previewCache.clear();
+      if (current?.close) {
+        try { await current.close(); } catch {}
+      }
+      await connect();
+    } catch (error) {
+      lastError = error?.message || String(error);
+      logger?.warn(`${scopeLabel}：重开浏览器失败`, lastError);
+      scheduleReconnect();
+    } finally {
+      recycling = false;
+    }
+  }
+
   function startPolling() {
     clearPoll();
     pollTimer = setInterval(() => {
+      if (recycleDue()) {
+        const reason = connectedAt && recycleMinutes > 0 && Date.now() - connectedAt > recycleMinutes * 60000
+          ? `已连续运行 ${recycleMinutes} 分钟`
+          : `可用内存只剩 ${availableMemoryMb()}MB`;
+        recycle(reason).catch(() => {});
+        return;
+      }
       pollOnce().catch(error => {
         lastError = error?.message || String(error);
         logger?.warn("Snapchat 账号轮询失败", lastError);
@@ -787,6 +840,7 @@ function createSnapchatService({
     const current = browser;
     browser = null;
     running = false;
+    connectedAt = 0;
     if (current?.close) {
       try { await current.close(); } catch {}
     }

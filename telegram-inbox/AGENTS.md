@@ -52,6 +52,12 @@
 - 实测 DOM：会话列表 `[role="listitem"]`，标题在 `[role="button"]` 的 `aria-labelledby="title-<uuid>"`，会话 id 就是这个 uuid；消息是 `li:has(> header time)`，正文 `span[dir="auto"]`，自己发的 header 是 `ME`。
 - 左侧「开启通知」横幅（`div.UriZL`）会拦截点击，打开页面后要关掉。
 - 打开过的会话会常驻内存，轮询只看列表预览、有新消息才点进去，否则 DOM 越跑越大。
+- **实测结论（2026-12，生产 47.254.194.57）：894MB / 2vCPU 跑不动 Snapchat 网页版。** 数据：
+  - Chrome（本项目参数，单渲染进程、图片关）：RSS 288~411MB；冷启动 `goto` 60s+，会话列表 120s 内出不来 → 连接被判「没有进入聊天界面」。
+  - Firefox（Playwright 构建，`dom.ipc.processCount=1`、图片关）：加载后 RSS 445MB，机器 load 冲到 16~21。
+  - `--single-process --no-zygote`：Chrome 158 直接崩，Playwright 报 `Target page, context or browser has been closed`，不能用。
+  - 同一份 `storage-state.json` 在内存充裕的机器上 20s 就渲染出 3 个会话，说明 cookie 有效、问题纯在资源。
+  - 结论：要 ≥2GB 内存（建议 4GB），或把浏览器放另一台机器用 CDP 连。已做的缓解：4G `/swapfile`、apt 定时任务限流（`CPUQuota=40%`+`Nice=19`）、`OOMScoreAdjust=-600`、浏览器 20 分钟回收（`SNAPCHAT_RECYCLE_MINUTES`）、图片/媒体/字体请求拦截、登录检查窗口 120s、导航超时 90s。
 - 内存门槛：Chrome 稳定工作集约 250~300MB。894MB 的阿里云实例**能跑一个号**（实测 2026-12：RSS 288MB、swap 用 670MB、load < 1），前提是：
   - 磁盘 swap（`/swapfile` 4G，已写进 `/etc/fstab`；zram 2G 之外再加真实 swap，zram 压缩不增加容量）；
   - `SNAPCHAT_MIN_AVAILABLE_MB=300`；
