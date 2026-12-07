@@ -199,6 +199,14 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         }
       } catch {}
     }
+    // 左侧「开启通知」横幅会盖住会话列表并拦截点击，直接关掉
+    try {
+      const close = page.locator('[aria-label="close"]:visible').first();
+      if (await close.count()) {
+        await close.click({ timeout: 3000 });
+        await page.waitForTimeout(500);
+      }
+    } catch {}
   }
 
   async function isLoggedIn() {
@@ -270,9 +278,13 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     const item = await page.$(selector).catch(() => null);
     if (item) {
       const button = await item.$('[role="button"]');
-      await (button || item).click();
-      await page.waitForTimeout(1500);
-      return true;
+      try {
+        await (button || item).click({ timeout: 5000 });
+        await page.waitForTimeout(1500);
+        return true;
+      } catch {
+        await dismissOverlays();
+      }
     }
     if (/^[0-9a-f-]{36}$/i.test(id)) {
       await page.goto(`https://www.snapchat.com/web/${id}`, { waitUntil: "domcontentloaded" }).catch(() => {});
@@ -496,13 +508,17 @@ function createSnapchatService({
     try {
       const conversations = await browser.listConversations();
       for (const conversation of conversations) {
-        const messages = await browser.fetchMessages(conversation.id);
-        for (const message of messages) {
-          try {
-            await ingestMessage(conversation, message);
-          } catch (error) {
-            logger?.warn("Snapchat 账号处理消息失败", error?.message || String(error));
+        try {
+          const messages = await browser.fetchMessages(conversation.id);
+          for (const message of messages) {
+            try {
+              await ingestMessage(conversation, message);
+            } catch (error) {
+              logger?.warn("Snapchat 账号处理消息失败", error?.message || String(error));
+            }
           }
+        } catch (error) {
+          logger?.warn(`Snapchat 账号读取会话失败（${conversation.title || conversation.id}）`, error?.message || String(error));
         }
       }
     } finally {
