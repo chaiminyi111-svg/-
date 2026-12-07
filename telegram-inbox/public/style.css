@@ -1156,6 +1156,25 @@ textarea {
 
 .bubble .message-media:last-child { margin-bottom: 0; }
 
+.media-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  padding: 8px 12px;
+  border: 1px dashed rgba(13, 127, 180, .45);
+  border-radius: 9px;
+  background: rgba(13, 127, 180, .08);
+  color: #0d7fb4;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.media-retry:hover { background: rgba(13, 127, 180, .16); }
+.media-retry[hidden] { display: none; }
+
 .file-link {
   display: inline-flex;
   align-items: center;

@@ -1087,13 +1087,16 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(photoData.message.type, "photo");
     assert.equal(photoData.message.deliveryStatus, "sent");
     assert.equal(mock.mediaSent[1].method, "sendPhoto");
+    assert.ok(photoData.message.meta.localFile, "外发图片应落盘缓存");
+    assert.ok(fs.existsSync(path.join(tempDir, "outbound-media", photoData.message.meta.localFile)));
 
     const proxied = await fetch(`${base}/api/messages/${photoData.message.id}/media`, {
       headers: { cookie: adminCookie }
     });
     assert.equal(proxied.status, 200);
     assert.equal(proxied.headers.get("content-type"), "image/jpeg");
-    assert.equal(Buffer.from(await proxied.arrayBuffer()).toString(), "fake-image-bytes");
+    // 外发媒体已落盘，直接读本地文件，不再回源 Telegram
+    assert.equal(Buffer.from(await proxied.arrayBuffer()).toString(), "fake-jpg");
   });
 
   await t.test("APK 安装包按文件发送，客户收到原始安装包", async () => {
@@ -1209,6 +1212,24 @@ test("Telegram support inbox end-to-end API", async t => {
 
     const anonymous = await fetch(`${base}/api/messages/${photo.message.id}/media`);
     assert.equal(anonymous.status, 401);
+
+    // 收到图片后应落盘缓存，之后显示不再依赖回源 Telegram
+    let cachedMeta = {};
+    for (let attempt = 0; attempt < 60 && !cachedMeta.localFile; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const row = db.prepare("SELECT meta_json FROM messages WHERE id = ?").get(photo.message.id);
+      cachedMeta = JSON.parse(row?.meta_json || "{}");
+    }
+    assert.ok(cachedMeta.localFile, "图片应已落盘到 inbound-media");
+    assert.ok(fs.existsSync(path.join(tempDir, "inbound-media", cachedMeta.localFile)));
+
+    const localMedia = await fetch(`${base}/api/messages/${photo.message.id}/media`, {
+      headers: { cookie: adminCookie }
+    });
+    assert.equal(localMedia.status, 200);
+    assert.equal(localMedia.headers.get("content-type"), "image/jpeg");
+    assert.match(localMedia.headers.get("content-disposition"), /^inline;/);
+    assert.equal(Buffer.from(await localMedia.arrayBuffer()).toString(), "fake-image-bytes");
   });
 
   await t.test("conversation tags and notes are saved, searched and validated", async () => {

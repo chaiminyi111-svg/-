@@ -1267,6 +1267,11 @@ function closeImageViewer() {
   document.body.classList.remove("image-viewer-open");
 }
 
+function withCacheBust(source) {
+  const separator = source.includes("?") ? "&" : "?";
+  return `${source}${separator}retry=${Date.now()}`;
+}
+
 function appendImagePreview(bubble, source, { alt = "图片", fileName = "" } = {}) {
   const image = document.createElement("img");
   image.className = "message-media";
@@ -1274,8 +1279,36 @@ function appendImagePreview(bubble, source, { alt = "图片", fileName = "" } = 
   image.decoding = "async";
   image.alt = alt;
   image.src = source;
-  image.addEventListener("click", () => openImageViewer(source, { alt, fileName }));
-  bubble.appendChild(image);
+
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "media-retry";
+  retry.textContent = "图片加载失败，点击重试";
+  retry.hidden = true;
+
+  let autoRetried = false;
+  image.addEventListener("error", () => {
+    // 首次失败先自动重试一次（服务端到 Telegram 的连接会抖），仍然失败才交给用户。
+    if (!autoRetried) {
+      autoRetried = true;
+      image.src = withCacheBust(source);
+      return;
+    }
+    image.hidden = true;
+    retry.hidden = false;
+  });
+  image.addEventListener("load", () => {
+    image.hidden = false;
+    retry.hidden = true;
+  });
+  retry.addEventListener("click", () => {
+    retry.hidden = true;
+    image.hidden = false;
+    image.src = withCacheBust(source);
+  });
+  image.addEventListener("click", () => openImageViewer(image.src, { alt, fileName }));
+
+  bubble.append(image, retry);
   return image;
 }
 

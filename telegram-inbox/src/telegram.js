@@ -1,3 +1,5 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
 const { getConversationById } = require("./store");
@@ -12,6 +14,45 @@ const {
   toConversationSummary,
   toPublicMessage
 } = require("./util");
+
+// Bot API 只能下载 20MB 以内的文件，超过这个体积的媒体缓存也没意义。
+const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+const MEDIA_TYPES = new Set(["photo", "document", "video", "voice", "audio", "video_note", "sticker"]);
+const MEDIA_EXTENSION_BY_MIME = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+  "application/pdf": ".pdf"
+};
+const RETRYABLE_CODES = new Set(["NETWORK_ERROR", "BAD_RESPONSE", "FILE_ERROR"]);
+
+// 到 api.telegram.org 的连接会间歇性抖动，单次失败就让整张图片显示不出来。
+async function withRetry(task, { attempts = 3, baseDelayMs = 400 } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await task(attempt);
+    } catch (error) {
+      lastError = error;
+      const retryable = RETRYABLE_CODES.has(error?.code);
+      if (!retryable || attempt === attempts) break;
+      await sleep(baseDelayMs * attempt);
+    }
+  }
+  throw lastError;
+}
+
+function mediaExtension(fileName, mimeType) {
+  const fromName = path.extname(String(fileName || "")).toLowerCase();
+  if (fromName) return fromName;
+  return MEDIA_EXTENSION_BY_MIME[String(mimeType || "").toLowerCase()] || "";
+}
 
 class TelegramError extends Error {
   constructor(message, code = "TELEGRAM_ERROR", retryAfter = 0) {
@@ -509,6 +550,16 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       });
     }
     emit(payload);
+    if (messageRow && MEDIA_TYPES.has(messageRow.message_type) && !payload.message?.meta?.localFile) {
+      cacheInboundMedia(messageRow.id, payload.message?.meta || {})
+        .then(cached => {
+          if (!cached) return;
+          const fresh = db.prepare("SELECT * FROM messages WHERE id = ?").get(messageRow.id);
+          if (!fresh) return;
+          emit({ type: "message.updated", conversation: payload.conversation, message: toPublicMessage(fresh) });
+        })
+        .catch(error => logger?.warn("缓存 Telegram 媒体失败", error.message));
+    }
     try {
       await hooks?.onInbound?.({
         conversation: payload.conversation,
@@ -607,13 +658,22 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       Number(sent.date || Math.floor(Date.now() / 1000)) * 1000
     ).toISOString();
     const now = nowIso();
+    let localFile = "";
+    try {
+      localFile = `${Date.now()}-${crypto.randomUUID()}${mediaExtension(file.fileName, file.mimeType)}`;
+      fs.writeFileSync(path.join(mediaDir("outbound-media"), localFile), file.buffer, { mode: 0o600 });
+    } catch (error) {
+      localFile = "";
+      logger?.warn("保存外发媒体失败", error.message);
+    }
     const meta = {
       via: "bot",
       fileId: sentFile?.file_id || null,
       fileName: file.fileName,
       mimeType: file.mimeType,
       fileSize: file.buffer.length,
-      caption: file.caption || ""
+      caption: file.caption || "",
+      ...(localFile ? { localFile } : {})
     };
 
     const messageId = withTransaction(db, () => {
@@ -655,19 +715,59 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     return { message, conversation: summary };
   }
 
+  function mediaDir(subdir) {
+    const base = config.dataDir || path.join(config.root || process.cwd(), "data");
+    const dir = path.join(base, subdir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    return dir;
+  }
+
+  async function downloadMedia(meta) {
+    const file = await withRetry(() => client.getFile(meta.fileId));
+    if (!file?.file_path) return null;
+    const response = await withRetry(() => client.downloadFile(file.file_path));
+    return {
+      response,
+      fileName: meta.fileName || path.basename(file.file_path),
+      mimeType: meta.mimeType || response.headers.get("content-type") || "application/octet-stream",
+      fileSize: Number(file.file_size || meta.fileSize || 0)
+    };
+  }
+
   async function getMedia(messageRow) {
     const meta = safeJsonParse(messageRow.meta_json, {});
     if (!meta.fileId) return null;
+    return downloadMedia(meta);
+  }
 
-    const file = await client.getFile(meta.fileId);
-    if (!file?.file_path) return null;
-    const response = await client.downloadFile(file.file_path);
-    const fallbackName = path.basename(file.file_path);
-    return {
-      response,
-      fileName: meta.fileName || fallbackName,
-      mimeType: meta.mimeType || response.headers.get("content-type") || "application/octet-stream"
-    };
+  // 收到媒体就落盘：显示不再依赖实时访问 api.telegram.org，file_id 过期后也还能看。
+  async function cacheInboundMedia(messageId, meta) {
+    if (!meta?.fileId) return null;
+    if (Number(meta.fileSize) > MEDIA_MAX_BYTES) return null;
+    const row = db.prepare("SELECT meta_json FROM messages WHERE id = ?").get(messageId);
+    if (!row) return null;
+    const current = safeJsonParse(row.meta_json, {});
+    if (current.localFile) return null;
+
+    const media = await downloadMedia(meta);
+    if (!media?.response?.body) return null;
+    const buffer = Buffer.from(await new Response(media.response.body).arrayBuffer());
+    if (!buffer.length || buffer.length > MEDIA_MAX_BYTES) return null;
+
+    const localFile = `${Date.now()}-${crypto.randomUUID()}${mediaExtension(media.fileName, media.mimeType)}`;
+    fs.writeFileSync(path.join(mediaDir("inbound-media"), localFile), buffer, { mode: 0o600 });
+    db.prepare("UPDATE messages SET meta_json = ? WHERE id = ?").run(
+      JSON.stringify({
+        ...current,
+        localFile,
+        fileName: current.fileName || media.fileName,
+        mimeType: current.mimeType || media.mimeType,
+        fileSize: current.fileSize || buffer.length
+      }),
+      messageId
+    );
+    return { localFile, fileSize: buffer.length };
   }
 
   async function pollLoop() {
@@ -852,7 +952,8 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     sendReply,
     sendMedia,
     deleteMessage,
-    getMedia
+    getMedia,
+    cacheInboundMedia
   };
 }
 
@@ -861,5 +962,6 @@ module.exports = {
   TelegramError,
   createTelegramService,
   extractContent,
-  chatTitle
+  chatTitle,
+  withRetry
 };

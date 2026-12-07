@@ -2687,40 +2687,44 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!conversation) return jsonError(res, 404, "会话不存在");
     const channel = conversation.channel || "telegram";
 
-    if (channel === "whatsapp_web") {
-      const meta = safeJsonParse(message.meta_json, {});
-      const localFile = typeof meta.localFile === "string" ? path.basename(meta.localFile) : "";
-      if (!localFile) return jsonError(res, 501, "当前消息没有可用的本地媒体");
+    // 本地已落盘的媒体优先，避免每次都回源 Telegram / WhatsApp。
+    const meta = safeJsonParse(message.meta_json, {});
+    const localFile = typeof meta.localFile === "string" ? path.basename(meta.localFile) : "";
+    if (localFile) {
       const mediaDir = message.direction === "in" ? "inbound-media" : "outbound-media";
       const filePath = path.join(config.dataDir, mediaDir, localFile);
       let stat;
       try {
         stat = fs.statSync(filePath);
       } catch {
-        return jsonError(res, 404, "媒体文件不存在");
+        stat = null;
       }
-      if (!stat.isFile()) return jsonError(res, 404, "媒体文件不存在");
+      if (stat?.isFile()) {
+        const safeName = String(meta.fileName || localFile).replace(/["\\\r\n]/g, "_");
+        const mimeType = normalizeMediaMimeType(meta.mimeType, safeName);
+        const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
+          .test(mimeType);
+        res.setHeader("Content-Type", mimeType);
+        res.setHeader("Content-Length", String(stat.size));
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader(
+          "Content-Disposition",
+          `${safeInline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
+        );
+        res.setHeader("Cache-Control", "private, max-age=300");
+        fs.createReadStream(filePath)
+          .on("error", () => {
+            if (!res.headersSent) res.status(404).end();
+            else res.destroy();
+          })
+          .pipe(res);
+        return;
+      }
+      if (channel !== "telegram") return jsonError(res, 404, "媒体文件不存在");
+    }
 
-      const safeName = String(meta.fileName || "whatsapp-file").replace(/["\\\r\n]/g, "_");
-      const mimeType = normalizeMediaMimeType(meta.mimeType, safeName);
-      const safeInline = /^(image\/(jpeg|jpg|png|gif|webp|bmp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm))$/i
-        .test(mimeType);
-      const inline = safeInline;
-      res.setHeader("Content-Type", mimeType);
-      res.setHeader("Content-Length", String(stat.size));
-      res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader(
-        "Content-Disposition",
-        `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
-      );
-      res.setHeader("Cache-Control", "private, max-age=300");
-      fs.createReadStream(filePath)
-        .on("error", () => {
-          if (!res.headersSent) res.status(404).end();
-          else res.destroy();
-        })
-        .pipe(res);
-      return;
+    if (channel === "whatsapp_web") {
+      return jsonError(res, 501, "当前消息没有可用的本地媒体");
     }
 
     if (channel !== "telegram") {
