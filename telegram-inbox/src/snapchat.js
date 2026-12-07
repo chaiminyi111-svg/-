@@ -423,6 +423,7 @@ function createSnapchatService({
   let connectFailures = 0;
   let polling = false;
   let pollCount = 0;
+  const previewCache = new Map();
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -549,8 +550,14 @@ function createSnapchatService({
     try {
       pollCount += 1;
       if (pollCount % 12 === 0) await browser.persistSession?.();
+      // Snapchat 网页版打开过的会话会一直留在内存里，逐个点开会把内存撑爆。
+      // 平时只看列表预览，有新消息才点进去；每隔几轮做一次全量扫描兜底。
+      const fullScan = pollCount % 8 === 0;
       const conversations = await browser.listConversations();
       for (const conversation of conversations) {
+        const preview = String(conversation.preview || "");
+        if (!fullScan && previewCache.get(conversation.id) === preview) continue;
+        previewCache.set(conversation.id, preview);
         try {
           const messages = await browser.fetchMessages(conversation.id);
           for (const message of messages) {
