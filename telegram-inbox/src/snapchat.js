@@ -189,6 +189,20 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     return page;
   }
 
+  // Snapchat 会轮换登录 cookie（__Host-sc-a-auth-session 等），
+  // 不把轮换后的状态写回文件的话，重启后旧 cookie 已失效，会被踢回登录页。
+  async function persistSession() {
+    if (!context) return false;
+    try {
+      const state = await context.storageState();
+      if (!state?.cookies?.length) return false;
+      writeSessionState(sessionPath, state);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function dismissOverlays() {
     if (!page) return;
     for (const label of ["Not now", "Not Now"]) {
@@ -354,7 +368,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     }
   }
 
-  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, close };
+  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, persistSession, close };
 }
 
 function createSnapchatService({
@@ -387,6 +401,7 @@ function createSnapchatService({
   let reconnectTimer = null;
   let connectFailures = 0;
   let polling = false;
+  let pollCount = 0;
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -459,6 +474,9 @@ function createSnapchatService({
       if (browser !== session) {
         throw new SnapchatError("Snapchat 浏览器在连接过程中被关闭", "NOT_CONFIGURED");
       }
+      if (loggedIn) {
+        await session.persistSession?.();
+      }
       if (!loggedIn) {
         const where = session.currentUrl?.();
         throw new SnapchatError(
@@ -508,6 +526,8 @@ function createSnapchatService({
     if (!running || !browser || polling) return;
     polling = true;
     try {
+      pollCount += 1;
+      if (pollCount % 12 === 0) await browser.persistSession?.();
       const conversations = await browser.listConversations();
       for (const conversation of conversations) {
         try {
