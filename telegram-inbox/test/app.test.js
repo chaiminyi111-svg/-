@@ -1527,6 +1527,41 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(groupRemoved.response.status, 200, JSON.stringify(groupRemoved.data));
   });
 
+  await t.test("contact qr renders an image when the field holds a link", async () => {
+    const saved = await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "@demo", wechat: "", note: "", qr: "https://t.me/demo_contact" }
+    });
+    assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.contact.qrText, "https://t.me/demo_contact");
+    assert.match(saved.data.contact.qrImage, /^\/api\/site\/contact\/qr\.png\?v=[0-9a-f]{10}$/);
+
+    const png = await fetch(base + saved.data.contact.qrImage);
+    assert.equal(png.status, 200);
+    assert.equal(png.headers.get("content-type"), "image/png");
+    const bytes = Buffer.from(await png.arrayBuffer());
+    assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], "要返回 PNG");
+
+    const imageSaved = await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "@demo", qr: "/uploads/qr.png" }
+    });
+    assert.equal(imageSaved.data.contact.qrImage, "/uploads/qr.png");
+    assert.equal(imageSaved.data.contact.qrText, "");
+
+    const publicContact = await apiRequest(base, "/api/site/contact");
+    assert.equal(publicContact.response.status, 200);
+    assert.equal(publicContact.data.contact.qrImage, "/uploads/qr.png");
+
+    await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "", wechat: "", note: "", qr: "" }
+    });
+  });
+
   await t.test("viewer role can only read statistics", async () => {
     const stats = await apiRequest(base, "/api/stats?days=7", { cookie: viewerCookie });
     assert.equal(stats.response.status, 200);

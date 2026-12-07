@@ -585,6 +585,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ contact: site.contact() });
   });
 
+  // 联系方式里填的是链接（如 t.me）时现生成二维码；登录页要能直接取，所以不鉴权
+  app.get("/api/site/contact/qr.png", asyncRoute(async (req, res) => {
+    const png = await site.qrPng();
+    if (!png) return res.status(404).end();
+    res.setHeader("content-type", "image/png");
+    res.setHeader("cache-control", "public, max-age=3600");
+    res.end(png);
+  }));
+
   app.get("/api/health", (req, res) => {
     const telegramBotAccounts = Number(
       db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE channel = 'telegram_bot'").get().c

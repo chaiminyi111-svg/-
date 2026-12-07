@@ -436,9 +436,10 @@ function openPlanChip() {
 function openContactModal() {
   const contact = state.contact || {};
   const qr = $("#contactQr");
+  const qrSrc = contact.qrImage || contact.qr;
   if (qr) {
-    qr.hidden = !contact.qr;
-    if (contact.qr) qr.src = contact.qr;
+    qr.hidden = !qrSrc;
+    if (qrSrc) qr.src = qrSrc;
   }
   const telegramRow = $("#contactTelegramRow");
   if (telegramRow) {
