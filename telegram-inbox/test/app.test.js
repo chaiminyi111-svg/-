@@ -744,6 +744,9 @@ test("Telegram support inbox end-to-end API", async t => {
     }
     const closeRule = css.slice(css.indexOf(".screen-close {"), css.indexOf(".screen-close {") + 220);
     assert.match(closeRule, /z-index:\s*2/);
+    assert.match(css, /@keyframes screen-pulse/);
+    assert.match(css, /@media \(max-width: 1240px\)/);
+    assert.equal(css.split("{").length, css.split("}").length);
   });
 
   await t.test("download page is public", async () => {
