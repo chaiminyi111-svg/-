@@ -83,14 +83,12 @@ body.screen-open { overflow: hidden; }
   box-shadow: 0 0 10px #48e2a2;
   animation: screen-pulse 2s ease-in-out infinite;
 }
-
-@keyframes screen-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .35; transform: scale(.72); }
-}
 
 .screen-top::before {
   content: "";
+  pointer-events: none;
   position: absolute;
   left: 0;
   right: 0;
@@ -147,6 +145,8 @@ body.screen-open { overflow: hidden; }
 }
 
 .screen-close {
+  position: relative;
+  z-index: 2;
   width: 30px;
   height: 30px;
   border-radius: 6px;
@@ -250,6 +250,7 @@ body.screen-open { overflow: hidden; }
   border-radius: 2px;
   background: linear-gradient(180deg, #8fe3ff, #1f8fd0);
   box-shadow: 0 0 10px rgba(90, 210, 255, .8);
+  pointer-events: none;
 }
 
 .panel-deco {
@@ -422,13 +423,11 @@ body.screen-open { overflow: hidden; }
   border-left-color: rgba(255, 180, 84, .8);
   animation: screen-spin 9s linear infinite;
 }
-
-@keyframes screen-spin {
   to { transform: rotate(360deg); }
-}
 
 .gauge::after {
   content: "";
+  pointer-events: none;
   position: absolute;
   left: 4%;
   right: 4%;
@@ -501,6 +500,7 @@ body.screen-open { overflow: hidden; }
   bottom: -1px;
   height: 2px;
   background: linear-gradient(90deg, transparent, rgba(255, 180, 84, .9), transparent);
+  pointer-events: none;
 }
 
 .tile-value {
@@ -752,8 +752,6 @@ body.screen-open { overflow: hidden; }
   background: rgba(70, 170, 240, .35);
 }
 .screen-board ::-webkit-scrollbar-track { background: transparent; }
-
-@media (max-width: 1240px) {
   .screen-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
@@ -769,4 +767,3 @@ body.screen-open { overflow: hidden; }
   .screen-top { grid-template-columns: 1fr; justify-items: center; }
   .screen-top-left, .screen-top-right { justify-content: center; }
   .panel-table { min-height: 320px; }
-}

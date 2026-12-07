@@ -735,6 +735,17 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.match(html, /\.sidebar\b/);
   });
 
+  await t.test("screen board decorative layers never swallow clicks", async () => {
+    const css = await (await fetch(base + "/screen.css")).text();
+    const blocks = css.split("}").filter(block => block.includes('content: ""'));
+    assert.ok(blocks.length >= 3);
+    for (const block of blocks) {
+      assert.match(block, /pointer-events:\s*none/, block.trim().slice(0, 80));
+    }
+    const closeRule = css.slice(css.indexOf(".screen-close {"), css.indexOf(".screen-close {") + 220);
+    assert.match(closeRule, /z-index:\s*2/);
+  });
+
   await t.test("download page is public", async () => {
     const response = await fetch(base + "/download");
     assert.equal(response.status, 200);
