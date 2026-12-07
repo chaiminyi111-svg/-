@@ -995,12 +995,14 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(visible.data.counts.mine, 1);
     assert.equal(visible.data.counts.unassigned, 0);
 
+    // 组长级（客服）能把自己手上的客户转给本组同事
     const otherAssign = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",
       cookie: agent1Cookie,
       body: { assigneeId: agent2Id }
     });
-    assert.equal(otherAssign.response.status, 403);
+    assert.equal(otherAssign.response.status, 200);
+    assert.equal(otherAssign.data.conversation.assigneeId, agent2Id);
 
     const adminAssign2 = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",

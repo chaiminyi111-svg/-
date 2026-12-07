@@ -271,9 +271,19 @@ test("accounts 服务只允许管理员上传 Snapchat 登录状态", async () =
 
     await assert.rejects(
       () => accounts.importSession(agent, 1, { cookies: [{ name: "a", value: "b" }] }),
-      /只有管理员/
+      /这个号不在你的分组/
     );
-    const account = await accounts.importSession(ctx.admin, 1, {
+    const now = new Date().toISOString();
+    const groupId = Number(db.prepare(
+      "INSERT INTO groups (name, active, created_at, updated_at) VALUES (?, 1, ?, ?)"
+    ).run("测试组", now, now).lastInsertRowid);
+    db.prepare(
+      "INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at) VALUES (?, ?, ?, 'admin', 1, ?, ?, ?)"
+    ).run("kf-leader", "组长", "x", groupId, now, now);
+    const leader = { ...db.prepare("SELECT * FROM users WHERE username = 'kf-leader'").get(), groupId };
+    db.prepare("UPDATE channel_accounts SET group_id = ? WHERE id = 1").run(groupId);
+
+    const account = await accounts.importSession(leader, 1, {
       cookies: [{ name: "a", value: "b", domain: ".snapchat.com", path: "/" }]
     });
     assert.equal(account.channel, "snapchat");

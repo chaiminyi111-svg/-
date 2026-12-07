@@ -145,6 +145,28 @@ function isAdmin(user) {
   return isSuperAdmin(user) || isGroupAdmin(user);
 }
 
+// 组长级权限：本组管理员、客服、统计员一视同仁（超管只做配置，不参与上号）
+const LEADER_ROLES = new Set(["admin", "agent", "viewer"]);
+
+function isGroupLeader(user) {
+  return Boolean(user) && LEADER_ROLES.has(user.role);
+}
+
+// 超管保留只读/配置访问，具体能不能上号由服务层判断
+function requireLeaderOrAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isGroupLeader(req.user) && !isAdmin(req.user)) {
+    return res.status(403).json({ error: "需要组长权限" });
+  }
+  next();
+}
+
+function requireGroupLeader(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isGroupLeader(req.user)) return res.status(403).json({ error: "需要组长权限" });
+  next();
+}
+
 function requireAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: "请先登录" });
   if (!isAdmin(req.user)) return res.status(403).json({ error: "需要管理员权限" });
@@ -167,7 +189,10 @@ module.exports = {
   isSuperAdmin,
   isGroupAdmin,
   isAdmin,
+  isGroupLeader,
   requireSuperAdmin,
+  requireGroupLeader,
+  requireLeaderOrAdmin,
   COOKIE_NAME,
   hashPassword,
   verifyPassword,

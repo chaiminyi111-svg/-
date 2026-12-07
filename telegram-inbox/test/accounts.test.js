@@ -239,7 +239,7 @@ test("account login status and replies are delegated to the account service", as
   const before = accounts.get(ctx.admin, row.id);
   assert.equal(before.status.running, false);
 
-  const after = await accounts.beginLogin(ctx.admin, row.id);
+  const after = await accounts.beginLogin(ctx.leader, row.id);
   assert.equal(after.status.running, true);
   assert.match(after.status.qr, /^data:image\/png/);
   assert.equal(after.displayName, "管理员的手机");
@@ -258,11 +258,11 @@ test("account login status and replies are delegated to the account service", as
   assert.equal(deleted.remote, true);
   assert.deepEqual(calls.at(-1), ["deleteMessage", 42, 7]);
 
-  const reconnected = await accounts.reconnect(ctx.admin, row.id);
+  const reconnected = await accounts.reconnect(ctx.leader, row.id);
   assert.equal(reconnected.status.running, true);
   assert.deepEqual(calls.slice(-2), ["stop", "start"]);
 
-  await accounts.logout(ctx.admin, row.id);
+  await accounts.logout(ctx.leader, row.id);
   assert.equal(accounts.get(ctx.admin, row.id).status.running, false);
   assert.equal(calls.at(-1), "logout");
 });
@@ -284,7 +284,7 @@ test("deleting an account with conversations is rejected", async t => {
   });
 
   await assert.rejects(
-    () => accounts.remove(ctx.admin, row.id),
+    () => accounts.remove(ctx.leader, row.id),
     error => error.code === "CONFLICT"
   );
   assert.ok(accounts.get(ctx.admin, row.id));
@@ -467,7 +467,7 @@ test("admins can add multiple Telegram Bot accounts with independent tokens", as
   assert.equal(accounts.list(ctx.admin).filter(row => row.channel === "telegram_bot").length, 2);
   assert.equal("credentials_json" in accounts.get(ctx.admin, first.id), false);
 
-  await accounts.reconnect(ctx.admin, first.id);
+  await accounts.reconnect(ctx.leader, first.id);
   const online = accounts.get(ctx.admin, first.id);
   assert.equal(online.status.running, true);
   assert.equal(online.status.me.username, "bot_1001");
@@ -559,7 +559,7 @@ async function httpLogin(base, username, password) {
   return cookies[0].split(";")[0];
 }
 
-test("account APIs are admin-only and the shared inbox exposes account conversations", async t => {
+test("account APIs follow group leader scope and the shared inbox exposes account conversations", async t => {
   const ctx = setup();
   const { createApp } = require("../src/app");
   const { createBroadcaster } = require("../src/realtime");
@@ -632,13 +632,16 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
   assert.equal(third.response.status, 201, JSON.stringify(third.data));
   assert.notEqual(first.data.account.id, second.data.account.id);
 
+  // 没分组的客服能看到接口，但看不到别人的号，也上不了号
   const agentList = await httpRequest(base, "/api/accounts", { cookie: aliceCookie });
-  assert.equal(agentList.response.status, 403);
+  assert.equal(agentList.response.status, 200);
+  assert.equal(agentList.data.accounts.length, 0);
   const agentCreate = await httpRequest(base, "/api/accounts", {
     method: "POST", cookie: aliceCookie,
     body: { channel: "whatsapp_web", label: "Alice 的号" }
   });
   assert.equal(agentCreate.response.status, 403);
+  assert.match(agentCreate.data.error, /分组/);
   const agentDelete = await httpRequest(base, `/api/accounts/${first.data.account.id}`, {
     method: "DELETE", cookie: aliceCookie
   });
@@ -690,6 +693,34 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
     `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
      VALUES ('carol', 'Carol', ?, 'agent', 1, ?, ?, ?)`
   ).run(hashPassword("carol-pass-123"), ctx.groupId, nowIso(), nowIso());
+  const carolCookie = await httpLogin(base, "carol", "carol-pass-123");
+  const carolCreate = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: carolCookie,
+    body: { channel: "whatsapp_web", label: "Carol 的号" }
+  });
+  assert.equal(carolCreate.response.status, 201, JSON.stringify(carolCreate.data));
+  assert.equal(Number(carolCreate.data.account.groupId), ctx.groupId, "客服上号自动归本组");
+  const carolList = await httpRequest(base, "/api/accounts", { cookie: carolCookie });
+  assert.equal(carolList.response.status, 200);
+  assert.ok(
+    carolList.data.accounts.some(item => item.id === carolCreate.data.account.id),
+    "客服能看到本组的号"
+  );
+
+  const dave = ctx.db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+     VALUES ('dave', 'Dave', ?, 'viewer', 1, ?, ?, ?)`
+  ).run(hashPassword("dave-pass-123"), ctx.groupId, nowIso(), nowIso());
+  const viewerCookie = await httpLogin(base, "dave", "dave-pass-123");
+  const viewerList = await httpRequest(base, "/api/accounts", { cookie: viewerCookie });
+  assert.equal(viewerList.response.status, 200, "统计员也能看本组的号");
+  const viewerCreate = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: viewerCookie,
+    body: { channel: "whatsapp_web", label: "统计员的号" }
+  });
+  assert.equal(viewerCreate.response.status, 201, JSON.stringify(viewerCreate.data));
+  assert.equal(Number(viewerCreate.data.account.groupId), ctx.groupId, "统计员上号也自动归本组");
+
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
     method: "PATCH", cookie: leaderCookie,
     body: { assigneeId: Number(carol.lastInsertRowid) }

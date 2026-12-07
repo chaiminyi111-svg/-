@@ -181,7 +181,8 @@ test("admin console, audit, backup and security APIs", async t => {
     assert.equal(team.data.stats.duplicates.length, 0);
 
     const users = await apiRequest(base, "/api/users", { cookie: agentCookie });
-    assert.equal(users.response.status, 403);
+    assert.equal(users.response.status, 200, "组长级能看本组成员名单，派单要用");
+    assert.deepEqual(users.data.users.map(item => item.id), [agentId], "没有分组时只看得到自己");
 
     const adminStats = await apiRequest(base, "/api/stats?days=1", { cookie: adminCookie });
     assert.equal(adminStats.data.stats.agents.length, 2);

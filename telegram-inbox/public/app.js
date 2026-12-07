@@ -308,7 +308,7 @@ async function enterInbox() {
   renderContactEntries();
   ensureNotificationPermission();
   updateSoundButton();
-  if (isAdminUser()) await loadUsers();
+  if (isGroupLeaderUser()) await loadUsers();
   await Promise.all([
     loadTranslateConfig(),
     loadAiPreferences(),
@@ -331,6 +331,11 @@ function isSuperAdminUser() {
 
 function isAdminUser() {
   return state.me?.role === "admin" || isSuperAdminUser();
+}
+
+// 组长级权限：本组管理员、客服、统计员一视同仁（上号、派单）；超管只做配置
+function isGroupLeaderUser() {
+  return ["admin", "agent", "viewer"].includes(state.me?.role);
 }
 
 function applyRoleScope() {
@@ -360,7 +365,7 @@ function showInbox() {
   $("#viewerView").hidden = true;
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-  $("#accountsBtn").hidden = !isAdminUser() || isSuperAdminUser();
+  $("#accountsBtn").hidden = !isGroupLeaderUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
   $("#passwordBtn").hidden = false;
@@ -1603,7 +1608,7 @@ function renderAssigneeOptions(conversation) {
 
   const isSuper = isSuperAdminUser();
   // 组内派单归组长：有分组的会话超管只读，无分组的会话才由超管兜底。
-  const canAssign = isAdminUser() && !(isSuper && conversation.groupId);
+  const canAssign = isGroupLeaderUser() && !(isSuper && conversation.groupId);
   select.disabled = !canAssign;
   $("#assigneeHint").hidden = !(isSuper && conversation.groupId);
 
@@ -5436,7 +5441,7 @@ async function updateTeamUser(id, payload) {
     if (data.user.id === state.me.id) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-      $("#accountsBtn").hidden = !isAdminUser() || isSuperAdminUser();
+      $("#accountsBtn").hidden = !isGroupLeaderUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
       $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
       if (state.me.role !== "admin") {
@@ -5725,25 +5730,26 @@ function openAdminModal(tab = "overview") {
   const subtitle = $("#adminSubtitle");
   if (subtitle) {
     subtitle.textContent = superAdmin
-      ? "左边选一项，右边只看这一项。超级管理员只管配置、人和数据；账号由各分组组长在「上号」里添加，客户分配也由组长处理。"
+      ? "左边选一项，右边只看这一项。超级管理员只管配置、人和数据；上号由本组的人（组长、客服、统计员）在「上号」里做，客户分配也归本组。"
       : "左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。";
   }
   switchAdminTab(tab);
 }
 
 function openAccountsModal() {
-  if (!isAdminUser() || isSuperAdminUser()) return;
+  if (!isGroupLeaderUser()) return;
   $("#accountsModal").hidden = false;
   const message = $("#accountsAddMessage");
   if (message) message.hidden = true;
   ensureGroupsLoaded().then(() => {
     renderAccountGroupSelect();
-    loadAdminChannels();
+    if (isSuperAdminUser()) loadAdminChannels();
+    else loadLeaderChannels();
   });
 }
 
 function accountGroupOptions(selectedId) {
-  // 组长只能上本组的号，归属分组固定成本组
+  // 本组成员只能上本组的号，归属分组固定成本组
   if (!isSuperAdminUser()) {
     const own = Number(state.me?.groupId) || 0;
     return own
@@ -5767,7 +5773,7 @@ function renderAccountGroupSelect() {
   if (hint) {
     hint.textContent = isSuperAdminUser()
       ? "上号由各小组组长负责，这里只在需要时兜底"
-      : "组长只能上本组的号，添加后自动归到本组";
+      : "组长、客服、统计员都能上号，添加后自动归到本组";
     hint.hidden = false;
   }
 }
@@ -5837,7 +5843,7 @@ async function accountPoolAddAccount(event) {
 
 const ADMIN_TAB_HINTS = {
   overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
-  channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号由组长在顶栏「上号」里做，客户分配也归组长。",
+  channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号由本组的人在顶栏「上号」里做，客户分配也归本组。",
   employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
@@ -6292,8 +6298,10 @@ async function adminCleanup(preview) {
 }
 
 let adminChannelPollTimer = null;
+let leaderChannelPollTimer = null;
 
 async function loadAdminChannels() {
+  if (!isSuperAdminUser()) return loadLeaderChannels();
   try {
     const [diagData, userData] = await Promise.all([
       api("/api/admin/diagnostics"),
@@ -6303,6 +6311,30 @@ async function loadAdminChannels() {
     state.admin.users = userData.users || [];
     renderAdminDiagnostics();
     scheduleAdminChannelPoll();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+// 组长级只看本组账号，用 /api/accounts 渲染，不碰管理台诊断接口
+async function loadLeaderChannels() {
+  try {
+    const data = await api("/api/accounts");
+    const accounts = data.accounts || [];
+    renderChannelSummary(accounts);
+    renderAccountCards(
+      $("#accountsList"),
+      accounts.filter(account => account.channel !== "telegram_bot"),
+      [],
+      "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
+    );
+    if (leaderChannelPollTimer) clearTimeout(leaderChannelPollTimer);
+    leaderChannelPollTimer = null;
+    if (document.hidden) return;
+    if (!accounts.some(account => account.status?.loginInProgress)) return;
+    leaderChannelPollTimer = setTimeout(() => {
+      loadLeaderChannels().catch(() => {});
+    }, 3000);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -7006,6 +7038,7 @@ function bindEvents() {
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", loadViewerStats);
+  $("#viewerAccountsBtn").addEventListener("click", openAccountsModal);
   $("#viewerRange").addEventListener("change", loadViewerStats);
   $("#viewerPasswordBtn").addEventListener("click", () => {
     $("#passwordModal").hidden = false;

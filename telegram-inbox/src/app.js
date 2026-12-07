@@ -8,6 +8,9 @@ const {
   attachUser,
   requireAuth,
   requireAdmin,
+  requireGroupLeader,
+  requireLeaderOrAdmin,
+  isGroupLeader,
   requireStaff,
   requireSuperAdmin,
   isSuperAdmin,
@@ -541,6 +544,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (req.user?.role !== "viewer") return next();
     if (!req.path.startsWith("/api/")) return next();
     if (viewerAllowedPaths.has(req.path)) return next();
+    if (req.path.startsWith("/api/accounts")) return next();
+    if (req.path === "/api/groups") return next();
     return jsonError(res, 403, "统计员账号只能查看统计数据");
   });
 
@@ -771,7 +776,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return Boolean(req.user.groupId) && Number(req.user.groupId) === Number(id);
   }
 
-  app.get("/api/groups", requireAdmin, (req, res) => {
+  app.get("/api/groups", requireLeaderOrAdmin, (req, res) => {
     const groups = listGroups(db);
     res.json({
       groups: isSuperAdmin(req.user) ? groups : groups.filter(group => group.id === req.user.groupId)
@@ -880,7 +885,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
-  app.get("/api/users", requireAdmin, (req, res) => {
+  app.get("/api/users", requireLeaderOrAdmin, (req, res) => {
     const includeInactive = req.query.includeInactive === "1";
     const groupId = scopedGroupId(req.user);
     const where = [];
@@ -889,6 +894,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (groupId) {
       where.push("u.group_id = ?");
       params.push(groupId);
+    } else if (!isSuperAdmin(req.user) && !req.user.groupId) {
+      // 没被加入分组的组长级用户只能看到自己
+      where.push("u.id = ?");
+      params.push(req.user.id);
     }
     const rows = db.prepare(
       `SELECT u.id, u.username, u.display_name, u.role, u.active, u.group_id,
@@ -1777,7 +1786,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return jsonError(res, status, error?.message || "渠道账号操作失败");
   }
 
-  app.get("/api/accounts", requireAdmin, (req, res) => {
+  app.get("/api/accounts", requireLeaderOrAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     res.json({
       enabled: accounts.enabled,
@@ -1817,7 +1826,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
-  app.get("/api/accounts/:id", requireAdmin, (req, res) => {
+  app.get("/api/accounts/:id", requireLeaderOrAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     const account = id ? accounts.get(req.user, id) : null;
@@ -1825,7 +1834,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ account });
   });
 
-  app.post("/api/accounts", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     try {
       const row = await accounts.createAccount(
@@ -1843,7 +1852,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.patch("/api/accounts/:id", requireAdmin, (req, res) => {
+  app.patch("/api/accounts/:id", requireLeaderOrAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1856,7 +1865,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
-  app.post("/api/accounts/:id/login", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/login", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1869,7 +1878,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/password", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/password", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1882,7 +1891,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/logout", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/logout", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1896,7 +1905,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   // Snapchat 没有二维码登录：管理员在本机登录后把 Playwright storageState 传上来
-  app.post("/api/accounts/:id/session", requireAdmin, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/session", requireLeaderOrAdmin, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1909,7 +1918,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/relogin", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/relogin", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1923,7 +1932,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/reconnect", requireAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/reconnect", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1936,7 +1945,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.delete("/api/accounts/:id", requireAdmin, asyncRoute(async (req, res) => {
+  app.delete("/api/accounts/:id", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -2247,8 +2256,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     let nextTags = null;
 
     if (hasAssignee) {
-      if (!isAdminRole(req.user.role)) {
-        return jsonError(res, 403, "只有管理员可以分配会话");
+      if (!isAdminRole(req.user.role) && !isGroupLeader(req.user)) {
+        return jsonError(res, 403, "只有本组成员可以分配会话");
       }
       // 组内派单归组长：有分组的会话超管只读，只有无分组的会话由超管兜底。
       if (isSuperAdmin(req.user) && conversation.group_id) {

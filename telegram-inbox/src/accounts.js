@@ -43,8 +43,11 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return config.personalAccountsEnabled !== false;
   }
 
-  function isAdmin(user) {
-    return user?.role === "admin" || user?.role === "super_admin";
+  // 组长级权限：本组管理员、客服、统计员都可以给本组上号
+  const LEADER_ROLES = new Set(["admin", "agent", "viewer"]);
+
+  function isLeader(user) {
+    return Boolean(user) && LEADER_ROLES.has(user.role);
   }
 
   function channelAvailable(channel) {
@@ -101,7 +104,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
        LEFT JOIN groups g ON g.id = a.group_id`;
 
   function rowsForUser(user) {
-    if (!isAdmin(user)) return [];
+    if (!isLeader(user) && !isSuperAdmin(user)) return [];
     const select = ACCOUNT_SELECT;
     if (isSuperAdmin(user)) {
       return db.prepare(`${select} ORDER BY a.channel, a.id`).all();
@@ -112,16 +115,31 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   function canManage(user, row) {
-    if (!row || !isAdmin(user)) return false;
+    if (!row || (!isLeader(user) && !isSuperAdmin(user))) return false;
     if (isSuperAdmin(user)) return true;
     const groupId = ownGroupId(user);
     return Number(row.owner_id) === Number(user.id) ||
       Boolean(groupId) && Number(row.group_id) === groupId;
   }
 
-  function assertAdmin(user) {
-    if (!isAdmin(user)) {
-      throw new AccountError("只有管理员可以管理渠道账号", "FORBIDDEN");
+  function assertCanManage(user, row) {
+    if (!row) throw new AccountError("账号不存在", "NOT_FOUND");
+    if (canManage(user, row)) return row;
+    throw new AccountError(
+      isLeader(user) ? "这个号不在你的分组" : "需要组长权限才能管理渠道账号",
+      "FORBIDDEN"
+    );
+  }
+
+  function assertNotSuperAdmin(user) {
+    if (isSuperAdmin(user)) {
+      throw new AccountError("超级管理员不上号：扫码登录、退出、重连都由本组组长操作", "FORBIDDEN");
+    }
+  }
+
+  function assertLeader(user) {
+    if (!isLeader(user)) {
+      throw new AccountError("需要组长权限才能管理渠道账号", "FORBIDDEN");
     }
   }
 
@@ -254,7 +272,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
     if (!canManage(user, row)) {
       throw new AccountError(
-        isAdmin(user) ? "这个号不在你的分组，需要超级管理员调整" : "只有管理员可以管理渠道账号",
+        isLeader(user) ? "这个号不在你的分组，需要超级管理员调整" : "需要组长权限才能管理渠道账号",
         "FORBIDDEN"
       );
     }
@@ -299,11 +317,11 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (!enabled()) {
       throw new AccountError("渠道账号池未启用", "NOT_CONFIGURED");
     }
-    if (!isAdmin(user)) {
-      throw new AccountError("只有管理员可以添加渠道账号", "FORBIDDEN");
-    }
     if (isSuperAdmin(user)) {
-      throw new AccountError("超级管理员不上号：账号由各分组组长在「上号」里添加，自动归到本组", "FORBIDDEN");
+      throw new AccountError("超级管理员不上号：账号由本组组长、客服或统计员在「上号」里添加，自动归到本组", "FORBIDDEN");
+    }
+    if (!isLeader(user)) {
+      throw new AccountError("需要组长权限才能上号", "FORBIDDEN");
     }
     if (!CHANNELS.has(channel)) {
       throw new AccountError("不支持的渠道", "INVALID_INPUT");
@@ -314,7 +332,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     const own = ownGroupId(user);
     if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
     if (groupId && Number(groupId) !== own) {
-      throw new AccountError("管理员只能把号挂到自己的分组", "FORBIDDEN");
+      throw new AccountError("只能把号挂到自己的分组", "FORBIDDEN");
     }
     groupId = own;
 
@@ -379,9 +397,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function beginLogin(user, id) {
-    assertAdmin(user);
+    assertLeader(user);
+    assertNotSuperAdmin(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
     const service = serviceFor(row);
     const status = await service.beginLogin();
@@ -390,9 +409,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function submitPassword(user, id, password) {
-    assertAdmin(user);
+    assertLeader(user);
+    assertNotSuperAdmin(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     const service = services.get(row.id);
     if (!service?.submitPassword) throw new AccountError("当前账号不需要两步验证密码", "INVALID_INPUT");
     await service.submitPassword(password);
@@ -400,9 +420,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function logout(user, id) {
-    assertAdmin(user);
+    assertLeader(user);
+    assertNotSuperAdmin(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     const service = services.get(row.id);
     if (service) await service.logout();
     else {
@@ -416,9 +437,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function remove(user, id) {
-    assertAdmin(user);
+    assertLeader(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     const count = Number(
       db.prepare("SELECT COUNT(*) AS c FROM conversations WHERE account_id = ?").get(id).c
     );
@@ -465,9 +486,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function importSession(user, id, state) {
-    assertAdmin(user);
+    assertLeader(user);
+    assertNotSuperAdmin(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     if (row.channel !== "snapchat" && row.channel !== "facebook") {
       throw new AccountError("只有 Snapchat / Facebook 账号需要上传登录状态", "INVALID_INPUT");
     }
@@ -481,9 +503,10 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   }
 
   async function reconnect(user, id) {
-    assertAdmin(user);
+    assertLeader(user);
+    assertNotSuperAdmin(user);
     const row = rowById(id);
-    if (!canManage(user, row)) throw new AccountError("账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
     const service = serviceFor(row);
     await service.stop();
