@@ -6238,6 +6238,12 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       input.dataset.sessionUpload = String(account.id);
       upload.appendChild(input);
       row.appendChild(upload);
+      const paste = document.createElement("button");
+      paste.className = "mini-button";
+      paste.textContent = "粘贴登录状态";
+      paste.dataset.sessionPaste = String(account.id);
+      paste.dataset.sessionPasteLabel = account.channel === "facebook" ? "Facebook" : "Snapchat";
+      row.appendChild(paste);
     }
     const actions = document.createElement("div");
     actions.className = "admin-actions";
@@ -6481,6 +6487,48 @@ async function adminUploadChannelSession(accountId, file) {
     await loadAdminChannels();
   } catch (error) {
     showToast(error?.message || "上传失败，请确认文件是本机登录生成的 storage-state.json", "error");
+  }
+}
+
+function openPasteSession(accountId, channelLabel) {
+  state.pasteSessionAccount = accountId;
+  $("#pasteSessionHint").textContent = `在你自己电脑的 Chrome 里登录 ${channelLabel} 网页版，用 Cookie-Editor 导出 JSON 后粘贴到这里。`;
+  $("#pasteSessionText").value = "";
+  $("#pasteSessionError").hidden = true;
+  $("#pasteSessionModal").hidden = false;
+  $("#pasteSessionText").focus();
+}
+
+async function submitPastedSession() {
+  const error = $("#pasteSessionError");
+  const raw = $("#pasteSessionText").value.trim();
+  if (!raw) {
+    error.textContent = "先粘贴登录状态内容";
+    error.hidden = false;
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    error.textContent = "不是合法的 JSON，检查是否完整复制了导出内容";
+    error.hidden = false;
+    return;
+  }
+  const accountId = state.pasteSessionAccount;
+  if (!accountId) return;
+  const button = $("#pasteSessionSave");
+  button.disabled = true;
+  try {
+    await api(`/api/accounts/${accountId}/session`, { method: "POST", body: { storageState: parsed } });
+    $("#pasteSessionModal").hidden = true;
+    showToast("登录状态已保存，正在连接账号", "success");
+    await loadAdminChannels();
+  } catch (err) {
+    error.textContent = err?.message || "保存失败";
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -7091,10 +7139,17 @@ function bindEvents() {
     });
   }
   $("#accountsList").addEventListener("click", event => {
+    const pasteBtn = event.target.closest("[data-session-paste]");
+    if (pasteBtn) {
+      openPasteSession(Number(pasteBtn.dataset.sessionPaste), pasteBtn.dataset.sessionPasteLabel || "Snapchat");
+      return;
+    }
     const button = event.target.closest("[data-admin-account-action]");
     if (!button) return;
     adminAccountAction(button.dataset.adminAccountAction, Number(button.dataset.accountId));
   });
+  $("#pasteSessionClose").addEventListener("click", () => { $("#pasteSessionModal").hidden = true; });
+  $("#pasteSessionSave").addEventListener("click", submitPastedSession);
   $("#accountsList").addEventListener("submit", event => {
     const form = event.target.closest("[data-admin-password-form]");
     if (!form) return;

@@ -124,7 +124,7 @@ test("chatKey 与远端会话 ID 可以互转", () => {
 test("登录状态校验：没有 cookies 直接拒绝", () => {
   assert.throws(() => normalizeSessionState({ cookies: [] }), /没有 cookies/);
   assert.throws(() => normalizeSessionState("not-json"), /合法的 JSON/);
-  const ok = normalizeSessionState({ cookies: [{ name: "a", value: "b" }] });
+  const ok = normalizeSessionState({ cookies: [{ name: "a", value: "b", domain: ".snapchat.com" }] });
   assert.equal(ok.cookies.length, 1);
 });
 

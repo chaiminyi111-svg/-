@@ -5,6 +5,7 @@ const { withTransaction } = require("./db");
 const { getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
+const { normalizeStorageState } = require("./session-state");
 
 const CHANNEL = "snapchat";
 const STATE_FILE = "storage-state.json";
@@ -79,25 +80,9 @@ function clearSessionState(sessionPath) {
 
 // 上传的 Playwright storageState 至少要有 cookies，否则一定是空文件或抓错了内容
 function normalizeSessionState(input) {
-  let state = input;
-  if (typeof state === "string") {
-    try {
-      state = JSON.parse(state);
-    } catch {
-      throw new SnapchatError("登录状态文件不是合法的 JSON", "INVALID_INPUT");
-    }
-  }
-  if (!state || typeof state !== "object") {
-    throw new SnapchatError("登录状态文件内容为空", "INVALID_INPUT");
-  }
-  const cookies = Array.isArray(state.cookies) ? state.cookies : [];
-  if (!cookies.length) {
-    throw new SnapchatError("登录状态文件里没有 cookies，可能没有登录成功", "INVALID_INPUT");
-  }
-  if (cookies.length > 2000) {
-    throw new SnapchatError("登录状态文件异常（cookies 过多）", "INVALID_INPUT");
-  }
-  return { cookies, origins: Array.isArray(state.origins) ? state.origins : [] };
+  return normalizeStorageState(input, (message, code) => {
+    throw new SnapchatError(message, code);
+  });
 }
 
 function chatKeyFor(accountId, remoteId) {

@@ -550,6 +550,22 @@
     </div>
   </div>
 
+  <div id="pasteSessionModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pasteSessionTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="pasteSessionTitle">粘贴登录状态</h3>
+          <p id="pasteSessionHint">在你自己电脑的 Chrome 里登录网页版，用 Cookie-Editor 导出 JSON 后粘贴到这里。</p>
+        </div>
+        <button id="pasteSessionClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <p class="channel-note">支持 Cookie-Editor 导出的 cookies 数组，也支持本机 <code>npm run snapchat:login</code> 生成的 storage-state.json 全文。</p>
+      <textarea id="pasteSessionText" rows="10" spellcheck="false" placeholder='[{"name":"sc-a-user","value":"...","domain":".snapchat.com","path":"/","secure":true,"sameSite":"no_restriction"}]'></textarea>
+      <div id="pasteSessionError" class="form-error" hidden></div>
+      <div class="channel-actions"><button id="pasteSessionSave" class="primary" type="button">保存并上线</button></div>
+    </div>
+  </div>
+
   <div id="statsModal" class="modal" hidden>
     <div class="modal-card stats-card" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
       <header class="modal-head">
