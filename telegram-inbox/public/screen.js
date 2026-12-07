@@ -47,7 +47,7 @@ function startScreenClock() {
 }
 
 const SCREEN_FEATURE_ICONS = {
-  ai: "AI", translate: "译", tickets: "单", media: "图", groups: "组", ops: "巡"
+  ai: "AI", translate: "译", media: "图", groups: "组", ops: "巡"
 };
 
 const SCREEN_CHANNEL_SHORT = {

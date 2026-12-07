@@ -1413,8 +1413,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.ok(data.leads.all.total >= 1);
     assert.equal(data.leads.all.total, data.leads.all.valid + data.leads.all.duplicate);
     assert.ok(data.leads.today.total <= data.leads.all.total);
-    assert.equal(data.features.length, 6);
-    assert.ok(data.features.some(item => item.key === "tickets" && item.enabled));
+    assert.equal(data.features.length, 5);
     assert.equal(data.accounts.total, data.rows.length);
     assert.equal(data.accounts.online + data.accounts.offline, data.accounts.total);
     assert.equal(data.conversations.today, 1);
@@ -1783,19 +1782,12 @@ test("Telegram support inbox end-to-end API", async t => {
     });
     assert.equal(assigned.response.status, 200);
 
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO tickets (ticket_no, title, assignee_id, created_at, updated_at)
-       VALUES ('TK-DELETE-1', '待删除客服的工单', ?, ?, ?)`
-    ).run(userId, now, now);
-
     const deleted = await apiRequest(base, `/api/users/${userId}`, {
       method: "DELETE",
       cookie: adminCookie
     });
     assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
     assert.equal(deleted.data.unassignedConversations, 1);
-    assert.equal(deleted.data.unassignedTickets, 1);
 
     const conversation = await apiRequest(base, `/api/conversations/${conversationId}`, {
       cookie: adminCookie
@@ -1813,10 +1805,6 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(users.data.users.some(user => user.id === userId), false);
     const staleSession = await apiRequest(base, "/api/auth/me", { cookie: userCookie });
     assert.equal(staleSession.response.status, 401);
-    assert.equal(
-      db.prepare("SELECT assignee_id FROM tickets WHERE ticket_no = 'TK-DELETE-1'").get().assignee_id,
-      null
-    );
   });
 
   await t.test("deleting an employee with channel accounts is blocked", async () => {

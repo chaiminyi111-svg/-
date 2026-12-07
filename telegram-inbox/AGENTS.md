@@ -23,7 +23,7 @@
 
 ## 已知坑
 
-- `public/tickets.js`、`src/groups.js` 等生产文件是 600 权限，`diff` 必须加 `sudo`。
+- `src/groups.js` 等生产文件是 600 权限，`diff` 必须加 `sudo`。
 - 渠道账号（`channel_accounts`）与用户表（`users`）解耦，删除用户不影响 bot 收消息。
 - 「平台信息 → 二维码」（`site.contact.qr`）：填图片地址直接当 `src`；填 `https://t.me/xxx` 这类链接由 `/api/site/contact/qr.png` 现生成 PNG（公开接口，登录页要能取），换链接靠 `?v=<sha1>` 自动刷新。别把链接直接塞进 `<img src>`，会变裂图。
 

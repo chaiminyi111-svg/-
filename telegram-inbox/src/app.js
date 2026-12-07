@@ -41,7 +41,6 @@ const {
   shareCardQrDataUrl
 } = require("./share-cards");
 const { createAdminService } = require("./admin");
-const { createTicketsService, TicketError } = require("./tickets");
 const {
   generateTotpSecret,
   verifyTotp,
@@ -454,25 +453,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return service.sendReply(conversation, text, user, options);
   }
 
-  const tickets = createTicketsService({
-    db,
-    config,
-    logger,
-    broadcaster,
-    sendReply: sendConversationReply
-  });
-  app.locals.tickets = tickets;
   app.locals.admin = admin;
-
-  function ticketErrorResponse(res, error) {
-    const status = error?.code === "NOT_FOUND" ? 404
-      : error?.code === "FORBIDDEN" ? 403
-        : error?.code === "CONFLICT" ? 409
-          : error?.code === "NOT_CONFIGURED" ? 503
-            : error?.code === "INVALID_INPUT" ? 400
-              : 502;
-    return jsonError(res, status, error?.message || "工单操作失败");
-  }
 
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -1137,14 +1118,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     const now = nowIso();
     let unassignedConversations = 0;
-    let unassignedTickets = 0;
     withTransaction(db, () => {
       unassignedConversations = Number(
         db.prepare("UPDATE conversations SET assignee_id = NULL, assigned_at = NULL, updated_at = ? WHERE assignee_id = ?")
-          .run(now, id).changes
-      );
-      unassignedTickets = Number(
-        db.prepare("UPDATE tickets SET assignee_id = NULL, updated_at = ? WHERE assignee_id = ?")
           .run(now, id).changes
       );
       destroyUserSessions(db, id);
@@ -1153,10 +1129,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     audit(db, req.user.id, "user.deleted", "user", id, JSON.stringify({
       username: target.username,
       displayName: target.display_name,
-      unassignedConversations,
-      unassignedTickets
+      unassignedConversations
     }));
-    res.json({ ok: true, id, unassignedConversations, unassignedTickets });
+    res.json({ ok: true, id, unassignedConversations });
   });
 
   app.post("/api/users/:id/logout", requireAdmin, (req, res) => {
@@ -1183,16 +1158,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       maxActive: Number(body.maxActive) || 0
     });
     audit(db, req.user.id, "assignment.settings_updated", "settings", "assignment", JSON.stringify(settings));
-    res.json({ assignment: settings });
-  });
-
-  app.get("/api/admin/ticket-assignment", requireAdmin, (req, res) => {
-    res.json({ assignment: tickets.assignmentSettings() });
-  });
-
-  app.post("/api/admin/ticket-assignment", requireAdmin, (req, res) => {
-    const settings = tickets.saveAssignmentSettings(req.body || {});
-    audit(db, req.user.id, "ticket_assignment.settings_updated", "settings", "ticket_assignment", JSON.stringify(settings));
     res.json({ assignment: settings });
   });
 
@@ -1984,126 +1949,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.get("/api/tickets", requireAuth, (req, res) => {
-    try {
-      res.json(tickets.list(req.user, req.query));
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.get("/api/tickets/assignees", requireAuth, (req, res) => {
-    try {
-      res.json({ assignees: tickets.assignees(req.user) });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.get("/api/tickets/stats", requireAuth, (req, res) => {
-    try {
-      res.json({ stats: tickets.stats(req.user) });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.post("/api/tickets/batch-assign", requireAdmin, (req, res) => {
-    try {
-      const result = tickets.batchAssign(req.user, req.body?.ticketIds, req.body?.assigneeId ?? null);
-      res.json(result);
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.post("/api/tickets", requireAuth, asyncRoute(async (req, res) => {
-    try {
-      const ticket = tickets.create(req.user, req.body || {});
-      res.status(201).json({ ticket });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  }));
-
-  app.get("/api/tickets/:id", requireAuth, (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "工单不存在");
-    try {
-      res.json(tickets.get(req.user, id));
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.patch("/api/tickets/:id", requireAuth, (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "工单不存在");
-    try {
-      res.json({ ticket: tickets.update(req.user, id, req.body || {}) });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.post("/api/tickets/:id/claim", requireAuth, (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "工单不存在");
-    try {
-      res.json({ ticket: tickets.claim(req.user, id) });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.delete("/api/tickets/:id", requireAdmin, (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "工单不存在");
-    try {
-      res.json(tickets.remove(req.user, id));
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.post("/api/tickets/:id/comments", requireAuth, asyncRoute(async (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return jsonError(res, 404, "工单不存在");
-    try {
-      const result = await tickets.addComment(req.user, id, req.body || {});
-      res.status(201).json(result);
-    } catch (error) {
-      if (error instanceof TicketError) return ticketErrorResponse(res, error);
-      logger?.warn("工单评论发送失败", error.message);
-      const status = error.code === "NOT_CONFIGURED" ? 503
-        : error.code === "INVALID_INPUT" ? 400 : 502;
-      return jsonError(res, status, error.message || "发送评论失败");
-    }
-  }));
-
-  app.get("/api/conversations/:id/tickets", requireAuth, (req, res) => {
-    const id = parseId(req.params.id);
-    const conversation = accessibleConversation(req, id);
-    if (!conversation) return jsonError(res, 404, "会话不存在");
-    try {
-      res.json({ tickets: tickets.listForConversation(req.user, id) });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  });
-
-  app.post("/api/conversations/:id/tickets", requireAuth, asyncRoute(async (req, res) => {
-    const id = parseId(req.params.id);
-    const conversation = accessibleConversation(req, id);
-    if (!conversation) return jsonError(res, 404, "会话不存在");
-    try {
-      const ticket = tickets.create(req.user, { ...(req.body || {}), conversationId: id });
-      res.status(201).json({ ticket });
-    } catch (error) {
-      return ticketErrorResponse(res, error);
-    }
-  }));
-
   app.get("/api/conversations", requireAuth, (req, res) => {
     const mode = req.query.mode === "personal" ? "personal" : "shared";
     const groupId = scopedGroupId(req.user);
@@ -2625,7 +2470,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       features: [
         { key: "ai", label: "AI 自动回复", enabled: Boolean(config.aiEnabled && config.aiApiKey) },
         { key: "translate", label: "自动翻译", enabled: Boolean(config.googleTranslateApiKey) },
-        { key: "tickets", label: "工单系统", enabled: true },
         { key: "media", label: "媒体本地缓存", enabled: true },
         { key: "groups", label: "分组数据隔离", enabled: true },
         { key: "ops", label: "运维巡检", enabled: Boolean(config.opsChatId) }

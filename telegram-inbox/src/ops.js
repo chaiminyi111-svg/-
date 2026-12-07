@@ -143,20 +143,6 @@ function createOpsService({
     return [...alerts.values()].map(publicAlert);
   }
 
-  function ticketNumbers() {
-    const startIso = rangeStart(1, now(), config.dayStartHour).toISOString();
-    const rows = db.prepare("SELECT status, COUNT(*) AS c FROM tickets GROUP BY status").all();
-    const byStatus = {};
-    for (const row of rows) byStatus[row.status] = Number(row.c || 0);
-    const resolved = db.prepare(
-      "SELECT COUNT(*) AS c FROM tickets WHERE resolved_at IS NOT NULL AND resolved_at >= ?"
-    ).get(startIso);
-    return {
-      open: (byStatus.open || 0) + (byStatus.pending || 0),
-      resolvedToday: Number(resolved?.c || 0)
-    };
-  }
-
   function buildReport() {
     const hour = config.dayStartHour;
     const stats = store.getStats(db, 2, {
@@ -167,7 +153,6 @@ function createOpsService({
     const team = store.getTeamDailyStats(db, 2, { dayStartHour: hour });
     const teamDay = team.daily?.[0] || { team: {}, employees: [] };
     const leads = store.getLeadStats(db, 1, { dayStartHour: hour });
-    const tickets = ticketNumbers();
 
     const lines = [
       `📊 客服台日报（统计日 ${day.date}，12:00 起算）`,
@@ -177,8 +162,7 @@ function createOpsService({
       `新线索：${leads.total} 条（重复 ${leads.duplicate} 条）`,
       `平均首响：${stats.totals.avgFirstResponseMinutes ?? "—"} 分钟`,
       `SLA 超时：${stats.totals.slaBreaches || 0} 个会话`,
-      `未关闭会话：${(stats.totals.open || 0) + (stats.totals.pending || 0)} 个（未分配 ${stats.totals.unassigned || 0} 个）`,
-      `工单：未关闭 ${tickets.open} 个，今日解决 ${tickets.resolvedToday} 个`
+      `未关闭会话：${(stats.totals.open || 0) + (stats.totals.pending || 0)} 个（未分配 ${stats.totals.unassigned || 0} 个）`
     ];
 
     const ranked = (teamDay.employees || [])

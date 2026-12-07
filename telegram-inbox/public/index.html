@@ -125,7 +125,6 @@
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
-        <button id="ticketsBtn" class="ghost ticket-topbar-btn" type="button" hidden title="工单：组内的客户问题清单">工单<span id="ticketBadge" class="ticket-badge" hidden>0</span></button>
         <button id="teamBtn" class="ghost" type="button" hidden title="本组客服与接待规则">团队</button>
         <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
@@ -253,7 +252,6 @@
                 <em id="assigneeHint" class="assignee-hint" hidden>组长安排</em>
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
-              <button id="ticketFromConversationBtn" class="ghost ticket-chat-chip" type="button" title="把这个会话转成工单，跟进 SLA" hidden>建工单</button>
               <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
             </div>
           </header>
@@ -470,76 +468,6 @@
   </section>
 
   <div id="toast" class="toast" hidden></div>
-
-  <div id="ticketModal" class="modal ticket-modal" hidden>
-    <div class="modal-card tickets-card" role="dialog" aria-modal="true" aria-labelledby="ticketModalTitle">
-      <header class="tickets-head">
-        <div>
-          <h3 id="ticketModalTitle">工单</h3>
-          <p id="ticketScopeLine">组内工单：谁的问题、处理到哪一步、有没有超时。</p>
-        </div>
-        <div class="tickets-head-actions">
-          <button id="ticketNewBtn" class="primary" type="button">新建工单</button>
-          <button id="ticketRefreshBtn" class="ghost" type="button">刷新</button>
-          <button id="ticketClose" class="modal-close" type="button" aria-label="关闭">×</button>
-        </div>
-      </header>
-
-      <div class="tickets-layout">
-        <aside class="tickets-rail">
-          <div class="ticket-rail-label">视图</div>
-          <button class="ticket-view active" data-view="mine" type="button">
-            我的 <span class="ticket-view-count" data-count="mine">0</span>
-          </button>
-          <button class="ticket-view" data-view="unassigned" type="button">
-            待派 <span class="ticket-view-count" data-count="unassigned">0</span>
-          </button>
-          <button class="ticket-view" data-view="all" type="button">
-            全部 <span class="ticket-view-count" data-count="all">0</span>
-          </button>
-          <button class="ticket-view" data-view="overdue" type="button">
-            <i class="ticket-view-dot"></i> 超时 <span class="ticket-view-count" data-count="overdue">0</span>
-          </button>
-
-          <div class="ticket-rail-label">状态</div>
-          <div id="ticketStatusChips" class="ticket-categories"></div>
-
-          <div class="ticket-rail-label">优先级</div>
-          <div id="ticketPriorityChips" class="ticket-categories"></div>
-
-          <div id="ticketSlaSummary" class="ticket-sla-summary" hidden></div>
-        </aside>
-
-        <section class="tickets-list-pane">
-          <div class="ticket-search">
-            <input id="ticketSearch" type="search" placeholder="搜索工单号 / 标题 / 客户">
-          </div>
-          <div class="ticket-list-meta">
-            <span id="ticketListMeta">还没有工单</span>
-            <span class="ticket-list-meta-right">
-              <label class="ticket-select-all" id="ticketSelectAllWrap" hidden>
-                <input type="checkbox" id="ticketSelectAll">全选
-              </label>
-            </span>
-          </div>
-          <div class="ticket-bulk-bar" id="ticketBulkBar" hidden>
-            <span id="ticketBulkCount">已选 0 张</span>
-            <select id="ticketBulkAssignee"></select>
-            <button class="primary" id="ticketBulkApply" type="button">派单</button>
-            <button class="ghost" id="ticketBulkClear" type="button">取消</button>
-          </div>
-          <div id="ticketItems" class="ticket-items"></div>
-        </section>
-
-        <section id="ticketDetailPane" class="tickets-detail">
-          <div class="ticket-empty" id="ticketDetailEmpty">
-            <strong>选一张工单</strong>
-            <span>左边点一张工单看详情，或者点右上角「新建工单」。</span>
-          </div>
-        </section>
-      </div>
-    </div>
-  </div>
 
   <div id="teamModal" class="modal" hidden>
     <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="teamTitle">
@@ -1779,7 +1707,6 @@
   </section>
 
   <script src="/app.js"></script>
-  <script src="/tickets.js"></script>
   <script src="/screen.js"></script>
 </body>
 </html>

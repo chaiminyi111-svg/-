@@ -363,13 +363,11 @@ function showInbox() {
   $("#accountsBtn").hidden = !isAdminUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
-  $("#ticketsBtn").hidden = state.me.role === "viewer";
   $("#passwordBtn").hidden = false;
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
   applyRoleScope();
   renderTelegramState();
-  if (typeof refreshTicketBadge === "function") refreshTicketBadge();
 }
 
 function escapeHtml(value) {
@@ -1552,7 +1550,6 @@ function renderChatHeader() {
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
   $("#deleteConversationBtn").hidden = !isSuperAdminUser();
-  $("#ticketFromConversationBtn").hidden = state.me?.role === "viewer";
   $("#statusSelect").value = conversation.status;
   renderAssigneeOptions(conversation);
   renderReplyLanguageOptions(conversation);
@@ -5442,7 +5439,6 @@ async function updateTeamUser(id, payload) {
       $("#accountsBtn").hidden = !isAdminUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
       $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
-      $("#ticketsBtn").hidden = state.me.role === "viewer";
       if (state.me.role !== "admin") {
         $("#channelsModal").hidden = true;
         $("#accountsModal").hidden = true;
@@ -5953,7 +5949,6 @@ async function deleteUserAccount(user) {
     const result = await api(`/api/users/${user.id}`, { method: "DELETE" });
     const details = [];
     if (result.unassignedConversations) details.push(`释放 ${result.unassignedConversations} 个会话`);
-    if (result.unassignedTickets) details.push(`释放 ${result.unassignedTickets} 个工单`);
     showToast(`已删除 @${user.username}${details.length ? "，" + details.join("，") : ""}`, "success");
     await Promise.all([loadAdminUsers(), loadTeamUsers()]);
     await loadConversations({ silent: true });
@@ -7147,7 +7142,6 @@ function bindEvents() {
   });
   $("#adminSystemRefresh").addEventListener("click", loadAdminSystem);
   $("#teamBtn").addEventListener("click", () => openTeamModal());
-  if (typeof wireTicketEvents === "function") wireTicketEvents();
   $("#teamOpenGroups").addEventListener("click", () => {
     $("#teamModal").hidden = true;
     openGroupsModal();

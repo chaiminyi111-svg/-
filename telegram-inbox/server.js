@@ -89,16 +89,6 @@ async function main() {
 
   ai.resumeQueued();
 
-  const ticketEscalationTimer = setInterval(() => {
-    try {
-      const result = app.locals.tickets.escalateOverdue();
-      if (result.count) logger.warn(`工单 SLA 超时自动升级：${result.count} 个`);
-    } catch (error) {
-      logger.error("工单 SLA 超时升级失败", error.message);
-    }
-  }, 60_000);
-  ticketEscalationTimer.unref();
-
   if (legacyTelegramBotAccountId) {
     logger.info(`Telegram Bot 已迁移到渠道账号池：账号 #${legacyTelegramBotAccountId}`);
   } else {
@@ -126,7 +116,6 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`收到 ${signal}，正在关闭服务…`);
-    clearInterval(ticketEscalationTimer);
     ops.stop();
     ai.close();
     broadcaster.close();

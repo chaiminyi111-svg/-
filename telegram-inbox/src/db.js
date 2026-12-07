@@ -166,58 +166,6 @@ CREATE TABLE IF NOT EXISTS share_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_share_cards_created ON share_cards(created_at DESC);
 
-CREATE TABLE IF NOT EXISTS tickets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ticket_no TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'new'
-    CHECK (status IN ('new', 'in_progress', 'waiting_customer', 'resolved', 'closed')),
-  priority TEXT NOT NULL DEFAULT 'p2'
-    CHECK (priority IN ('p0', 'p1', 'p2', 'p3')),
-  category TEXT NOT NULL DEFAULT 'general',
-  requester_name TEXT NOT NULL DEFAULT '',
-  requester_handle TEXT,
-  conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
-  account_id INTEGER REFERENCES channel_accounts(id) ON DELETE SET NULL,
-  assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  first_response_due_at TEXT,
-  resolution_due_at TEXT,
-  first_responded_at TEXT,
-  resolved_at TEXT,
-  closed_at TEXT,
-  escalated_at TEXT,
-  tags_json TEXT NOT NULL DEFAULT '[]',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
-CREATE INDEX IF NOT EXISTS idx_tickets_assignee ON tickets(assignee_id);
-CREATE INDEX IF NOT EXISTS idx_tickets_conversation ON tickets(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_tickets_priority ON tickets(priority);
-CREATE INDEX IF NOT EXISTS idx_tickets_due ON tickets(resolution_due_at);
-
-CREATE TABLE IF NOT EXISTS ticket_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  type TEXT NOT NULL,
-  from_value TEXT,
-  to_value TEXT,
-  body TEXT,
-  visibility TEXT NOT NULL DEFAULT 'internal'
-    CHECK (visibility IN ('internal', 'customer', 'system')),
-  message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket ON ticket_events(ticket_id, created_at, id);
-
-CREATE TABLE IF NOT EXISTS ticket_sequences (
-  day TEXT PRIMARY KEY,
-  next INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -251,7 +199,6 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "detected_language", "TEXT");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
-  ensureColumn(db, "tickets", "escalated_at", "TEXT");
   ensureColumn(db, "messages", "language", "TEXT");
   ensureColumn(db, "messages", "translated_body", "TEXT");
   ensureColumn(db, "messages", "translation_language", "TEXT");
@@ -275,7 +222,6 @@ function openDatabase(dbPath) {
   db.exec("UPDATE users SET ai_allowed = 1 WHERE role IN ('admin', 'super_admin')");
   migrateSuperAdminRole(db);
   migrateGroups(db);
-  migrateTicketGroups(db);
   db.exec(`
     UPDATE conversations
     SET assigned_at = COALESCE(last_message_at, created_at, updated_at)
@@ -439,22 +385,6 @@ function migrateGroups(db) {
           WHERE a.id = conversations.account_id
        )
      WHERE group_id IS NULL AND account_id IS NOT NULL
-  `);
-}
-
-function migrateTicketGroups(db) {
-  ensureColumn(db, "tickets", "group_id", "INTEGER");
-  db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_group ON tickets(group_id)");
-  // 老工单没有分组：先跟会话走，再跟创建人走，剩下的留在 null（平台级，只有超管看得到）。
-  db.exec(`
-    UPDATE tickets
-       SET group_id = (SELECT c.group_id FROM conversations c WHERE c.id = tickets.conversation_id)
-     WHERE group_id IS NULL AND conversation_id IS NOT NULL
-  `);
-  db.exec(`
-    UPDATE tickets
-       SET group_id = (SELECT u.group_id FROM users u WHERE u.id = tickets.created_by)
-     WHERE group_id IS NULL AND created_by IS NOT NULL
   `);
 }
 

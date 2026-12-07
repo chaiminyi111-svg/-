@@ -20,20 +20,7 @@ const CONVERSATION_SELECT = `
          a.owner_id AS account_owner_id,
          a.display_name AS account_display_name,
          ao.display_name AS account_owner_name,
-         g.name AS group_name,
-         (SELECT COUNT(*) FROM tickets t
-           WHERE t.conversation_id = c.id
-             AND t.status NOT IN ('resolved', 'closed')) AS open_ticket_count,
-         (SELECT t.id FROM tickets t
-           WHERE t.conversation_id = c.id
-           ORDER BY CASE t.status WHEN 'resolved' THEN 1 WHEN 'closed' THEN 2 ELSE 0 END,
-                    t.updated_at DESC, t.id DESC
-           LIMIT 1) AS latest_ticket_id,
-         (SELECT t.ticket_no FROM tickets t
-           WHERE t.conversation_id = c.id
-           ORDER BY CASE t.status WHEN 'resolved' THEN 1 WHEN 'closed' THEN 2 ELSE 0 END,
-                    t.updated_at DESC, t.id DESC
-           LIMIT 1) AS latest_ticket_no
+         g.name AS group_name
   FROM conversations c
   LEFT JOIN users u ON u.id = c.assignee_id
   LEFT JOIN channel_accounts a ON a.id = c.account_id
