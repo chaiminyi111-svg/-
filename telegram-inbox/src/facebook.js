@@ -139,7 +139,20 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     browser = await chromium.launch({
       headless,
       executablePath,
-      args: ["--no-sandbox", "--disable-dev-shm-usage"]
+      args: [
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--disable-sync",
+        "--no-first-run",
+        "--disable-default-apps",
+        "--mute-audio",
+        "--disable-background-networking",
+        "--disable-features=IsolateOrigins,site-per-process",
+        "--renderer-process-limit=1",
+        "--js-flags=--max-old-space-size=384"
+      ]
     });
     context = await browser.newContext({
       storageState: normalizeSessionState(state),
