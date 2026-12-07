@@ -165,16 +165,18 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         "--disable-default-apps",
         "--mute-audio",
         "--disable-background-networking",
-        "--disable-features=IsolateOrigins,site-per-process",
+        "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
+        "--enable-low-end-device-mode",
+        "--force-device-scale-factor=1",
         "--renderer-process-limit=1",
-        "--js-flags=--max-old-space-size=384"
+        "--js-flags=--max-old-space-size=320"
       ]
     });
     context = await browser.newContext({
       storageState: normalizeSessionState(state),
       userAgent: resolveUserAgent(config, executablePath),
       locale: "en-US",
-      viewport: { width: 1280, height: 900 }
+      viewport: { width: 1024, height: 720 }
     });
     await context.addInitScript(() => {
       Object.defineProperty(navigator, "webdriver", { get: () => undefined });
