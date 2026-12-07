@@ -1444,10 +1444,14 @@
                 <select id="adminNewRole">
                   <option value="agent">客服</option>
                   <option value="viewer">统计员（只读）</option>
-                  <option value="admin">管理员</option>
+                  <option value="admin">管理员（组长）</option>
                 </select>
               </label>
+              <label>分组
+                <select id="adminNewGroup"></select>
+              </label>
             </div>
+            <p class="channel-note">选「管理员（组长）」会同时把他设为该组组长，原组长降为客服；统计员不选分组就看不到任何账号。</p>
             <button class="primary" type="submit">创建账号</button>
             <div id="adminUserMessage" class="form-error" hidden></div>
           </form>

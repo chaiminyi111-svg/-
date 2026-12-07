@@ -1465,6 +1465,68 @@ test("Telegram support inbox end-to-end API", async t => {
     db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });
 
+  await t.test("super admin creates a group leader who then adds a viewer", async () => {
+    const groupRes = await apiRequest(base, "/api/groups", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { name: "新组长组" }
+    });
+    assert.equal(groupRes.response.status, 201, JSON.stringify(groupRes.data));
+    const groupId = groupRes.data.group.id;
+
+    const leaderRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: {
+        username: "leader_new",
+        displayName: "新组长",
+        password: "leader-pass-1",
+        role: "admin",
+        groupId
+      }
+    });
+    assert.equal(leaderRes.response.status, 201, JSON.stringify(leaderRes.data));
+    assert.equal(leaderRes.data.user.role, "admin");
+    assert.equal(leaderRes.data.user.groupId, groupId);
+
+    const groups = await apiRequest(base, "/api/groups", { cookie: adminCookie });
+    const created = groups.data.groups.find(group => group.id === groupId);
+    assert.equal(created.leaderId, leaderRes.data.user.id, "建组长时要一并设为该组组长");
+
+    const leaderCookie = await login(base, "leader_new", "leader-pass-1");
+    const viewerRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: leaderCookie,
+      body: {
+        username: "viewer_new",
+        displayName: "新统计员",
+        password: "viewer-pass-1",
+        role: "viewer"
+      }
+    });
+    assert.equal(viewerRes.response.status, 201, JSON.stringify(viewerRes.data));
+    assert.equal(viewerRes.data.user.role, "viewer");
+    assert.equal(viewerRes.data.user.groupId, groupId, "组长建的统计员要落在本组");
+
+    const newViewerCookie = await login(base, "viewer_new", "viewer-pass-1");
+    const screen = await apiRequest(base, "/api/stats/screen", { cookie: newViewerCookie });
+    assert.equal(screen.response.status, 200);
+    assert.equal(screen.data.role, "viewer");
+    assert.equal(screen.data.invite, null);
+    assert.equal(screen.data.groupName, "新组长组");
+
+    for (const userId of [viewerRes.data.user.id, leaderRes.data.user.id]) {
+      const removed = await apiRequest(base, `/api/users/${userId}`, { method: "DELETE", cookie: adminCookie });
+      assert.equal(removed.response.status, 200, JSON.stringify(removed.data));
+    }
+    const groupRemoved = await apiRequest(base, `/api/groups/${groupId}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+      body: { name: "新组长组" }
+    });
+    assert.equal(groupRemoved.response.status, 200, JSON.stringify(groupRemoved.data));
+  });
+
   await t.test("viewer role can only read statistics", async () => {
     const stats = await apiRequest(base, "/api/stats?days=7", { cookie: viewerCookie });
     assert.equal(stats.response.status, 200);

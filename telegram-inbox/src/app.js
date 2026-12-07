@@ -975,6 +975,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
          VALUES (?, ?, ?, ?, 1, ?, 0, 'auto', ?, ?, ?)`
       ).run(username, displayName, hashPassword(password), role, effectiveAiAllowed ? 1 : 0, groupId, now, now);
       const user = getUserById(Number(result.lastInsertRowid));
+      // 直接建组长时一并设为本组组长，否则分组卡片上没有管理员、组长也管不了本组。
+      if (superAdmin && role === "admin" && groupId) setGroupLeader(db, req.user, groupId, user.id);
       audit(db, req.user.id, "user.created", "user", user.id, JSON.stringify({ username, role, groupId, aiAllowed: effectiveAiAllowed }));
       res.status(201).json({ user: toPublicUser(user) });
     } catch (error) {

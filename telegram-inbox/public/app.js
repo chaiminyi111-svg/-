@@ -5795,12 +5795,24 @@ function renderAdminSystem() {
 
 async function loadAdminUsers() {
   try {
-    const data = await api("/api/users?includeInactive=1");
+    const [data] = await Promise.all([api("/api/users?includeInactive=1"), ensureGroupsLoaded()]);
     state.admin.users = data.users || [];
     renderAdminUsers();
+    renderAdminGroupOptions();
   } catch (error) {
     showToast(error.message, "error");
   }
+}
+
+function renderAdminGroupOptions() {
+  const select = $("#adminNewGroup");
+  if (!select) return;
+  const current = select.value;
+  const groups = (state.groups || []).filter(group => group.active !== 0 && group.active !== false);
+  select.innerHTML = `<option value="">（不分组）</option>` + groups
+    .map(group => `<option value="${group.id}">${escapeHtml(group.name)}</option>`)
+    .join("");
+  if (current && [...select.options].some(option => option.value === current)) select.value = current;
 }
 
 function renderAgentQuota() {
@@ -5960,7 +5972,8 @@ async function adminCreateUser(event) {
         username: $("#adminNewUsername").value,
         displayName: $("#adminNewDisplayName").value,
         password: $("#adminNewPassword").value,
-        role: $("#adminNewRole").value
+        role: $("#adminNewRole").value,
+        groupId: Number($("#adminNewGroup")?.value || 0) || null
       }
     });
     event.target.reset();
