@@ -6,6 +6,7 @@ const { getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 const { normalizeStorageState } = require("./session-state");
+const { availableMemoryMb } = require("./system");
 
 const CHANNEL = "snapchat";
 const STATE_FILE = "storage-state.json";
@@ -114,6 +115,14 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   let page = null;
 
   async function open() {
+    const minFreeMb = Number(config?.snapchatMinAvailableMb || process.env.SNAPCHAT_MIN_AVAILABLE_MB || 600);
+    const freeMb = availableMemoryMb();
+    if (freeMb < minFreeMb) {
+      throw new SnapchatError(
+        `服务器可用内存不足（${freeMb}MB，启动浏览器至少需要 ${minFreeMb}MB），已跳过启动。请先升级服务器内存再挂 Snapchat`,
+        "NOT_CONFIGURED"
+      );
+    }
     const { chromium } = loadPlaywright();
     const state = readSessionState(sessionPath);
     if (!state) {

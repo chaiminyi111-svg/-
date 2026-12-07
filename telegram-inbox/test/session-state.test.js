@@ -75,3 +75,10 @@ test("snapchat and facebook services share the normalizer", () => {
   assert.throws(() => snapchat.normalizeSessionState([]), /没有 cookies/);
   assert.throws(() => facebook.normalizeSessionState("nope"), /不是合法的 JSON/);
 });
+
+test("availableMemoryMb 返回合理数值", () => {
+  const { availableMemoryMb } = require("../src/system");
+  const mb = availableMemoryMb();
+  assert.equal(typeof mb, "number");
+  assert.ok(mb > 0 && mb < 1024 * 1024);
+});
