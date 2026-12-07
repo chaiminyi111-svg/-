@@ -3517,6 +3517,7 @@ input:focus, select:focus, textarea:focus {
   color: var(--ui-modal-muted, var(--muted));
 }
 .admin-kv-row strong { color: var(--ui-modal-ink, var(--ink)); font-weight: 700; text-align: right; }
+.admin-kv-row strong.admin-plan-expired { color: #e5484d; }
 .admin-log, .admin-audit-list, .admin-backup-list, .admin-account-list {
   display: grid;
   gap: 7px;

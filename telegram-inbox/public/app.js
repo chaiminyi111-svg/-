@@ -4950,7 +4950,7 @@ async function openGroupsModal() {
   $("#createGroupForm").hidden = !isSuperAdminUser();
   state.generatedInvites.clear();
   renderBuildStamp();
-  if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadUsers();
+  if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadAdminUsers();
   await loadGroupAccounts();
   await loadGroups();
 }
@@ -5045,6 +5045,44 @@ function renderBuildStamp() {
   const src = document.querySelector('script[src*="/app.js"]')?.getAttribute("src") || "";
   const version = new URLSearchParams(src.split("?")[1] || "").get("v") || "无版本号";
   target.textContent = version;
+}
+
+async function loadAdminPlans() {
+  const box = $("#adminPlanList");
+  if (!box) return;
+  try {
+    const data = await api("/api/groups");
+    state.groups = data.groups || [];
+    box.replaceChildren();
+    if (!state.groups.length) {
+      const empty = document.createElement("p");
+      empty.className = "admin-empty";
+      empty.textContent = isSuperAdminUser() ? "还没有分组，先建组再开通套餐。" : "你还没有被加入分组。";
+      box.appendChild(empty);
+      return;
+    }
+    for (const group of state.groups) {
+      const plan = group.plan || {};
+      const row = document.createElement("div");
+      row.className = "admin-kv-row";
+      const name = document.createElement("span");
+      name.textContent = group.name;
+      const value = document.createElement("strong");
+      if (plan.tier) {
+        const expires = String(plan.expiresAt || "").slice(0, 10);
+        value.textContent = plan.expired
+          ? `${plan.seats} 席 · 已到期 ${expires}`
+          : `${plan.seats} 席 · 剩 ${plan.daysLeft} 天（${expires} 到期）`;
+        if (plan.expired) value.className = "admin-plan-expired";
+      } else {
+        value.textContent = "未开通套餐";
+      }
+      row.append(name, value);
+      box.appendChild(row);
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 function renderGroups() {
@@ -5734,6 +5772,7 @@ function openAdminModal(tab = "overview") {
       : "左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。";
   }
   switchAdminTab(tab);
+  loadAdminPlans();
 }
 
 function openAccountsModal() {
@@ -5844,7 +5883,7 @@ async function accountPoolAddAccount(event) {
 const ADMIN_TAB_HINTS = {
   overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
   channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号由本组的人在顶栏「上号」里做，客户分配也归本组。",
-  employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
+  employees: "员工与分组：新建客服/管理员/统计员账号；分组的套餐档位、到期日、续期点右上角「分组 / 套餐」。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
   security: "安全设置：登录安全、IP 白名单、两步验证等，改动前请确认。",
@@ -7444,7 +7483,7 @@ function bindEvents() {
   $("#accountsNewChannel").addEventListener("change", toggleAccountsToken);
   toggleAccountsToken();
   $("#adminOpenChannels").addEventListener("click", openChannelsModal);
-  for (const id of ["#adminOpenGroups"]) {
+  for (const id of ["#adminOpenGroups", "#adminOpenPlans"]) {
     $(id)?.addEventListener("click", () => {
       $("#adminModal").hidden = true;
       openGroupsModal();
