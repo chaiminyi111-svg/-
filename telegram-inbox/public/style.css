@@ -1261,6 +1261,10 @@ textarea {
   background: rgba(12, 30, 46, .55);
 }
 
+.modal.modal-stacked {
+  z-index: 60;
+}
+
 .modal-card {
   width: min(780px, 100%);
   max-height: min(86vh, 760px);
