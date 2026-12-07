@@ -586,7 +586,7 @@ function createSnapchatService({
     } catch (error) {
       lastError = error?.message || String(error);
       connectFailures += 1;
-      logger?.warn("Snapchat 账号启动失败（第 %d 次）", lastError, connectFailures);
+      logger?.warn(`Snapchat 账号启动失败（第 ${connectFailures} 次）`, lastError);
       scheduleReconnect();
     }
   }

@@ -603,7 +603,7 @@ function createFacebookService({
     } catch (error) {
       lastError = error?.message || String(error);
       connectFailures += 1;
-      logger?.warn("Facebook 账号启动失败（第 %d 次）", lastError, connectFailures);
+      logger?.warn(`Facebook 账号启动失败（第 ${connectFailures} 次）`, lastError);
       scheduleReconnect();
     }
   }
