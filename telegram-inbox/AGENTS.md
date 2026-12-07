@@ -42,3 +42,12 @@
 - 组长（`admin`）：必须有 `group_id`，否则上号会报「你还没有被加入分组」。上号自动挂本组，只能建本组的客服和统计员。
 - 统计员 / 推广（`viewer`）：由组长在「团队 → 新增成员」里建，自动落到组长所在分组；只读，看本组账号、进人、重复，看不到会话、凭据和邀请码。
 - 没分组的统计员看不到任何账号（`listForGroup` 返回空），前端提示「你的账号还没加入分组」。
+
+## Snapchat / Facebook 网页渠道（浏览器驱动）
+
+- 用 Playwright 驱动真实 Chrome（`SNAPCHAT_BROWSER_EXECUTABLE` / `FACEBOOK_BROWSER_EXECUTABLE`），必须传真实 Chrome UA：Snapchat 会拒绝 `HeadlessChrome`，返回 `Browser not supported`，登录状态再好也进不去。
+- 登录 cookie 会轮换（`__Host-sc-a-auth-session` 等），连上后必须把 `context.storageState()` 写回 `storage-state.json`，否则重启即掉登录。
+- 实测 DOM：会话列表 `[role="listitem"]`，标题在 `[role="button"]` 的 `aria-labelledby="title-<uuid>"`，会话 id 就是这个 uuid；消息是 `li:has(> header time)`，正文 `span[dir="auto"]`，自己发的 header 是 `ME`。
+- 左侧「开启通知」横幅（`div.UriZL`）会拦截点击，打开页面后要关掉。
+- 打开过的会话会常驻内存，轮询只看列表预览、有新消息才点进去，否则 DOM 越跑越大。
+- 内存门槛：Chrome 稳定工作集约 300MB 以上。894MB 的阿里云实例跑不起来（load 冲到 8~10、swap 打满、轮询超时），需要 2G 内存或把浏览器放另一台机器用 CDP 连。
