@@ -25,3 +25,11 @@
 
 - `public/tickets.js`、`src/groups.js` 等生产文件是 600 权限，`diff` 必须加 `sudo`。
 - 渠道账号（`channel_accounts`）与用户表（`users`）解耦，删除用户不影响 bot 收消息。
+
+## 数据大屏
+
+- 入口：顶部「数据」按钮（`#statsBtn`）、访客页 `#viewerScreenBtn`；大屏内 `≡` 进旧明细弹窗、`×` 或 ESC 关闭。
+- 文件：`public/screen.css`、`public/screen.js`，DOM 在 `public/index.html` 的 `#screenBoard`。
+- 接口：`GET /api/stats/screen`（`requireAuth`，统计员可用），一次返回线索/账号/会话/套餐/邀请码/功能开关，按角色与分组隔离。
+- `screen.css` 和 `style.css` 一样在 `/app` 里**内联**，避免跨境链路丢静态请求导致大屏没排版。
+- 坑：绝对定位的装饰伪元素（如 `.screen-top::before` 那条横线）会盖住同层按钮的点击，必须写 `pointer-events: none`；批量改 CSS 别用正则会吃掉 `@keyframes` / `@media` 的花括号头，改完用 `test/app.test.js` 里的大屏用例兜底。
