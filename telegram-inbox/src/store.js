@@ -472,6 +472,67 @@ function getLeadStats(db, days = 1, options = {}) {
   return { days: rangeDays, total, duplicate, valid: total - duplicate };
 }
 
+function leadScopeClause(options = {}) {
+  const scopeUserId = options.userId ? Number(options.userId) : null;
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  if (scopeUserId) {
+    return {
+      sql: " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.assignee_id = ?)",
+      params: [scopeUserId]
+    };
+  }
+  if (scopeGroupId) {
+    return {
+      sql: " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.group_id = ?)",
+      params: [scopeGroupId]
+    };
+  }
+  return { sql: "", params: [] };
+}
+
+// 累计线索（不受统计区间限制），用于大屏的「总共线索 / 重复 / 有效」。
+function getLeadTotals(db, options = {}) {
+  const scope = leadScopeClause(options);
+  const rows = db.prepare(
+    `SELECT l.status AS status, COUNT(*) AS c FROM leads l WHERE 1 = 1${scope.sql} GROUP BY l.status`
+  ).all(...scope.params);
+  let total = 0;
+  let duplicate = 0;
+  let invalid = 0;
+  for (const row of rows) {
+    total += Number(row.c);
+    if (row.status === "duplicate") duplicate += Number(row.c);
+    if (row.status === "invalid") invalid += Number(row.c);
+  }
+  return { total, duplicate, valid: total - duplicate - invalid };
+}
+
+// 每个渠道账号的线索数（今日 / 累计），大屏底部实时列表用。
+function getLeadStatsByAccount(db, options = {}) {
+  const scope = leadScopeClause(options);
+  const todayStart = rangeStart(1, new Date(), options.dayStartHour).toISOString();
+  const rows = db.prepare(
+    `SELECT l.account_id AS account_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN l.created_at >= ? THEN 1 ELSE 0 END) AS today_total,
+            SUM(CASE WHEN l.status = 'duplicate' THEN 1 ELSE 0 END) AS duplicate,
+            SUM(CASE WHEN l.created_at >= ? AND l.status = 'duplicate' THEN 1 ELSE 0 END) AS today_duplicate
+       FROM leads l
+      WHERE l.account_id IS NOT NULL${scope.sql}
+      GROUP BY l.account_id`
+  ).all(todayStart, todayStart, ...scope.params);
+  const map = new Map();
+  for (const row of rows) {
+    map.set(Number(row.account_id), {
+      total: Number(row.total || 0),
+      todayTotal: Number(row.today_total || 0),
+      duplicate: Number(row.duplicate || 0),
+      todayDuplicate: Number(row.today_duplicate || 0)
+    });
+  }
+  return map;
+}
+
 function getTeamDailyStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
   const scopeUserId = options.userId ? Number(options.userId) : null;
@@ -826,5 +887,7 @@ module.exports = {
   getCannedReplyById,
   getStats,
   getTeamDailyStats,
-  getLeadStats
+  getLeadStats,
+  getLeadTotals,
+  getLeadStatsByAccount
 };

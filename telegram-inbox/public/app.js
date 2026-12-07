@@ -6849,7 +6849,10 @@ function bindEvents() {
     sendMessage();
   });
 
-  $("#statsBtn").addEventListener("click", openStatsModal);
+  $("#statsBtn").addEventListener("click", () => {
+    if (typeof openScreenBoard === "function") openScreenBoard();
+    else openStatsModal();
+  });
   $("#statsClose").addEventListener("click", () => { $("#statsModal").hidden = true; });
   $("#statsExport").addEventListener("click", exportStatsCsv);
   $("#viewerExport").addEventListener("click", exportStatsCsv);

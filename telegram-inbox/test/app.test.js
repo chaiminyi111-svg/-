@@ -1390,6 +1390,31 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.match(csvText, /平均首响/);
   });
 
+  await t.test("stats screen returns dashboard payload", async () => {
+    const result = await apiRequest(base, "/api/stats/screen", { cookie: adminCookie });
+    assert.equal(result.response.status, 200);
+    const data = result.data;
+    assert.ok(data.leads.all.total >= 1);
+    assert.equal(data.leads.all.total, data.leads.all.valid + data.leads.all.duplicate);
+    assert.ok(data.leads.today.total <= data.leads.all.total);
+    assert.equal(data.features.length, 6);
+    assert.ok(data.features.some(item => item.key === "tickets" && item.enabled));
+    assert.equal(data.accounts.total, data.rows.length);
+    assert.equal(data.accounts.online + data.accounts.offline, data.accounts.total);
+    assert.equal(data.conversations.today, 1);
+    assert.equal(typeof data.dayStartHour, "number");
+    for (const row of data.rows) {
+      assert.equal(typeof row.online, "boolean");
+      assert.equal(row.leadsTotal, row.leadsToday + (row.leadsTotal - row.leadsToday));
+      assert.ok(row.duplicateTotal >= row.duplicateToday);
+    }
+
+    const viewer = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
+    assert.equal(viewer.response.status, 200);
+    assert.ok(viewer.data.leads.all.total >= 1);
+    assert.equal(viewer.data.rows.length, 0);
+  });
+
   await t.test("viewer role can only read statistics", async () => {
     const stats = await apiRequest(base, "/api/stats?days=7", { cookie: viewerCookie });
     assert.equal(stats.response.status, 200);

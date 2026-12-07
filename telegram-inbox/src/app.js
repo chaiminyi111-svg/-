@@ -62,6 +62,8 @@ const {
   getCannedReplyById,
   getStats,
   getLeadStats,
+  getLeadTotals,
+  getLeadStatsByAccount,
   getTeamDailyStats,
   getLatestAiSuggestion,
   getAiSuggestionById,
@@ -550,6 +552,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     "/api/stats",
     "/api/stats/team-daily",
     "/api/stats/leads",
+    "/api/stats/screen",
     "/api/stats/export.csv",
     "/api/duplicates"
   ]);
@@ -2508,6 +2511,110 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
+  // 数据大屏：一次性返回大屏需要的所有数字，避免前端拼十几个请求。
+  app.get("/api/stats/screen", requireAuth, asyncRoute(async (req, res) => {
+    const scope = statsScope(req);
+    const dayStartHour = Number.isFinite(config.dayStartHour) ? config.dayStartHour : 12;
+    const options = { ...scope, dayStartHour };
+    const leadsToday = getLeadStats(db, 1, options);
+    const leadsAll = getLeadTotals(db, scope);
+    const leadsByAccount = getLeadStatsByAccount(db, options);
+    const stats = getStats(db, 1, { ...options, slaFirstResponseMinutes: config.slaFirstResponseMinutes });
+    const groupId = scopedGroupId(req.user);
+
+    const activity = new Map(
+      db.prepare(
+        `SELECT account_id, MAX(last_message_at) AS last_at
+           FROM conversations WHERE account_id IS NOT NULL GROUP BY account_id`
+      ).all().map(row => [Number(row.account_id), row.last_at])
+    );
+    const idleCutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+
+    const accountRows = (accounts?.enabled ? accounts.list(req.user) : []).map(account => {
+      const status = account.status || {};
+      const online = Boolean(status.running) ||
+        (account.channel === "telegram_bot" && Boolean(status.configured));
+      const counts = leadsByAccount.get(Number(account.id)) || { total: 0, todayTotal: 0, duplicate: 0, todayDuplicate: 0 };
+      const lastAt = activity.get(Number(account.id)) || null;
+      const handle = status.me?.username
+        ? `@${status.me.username}`
+        : (/^@/.test(account.label || "") ? account.label : "");
+      return {
+        id: account.id,
+        channel: account.channel,
+        channelLabel: account.channelLabel,
+        label: account.label || "",
+        username: handle || account.externalId || "",
+        nickname: account.displayName || status.me?.name || "",
+        groupName: account.groupName || "",
+        online,
+        loginRequired: Boolean(status.loginRequired),
+        leadsToday: counts.todayTotal,
+        leadsTotal: counts.total,
+        duplicateToday: counts.todayDuplicate,
+        duplicateTotal: counts.duplicate,
+        idle7d: Boolean(online) && (!lastAt || lastAt < idleCutoff),
+        lastActiveAt: lastAt
+      };
+    });
+
+    const online = accountRows.filter(row => row.online).length;
+    const plan = getGroupPlan(db, req.user.groupId || null);
+    const agentCount = groupId
+      ? Number(db.prepare(
+        "SELECT COUNT(*) AS c FROM users WHERE active = 1 AND group_id = ? AND role IN ('admin', 'agent')"
+      ).get(groupId).c || 0)
+      : Number(db.prepare(
+        "SELECT COUNT(*) AS c FROM users WHERE active = 1 AND role IN ('admin', 'agent', 'super_admin')"
+      ).get().c || 0);
+    const activeInvite = groupId
+      ? listInvites(db, groupId).find(invite => !invite.usedAt && !invite.revokedAt) || null
+      : null;
+
+    res.json({
+      generatedAt: new Date().toISOString(),
+      dayStartHour,
+      groupName: groupId ? (getGroup(db, groupId)?.name || "") : "全站",
+      leads: {
+        today: { total: leadsToday.total, duplicate: leadsToday.duplicate, valid: leadsToday.valid },
+        all: leadsAll
+      },
+      conversations: {
+        today: stats.totals.newConversations,
+        open: stats.totals.open,
+        unanswered: stats.totals.unanswered,
+        messagesIn: stats.totals.messagesIn,
+        messagesOut: stats.totals.messagesOut,
+        avgFirstResponseMinutes: stats.totals.avgFirstResponseMinutes
+      },
+      accounts: {
+        total: accountRows.length,
+        online,
+        offline: accountRows.length - online,
+        idle7d: accountRows.filter(row => row.idle7d).length
+      },
+      plan: {
+        seats: plan.seats,
+        expiresAt: plan.expiresAt,
+        daysLeft: plan.daysLeft,
+        expired: plan.expired
+      },
+      seats: { assigned: plan.seats, used: agentCount },
+      invite: activeInvite
+        ? { code: activeInvite.code, groupName: activeInvite.groupName, asLeader: activeInvite.asLeader }
+        : null,
+      features: [
+        { key: "ai", label: "AI 自动回复", enabled: Boolean(config.aiEnabled && config.aiApiKey) },
+        { key: "translate", label: "自动翻译", enabled: Boolean(config.googleTranslateApiKey) },
+        { key: "tickets", label: "工单系统", enabled: true },
+        { key: "media", label: "媒体本地缓存", enabled: true },
+        { key: "groups", label: "分组数据隔离", enabled: true },
+        { key: "ops", label: "运维巡检", enabled: Boolean(config.opsChatId) }
+      ],
+      rows: accountRows
+    });
+  }));
+
   app.get("/api/stats/team-daily", requireAuth, (req, res) => {
     res.json({
       stats: getTeamDailyStats(db, req.query.days, { ...statsScope(req), dayStartHour: config.dayStartHour })
@@ -2790,17 +2897,21 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   const appShellPath = path.join(config.root, "public", "index.html");
   const stylePath = path.join(config.root, "public", "style.css");
+  const screenStylePath = path.join(config.root, "public", "screen.css");
   let appShellCache = null;
   function renderAppShell() {
     const version = String(Math.round(fs.statSync(path.join(config.root, "public", "app.js")).mtimeMs));
     const styleVersion = String(Math.round(fs.statSync(stylePath).mtimeMs));
-    const cacheKey = `${version}:${styleVersion}`;
+    const screenStyleVersion = String(Math.round(fs.statSync(screenStylePath).mtimeMs));
+    const cacheKey = `${version}:${styleVersion}:${screenStyleVersion}`;
     if (appShellCache?.key === cacheKey) return appShellCache.html;
     // 样式内联进 HTML：跨境链路偶发丢单个静态请求，样式表掉了整页就没有排版
     const css = fs.readFileSync(stylePath, "utf8");
+    const screenCss = fs.readFileSync(screenStylePath, "utf8");
     const html = fs
       .readFileSync(appShellPath, "utf8")
       .replace('<link rel="stylesheet" href="/style.css">', `<style>\n${css}\n</style>`)
+      .replace('<link rel="stylesheet" href="/screen.css">', `<style>\n${screenCss}\n</style>`)
       .replace('/app.js"', `/app.js?v=${version}"`);
     appShellCache = { key: cacheKey, html };
     return html;
