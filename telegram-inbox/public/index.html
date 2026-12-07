@@ -1312,7 +1312,7 @@
       <header class="modal-head">
         <div>
           <h3 id="adminTitle">管理员控制台</h3>
-          <p>左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。</p>
+          <p id="adminSubtitle">左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。</p>
         </div>
         <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1361,6 +1361,21 @@
             <button id="adminOpenTeam" class="ghost" type="button">团队管理</button>
             <button id="adminOpenGroups" class="ghost" type="button">分组与管理员</button>
           </div>
+          <div class="admin-filter-bar">
+            <input id="adminUserSearch" type="search" placeholder="搜用户名或显示名" autocomplete="off">
+            <select id="adminUserRoleFilter" aria-label="按角色筛选">
+              <option value="">全部角色</option>
+              <option value="super_admin">超级管理员</option>
+              <option value="admin">管理员（组长）</option>
+              <option value="agent">客服</option>
+              <option value="viewer">统计员</option>
+            </select>
+            <select id="adminUserStatusFilter" aria-label="按状态筛选">
+              <option value="">全部状态</option>
+              <option value="1">启用</option>
+              <option value="0">停用</option>
+            </select>
+          </div>
           <div class="admin-table-wrap">
             <table class="admin-table">
               <thead>
@@ -1376,6 +1391,7 @@
               </thead>
               <tbody id="adminUserRows"></tbody>
             </table>
+            <p id="adminUserEmpty" class="admin-empty" hidden>没有符合条件的员工。</p>
           </div>
           <div id="adminAgentQuota" class="admin-quota" hidden></div>
           <form id="adminCreateUserForm" class="admin-form admin-create-user">
@@ -1451,7 +1467,7 @@
           <div class="admin-toolbar">
             <div>
               <h4>账号与渠道</h4>
-              <p>这一页只看：每个号在不在线、每个号进来过多少客户。加号请去顶栏「上号」，渠道密钥在「渠道配置」里填；客户分给谁由组长在会话里处理。</p>
+              <p>这一页只看：每个号在不在线、每个号进来过多少客户。账号由各分组组长在「上号」里添加并归到本组，渠道密钥在「渠道配置」里填；客户分给谁由组长在会话里处理。</p>
             </div>
             <div class="admin-toolbar-actions">
               <button id="adminOpenPool" class="primary" type="button">去上号</button>

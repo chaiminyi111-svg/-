@@ -360,7 +360,7 @@ function showInbox() {
   $("#viewerView").hidden = true;
   $("#inboxView").hidden = false;
   $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-  $("#accountsBtn").hidden = !isAdminUser();
+  $("#accountsBtn").hidden = !isAdminUser() || isSuperAdminUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
   $("#passwordBtn").hidden = false;
@@ -5436,7 +5436,7 @@ async function updateTeamUser(id, payload) {
     if (data.user.id === state.me.id) {
       state.me = data.user;
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
-      $("#accountsBtn").hidden = !isAdminUser();
+      $("#accountsBtn").hidden = !isAdminUser() || isSuperAdminUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
       $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
       if (state.me.role !== "admin") {
@@ -5566,14 +5566,173 @@ function renderAdminCards(container, cards) {
   }
 }
 
+const ADMIN_FOLD_STORE = "tg.admin.folds";
+
+function readAdminFoldState() {
+  try {
+    return JSON.parse(localStorage.getItem(ADMIN_FOLD_STORE) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAdminFoldState(key, open) {
+  const all = readAdminFoldState();
+  all[key] = open;
+  try {
+    localStorage.setItem(ADMIN_FOLD_STORE, JSON.stringify(all));
+  } catch {}
+}
+
+function isAdminFoldStart(node) {
+  if (node.classList.contains("admin-toolbar")) return true;
+  if (node.classList.contains("admin-block")) return true;
+  if (node.classList.contains("section-label")) return true;
+  return node.tagName === "FORM" && Boolean(node.querySelector("h4"));
+}
+
+function buildAdminFold(panelKey, node, index) {
+  const details = document.createElement("details");
+  details.className = "admin-fold";
+  details.dataset.foldKey = `${panelKey}|${index}`;
+
+  const summary = document.createElement("summary");
+  summary.className = "admin-fold-head";
+  const text = document.createElement("div");
+  text.className = "admin-fold-text";
+  const title = document.createElement("span");
+  title.className = "admin-fold-title";
+  const desc = document.createElement("span");
+  desc.className = "admin-fold-desc";
+  const meta = document.createElement("span");
+  meta.className = "admin-fold-meta";
+  const actions = document.createElement("div");
+  actions.className = "admin-fold-actions";
+  const chevron = document.createElement("span");
+  chevron.className = "admin-fold-chevron";
+  chevron.textContent = "▸";
+  const body = document.createElement("div");
+  body.className = "admin-fold-body";
+
+  const h4 = node.querySelector("h4");
+  const p = h4?.nextElementSibling?.tagName === "P" ? h4.nextElementSibling : null;
+  title.textContent = h4?.textContent.trim() || node.textContent.trim().slice(0, 24) || "更多";
+  if (p) desc.textContent = p.textContent.trim();
+  h4?.remove();
+  p?.remove();
+
+  if (node.classList.contains("admin-toolbar")) {
+    for (const child of [...node.children]) {
+      if (!child.textContent.trim() && !child.querySelector("button, input, select")) {
+        child.remove();
+        continue;
+      }
+      actions.appendChild(child);
+    }
+    node.remove();
+  } else {
+    body.appendChild(node);
+  }
+
+  text.append(title, desc, meta);
+  summary.append(text, actions, chevron);
+  details.append(summary, body);
+  return details;
+}
+
+function initAdminFolds() {
+  const saved = readAdminFoldState();
+  for (const panel of $$(".admin-panel")) {
+    if (panel.dataset.foldsReady === "1") continue;
+    panel.dataset.foldsReady = "1";
+    const panelKey = panel.dataset.adminPanel || "";
+    let current = null;
+    let index = 0;
+    for (const node of [...panel.children]) {
+      if (isAdminFoldStart(node)) {
+        current = buildAdminFold(panelKey, node, index);
+        index += 1;
+        panel.appendChild(current);
+      }
+      if (current) current.querySelector(".admin-fold-body").appendChild(node);
+    }
+    [...panel.children]
+      .filter(child => child.classList.contains("admin-fold"))
+      .forEach((fold, order) => {
+        const key = fold.dataset.foldKey;
+        fold.open = key in saved ? Boolean(saved[key]) : order === 0;
+        fold.addEventListener("toggle", () => saveAdminFoldState(key, fold.open));
+      });
+  }
+  ensureAdminFoldBar();
+}
+
+function ensureAdminFoldBar() {
+  const main = document.querySelector(".admin-main");
+  const panels = main?.querySelector(".admin-panels");
+  if (!main || !panels || main.querySelector(".admin-folds-bar")) return;
+  const bar = document.createElement("div");
+  bar.className = "admin-folds-bar";
+  bar.innerHTML = `
+    <span>功能较多，点标题展开或收起</span>
+    <button type="button" class="mini-button" data-fold-all="open">全部展开</button>
+    <button type="button" class="mini-button" data-fold-all="close">全部收起</button>`;
+  bar.addEventListener("click", event => {
+    const button = event.target.closest("[data-fold-all]");
+    if (!button) return;
+    const open = button.dataset.foldAll === "open";
+    const panel = document.querySelector(".admin-panel:not([hidden])");
+    if (!panel) return;
+    for (const fold of panel.querySelectorAll(":scope > .admin-fold")) fold.open = open;
+  });
+  main.insertBefore(bar, panels);
+}
+
+function setAdminFoldMeta(panelKey, titlePrefix, value) {
+  const panel = document.querySelector(`.admin-panel[data-admin-panel="${panelKey}"]`);
+  if (!panel) return;
+  for (const fold of panel.querySelectorAll(":scope > .admin-fold")) {
+    const title = fold.querySelector(".admin-fold-title")?.textContent || "";
+    if (!title.startsWith(titlePrefix)) continue;
+    const meta = fold.querySelector(".admin-fold-meta");
+    if (meta) meta.textContent = value || "";
+    return;
+  }
+}
+
+function applyAdminUserFilter() {
+  const search = ($("#adminUserSearch")?.value || "").trim().toLowerCase();
+  const role = $("#adminUserRoleFilter")?.value || "";
+  const status = $("#adminUserStatusFilter")?.value || "";
+  let shown = 0;
+  for (const row of $$("#adminUserRows tr")) {
+    const match = (!search || (row.dataset.search || "").includes(search))
+      && (!role || row.dataset.role === role)
+      && (!status || row.dataset.status === status);
+    row.hidden = !match;
+    if (match) shown += 1;
+  }
+  const empty = $("#adminUserEmpty");
+  if (empty) empty.hidden = shown > 0 || !(state.admin.users || []).length;
+}
+
 function openAdminModal(tab = "overview") {
   if (!isAdminUser()) return;
   $("#adminModal").hidden = false;
+  initAdminFolds();
+  const superAdmin = isSuperAdminUser();
+  $("#adminOpenPool").hidden = superAdmin;
+  const subtitle = $("#adminSubtitle");
+  if (subtitle) {
+    subtitle.textContent = superAdmin
+      ? "左边选一项，右边只看这一项。超级管理员只管配置、人和数据；账号由各分组组长在「上号」里添加，客户分配也由组长处理。"
+      : "左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。";
+  }
   switchAdminTab(tab);
 }
 
 function openAccountsModal() {
-  if (!isAdminUser()) return;
+  if (!isAdminUser() || isSuperAdminUser()) return;
   $("#accountsModal").hidden = false;
   const message = $("#accountsAddMessage");
   if (message) message.hidden = true;
@@ -5678,7 +5837,7 @@ async function accountPoolAddAccount(event) {
 
 const ADMIN_TAB_HINTS = {
   overview: "运行概览：服务器、内存、磁盘、数据库是否正常，以及最近的错误。",
-  channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号去顶栏「上号」，客户分配归组长。",
+  channels: "账号与渠道：只看每个号在不在线、进来过多少客户；加号由组长在顶栏「上号」里做，客户分配也归组长。",
   employees: "员工与分组：新建客服/管理员/统计员账号，设置分组、接待规则和上限。",
   data: "数据与备份：导出数据、立即备份、清理旧消息、支持链接等。",
   audit: "操作记录：谁在什么时候做了什么，出问题先查这里。",
@@ -5894,8 +6053,13 @@ function renderAdminUsers() {
     actions.append(reset, toggle, logout, remove);
 
     row.append(nameCell, role, status, activeConversations, accounts, totp, actions);
+    row.dataset.search = `${user.username} ${user.displayName || ""}`.toLowerCase();
+    row.dataset.role = user.role || "";
+    row.dataset.status = user.active ? "1" : "0";
     tbody.appendChild(row);
   }
+  applyAdminUserFilter();
+  setAdminFoldMeta("employees", "员工与分组", `${state.admin.users.length} 人`);
 }
 
 async function adminUserAction(action, userId) {
@@ -6343,8 +6507,13 @@ function renderAdminDiagnostics() {
     $("#adminDiagnosticAccounts"),
     accounts,
     overview,
-    "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp、Snapchat 或 Facebook。"
+    isSuperAdminUser()
+      ? "还没有任何账号。账号由各分组组长在「上号」里添加。"
+      : "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp、Snapchat 或 Facebook。"
   );
+  const onlineCount = accounts.filter(account => account.status?.running).length;
+  setAdminFoldMeta("channels", "每个号的状态", `${accounts.length} 个号 · ${onlineCount} 在线`);
+  setAdminFoldMeta("channels", "账号与渠道", `${accounts.length} 个号`);
   renderAccountCards(
     $("#accountsList"),
     accounts.filter(account => account.channel !== "telegram_bot"),
@@ -7196,6 +7365,11 @@ function bindEvents() {
     tab.addEventListener("click", () => switchAdminTab(tab.dataset.adminTab));
   });
   $("#adminSystemRefresh").addEventListener("click", loadAdminSystem);
+  for (const selector of ["#adminUserSearch", "#adminUserRoleFilter", "#adminUserStatusFilter"]) {
+    const input = document.querySelector(selector);
+    input?.addEventListener("input", applyAdminUserFilter);
+    input?.addEventListener("change", applyAdminUserFilter);
+  }
   $("#teamBtn").addEventListener("click", () => openTeamModal());
   $("#teamOpenGroups").addEventListener("click", () => {
     $("#teamModal").hidden = true;

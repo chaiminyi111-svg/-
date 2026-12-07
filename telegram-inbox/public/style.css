@@ -4452,3 +4452,99 @@ body.image-viewer-open { overflow: hidden; }
 .file-card-download:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* 管理台折叠区块 */
+.admin-folds-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 11px;
+}
+.admin-folds-bar span { margin-right: auto; }
+.admin-fold {
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 11px;
+  background: var(--ui-modal-card, var(--card));
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.admin-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.admin-fold-head::-webkit-details-marker { display: none; }
+.admin-fold-head:hover { background: var(--ui-modal-soft, var(--soft)); }
+.admin-fold-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.admin-fold-title { font-size: 13px; font-weight: 600; color: var(--ui-modal-ink, var(--ink)); }
+.admin-fold-desc {
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 10px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.admin-fold-meta {
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ui-modal-soft, var(--soft));
+  border: 1px solid var(--ui-modal-line, var(--line));
+}
+.admin-fold-meta:empty { display: none; }
+.admin-fold-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.admin-fold-chevron {
+  flex: 0 0 auto;
+  color: var(--ui-modal-muted, var(--muted));
+  transition: transform .16s ease;
+}
+.admin-fold[open] > .admin-fold-head > .admin-fold-chevron { transform: rotate(90deg); }
+.admin-fold-body { padding: 2px 13px 13px; display: grid; gap: 12px; }
+.admin-fold-body:empty { display: none; }
+
+/* 管理台筛选条 */
+.admin-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.admin-filter-bar input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 140px;
+  padding: 7px 10px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 9px;
+  background: var(--ui-modal-card, var(--card));
+  font-size: 12px;
+}
+.admin-filter-bar select {
+  padding: 7px 10px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 9px;
+  background: var(--ui-modal-card, var(--card));
+  font-size: 12px;
+}

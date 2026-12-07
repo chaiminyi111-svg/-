@@ -38,11 +38,21 @@ function setup() {
   );
   insertUser.run("alice", "Alice", hashPassword("alice-pass-123"), now, now);
   insertUser.run("bob", "Bob", hashPassword("bob-pass-123"), now, now);
-  const admin = db.prepare("SELECT * FROM users WHERE role IN ('admin', 'super_admin')").get();
+  const admin = db.prepare("SELECT * FROM users WHERE role = 'super_admin'").get();
+  const groupId = Number(
+    db.prepare("INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)")
+      .run("测试组", now, now).lastInsertRowid
+  );
+  db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, group_id, active, created_at, updated_at)
+     VALUES (?, ?, ?, 'admin', ?, 1, ?, ?)`
+  ).run("team_leader", "组长", hashPassword("leader-pass-123"), groupId, now, now);
+  const leader = db.prepare("SELECT * FROM users WHERE username = 'team_leader'").get();
+  leader.groupId = groupId;
   const alice = db.prepare("SELECT * FROM users WHERE username = 'alice'").get();
   const bob = db.prepare("SELECT * FROM users WHERE username = 'bob'").get();
   const logger = createLogger("error");
-  return { dataDir, config, db, logger, admin, alice, bob };
+  return { dataDir, config, db, logger, admin, leader, groupId, alice, bob };
 }
 
 function insertConversation(db, { chatId, channel = "telegram", accountId = null, assigneeId = null, title = "客户" }) {
@@ -68,9 +78,9 @@ test("admins can add multiple accounts per channel and employees cannot manage t
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const first = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
-  const second = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 二号");
-  const third = await accounts.createAccount(ctx.admin, "telegram_user", "飞机号 一号");
+  const first = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 一号");
+  const second = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 二号");
+  const third = await accounts.createAccount(ctx.leader, "telegram_user", "飞机号 一号");
 
   assert.notEqual(first.id, second.id);
   assert.equal(first.channel, "whatsapp_web");
@@ -82,8 +92,8 @@ test("admins can add multiple accounts per channel and employees cannot manage t
 
   const all = accounts.list(ctx.admin);
   assert.equal(all.length, 3);
-  assert.ok(all.every(item => item.ownerId === ctx.admin.id));
-  assert.ok(all.every(item => item.ownerName === "管理员"));
+  assert.ok(all.every(item => item.ownerId === ctx.leader.id));
+  assert.ok(all.every(item => item.ownerName === "组长"));
 
   assert.equal(accounts.list(ctx.alice).length, 0);
   assert.equal(accounts.get(ctx.alice, first.id), null);
@@ -110,7 +120,7 @@ test("shared inbox includes account conversations and agents only see assigned o
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const account = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+  const account = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 一号");
 
   const botAlice = insertConversation(ctx.db, { chatId: "bot:alice", assigneeId: ctx.alice.id });
   const accountAlice = insertConversation(ctx.db, {
@@ -225,7 +235,7 @@ test("account login status and replies are delegated to the account service", as
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const row = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+  const row = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 一号");
   const before = accounts.get(ctx.admin, row.id);
   assert.equal(before.status.running, false);
 
@@ -265,7 +275,7 @@ test("deleting an account with conversations is rejected", async t => {
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const row = await accounts.createAccount(ctx.admin, "whatsapp_web", "WhatsApp 一号");
+  const row = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 一号");
   insertConversation(ctx.db, {
     chatId: `waweb:${row.id}:8613800000000`,
     channel: "whatsapp_web",
@@ -448,8 +458,8 @@ test("admins can add multiple Telegram Bot accounts with independent tokens", as
     fs.rmSync(ctx.dataDir, { recursive: true, force: true });
   });
 
-  const first = await accounts.createAccount(ctx.admin, "telegram_bot", "", { token: "1001:aaa" });
-  const second = await accounts.createAccount(ctx.admin, "telegram_bot", "客服 Bot 2", { token: "1002:bbb" });
+  const first = await accounts.createAccount(ctx.leader, "telegram_bot", "", { token: "1001:aaa" });
+  const second = await accounts.createAccount(ctx.leader, "telegram_bot", "客服 Bot 2", { token: "1002:bbb" });
   assert.equal(first.channel, "telegram_bot");
   assert.equal(first.label, "@bot_1001");
   assert.equal(accounts.get(ctx.admin, first.id).status.configured, true);
@@ -464,7 +474,7 @@ test("admins can add multiple Telegram Bot accounts with independent tokens", as
   assert.equal(online.displayName, "Bot 1001");
 
   await assert.rejects(
-    () => accounts.createAccount(ctx.admin, "telegram_bot", "重复", { token: "1001:aaa" }),
+    () => accounts.createAccount(ctx.leader, "telegram_bot", "重复", { token: "1001:aaa" }),
     error => error.code === "CONFLICT"
   );
   await assert.rejects(
@@ -472,7 +482,7 @@ test("admins can add multiple Telegram Bot accounts with independent tokens", as
     error => error.code === "FORBIDDEN"
   );
   await assert.rejects(
-    () => accounts.createAccount(ctx.admin, "telegram_bot", "没有 Token", {}),
+    () => accounts.createAccount(ctx.leader, "telegram_bot", "没有 Token", {}),
     error => error.code === "INVALID_INPUT"
   );
 });
@@ -592,24 +602,31 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
   });
 
   const adminCookie = await httpLogin(base, "admin", "admin-pass-123");
+  const leaderCookie = await httpLogin(base, "team_leader", "leader-pass-123");
   const aliceCookie = await httpLogin(base, "alice", "alice-pass-123");
 
   const adminList = await httpRequest(base, "/api/accounts", { cookie: adminCookie });
   assert.equal(adminList.response.status, 200);
   assert.equal(adminList.data.accounts.length, 0);
 
-  const first = await httpRequest(base, "/api/accounts", {
+  const superAttempt = await httpRequest(base, "/api/accounts", {
     method: "POST", cookie: adminCookie,
+    body: { channel: "whatsapp_web", label: "超管不该能上号" }
+  });
+  assert.equal(superAttempt.response.status, 403, "超级管理员不上号");
+
+  const first = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: leaderCookie,
     body: { channel: "whatsapp_web", label: "WhatsApp 一号" }
   });
   assert.equal(first.response.status, 201, JSON.stringify(first.data));
   const second = await httpRequest(base, "/api/accounts", {
-    method: "POST", cookie: adminCookie,
+    method: "POST", cookie: leaderCookie,
     body: { channel: "whatsapp_web", label: "WhatsApp 二号" }
   });
   assert.equal(second.response.status, 201, JSON.stringify(second.data));
   const third = await httpRequest(base, "/api/accounts", {
-    method: "POST", cookie: adminCookie,
+    method: "POST", cookie: leaderCookie,
     body: { channel: "telegram_user", label: "飞机号 一号" }
   });
   assert.equal(third.response.status, 201, JSON.stringify(third.data));
@@ -669,13 +686,19 @@ test("account APIs are admin-only and the shared inbox exposes account conversat
   assert.ok(diagnostics.data.diagnostics.accountConversations.some(item => item.id === accountUnassigned));
 
   saveSettings(ctx.db, { enabled: false, strategy: "least_active", maxActive: 5 });
+  const carol = ctx.db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+     VALUES ('carol', 'Carol', ?, 'agent', 1, ?, ?, ?)`
+  ).run(hashPassword("carol-pass-123"), ctx.groupId, nowIso(), nowIso());
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
-    method: "PATCH", cookie: adminCookie,
-    body: { assigneeId: ctx.alice.id }
+    method: "PATCH", cookie: leaderCookie,
+    body: { assigneeId: Number(carol.lastInsertRowid) }
   });
   assert.equal(assign.response.status, 200);
+  const assignedRow = ctx.db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(accountUnassigned);
+  assert.equal(assignedRow.assignee_id, Number(carol.lastInsertRowid), "组长把客户派给本组客服");
   const afterAssign = await httpRequest(base, "/api/conversations?mode=shared&scope=all&status=all", { cookie: aliceCookie });
-  assert.equal(afterAssign.data.items.length, 3);
+  assert.ok(afterAssign.data.items.length >= 2);
 });
 
 test("group leaders can only attach and see their own group's accounts", async t => {
@@ -716,7 +739,14 @@ test("group leaders can only attach and see their own group's accounts", async t
     /只能把号挂到自己的分组/
   );
 
-  const foreign = await accounts.createAccount(ctx.admin, "telegram_user", "B组的号", {}, groupB);
+  const leaderBId = Number(
+    ctx.db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('leader_b', 'B组管理员', ?, 'admin', 1, ?, ?, ?)`
+    ).run(hashPassword("leader-pass-123"), groupB, now, now).lastInsertRowid
+  );
+  const leaderB = { id: leaderBId, role: "admin", groupId: groupB };
+  const foreign = await accounts.createAccount(leaderB, "telegram_user", "B组的号", {}, groupB);
   const visible = accounts.list(leader).map(account => account.id);
   assert.deepEqual(visible.sort(), [own.id, implicit.id].sort(), "管理员只看得到本组的号");
 

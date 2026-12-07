@@ -302,20 +302,21 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (!isAdmin(user)) {
       throw new AccountError("只有管理员可以添加渠道账号", "FORBIDDEN");
     }
+    if (isSuperAdmin(user)) {
+      throw new AccountError("超级管理员不上号：账号由各分组组长在「上号」里添加，自动归到本组", "FORBIDDEN");
+    }
     if (!CHANNELS.has(channel)) {
       throw new AccountError("不支持的渠道", "INVALID_INPUT");
     }
     if (!channelAvailable(channel)) {
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
     }
-    if (!isSuperAdmin(user)) {
-      const own = ownGroupId(user);
-      if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
-      if (groupId && Number(groupId) !== own) {
-        throw new AccountError("管理员只能把号挂到自己的分组", "FORBIDDEN");
-      }
-      groupId = own;
+    const own = ownGroupId(user);
+    if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
+    if (groupId && Number(groupId) !== own) {
+      throw new AccountError("管理员只能把号挂到自己的分组", "FORBIDDEN");
     }
+    groupId = own;
 
     let credentials = null;
     let finalLabel = String(label || "").trim();
