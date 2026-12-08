@@ -15,6 +15,13 @@ const DEFAULT_CHROME_MAJOR = "158";
 // Snapchat 网页版会拒绝 HeadlessChrome 的 UA（返回 "Browser not supported"），
 // 必须伪装成真实 Chrome，否则登录状态有效也进不去聊天界面。
 const UA_TEMPLATE = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36";
+// 隧道半开时 Playwright 有时还认为浏览器活着，只能靠报错文本判断
+const BROWSER_GONE_PATTERN = /has been closed|Target closed|ECONNRESET|socket hang up|ECONNREFUSED|Protocol error|WebSocket is already in CLOSING/i;
+
+function isBrowserGoneError(message) {
+  return BROWSER_GONE_PATTERN.test(String(message || ""));
+}
+
 const RECONNECT_DELAY_MS = 15000;
 const REMOTE_RECONNECT_DELAY_MS = 30000;
 const MAX_RECONNECT_ATTEMPTS = 3;
@@ -197,29 +204,51 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         ]
       });
     }
-    context = await browser.newContext({
-      storageState: normalizeSessionState(state),
-      userAgent: resolveUserAgent(config, executablePath, cdpUrl ? browser.version?.() : null),
-      locale: "en-US",
-      viewport: { width: 900, height: 640 }
-    });
-    // 图片/视频/字体对文字客服没用，直接掐掉请求，省内存也省带宽
-    await context.route("**/*", route => {
-      const type = route.request().resourceType();
-      if (type === "image" || type === "media" || type === "font") return route.abort();
-      return route.continue();
-    });
-    await context.addInitScript(() => {
-      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
-    });
-    context.setDefaultTimeout(30000);
-    // 小机器上磁盘/CPU 抢得厉害时，30s 导航超时会把正常连接判成失败
-    context.setDefaultNavigationTimeout(60000);
-    page = await context.newPage();
-    await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded", timeout: 90000 });
-    await page.waitForTimeout(3000);
-    await dismissOverlays();
-    return page;
+    if (cdpUrl) {
+      const leftovers = browser.contexts().length;
+      if (leftovers > 1) {
+        logger?.warn(`${scopeLabel}：远端浏览器里还有 ${leftovers} 个上下文，可能是之前失败的残留，会一直吃对方内存`);
+      }
+    }
+    try {
+      context = await browser.newContext({
+        storageState: normalizeSessionState(state),
+        userAgent: resolveUserAgent(config, executablePath, cdpUrl ? browser.version?.() : null),
+        locale: "en-US",
+        viewport: { width: 900, height: 640 }
+      });
+      // 图片/视频/字体对文字客服没用，直接掐掉请求，省内存也省带宽
+      await context.route("**/*", route => {
+        const type = route.request().resourceType();
+        if (type === "image" || type === "media" || type === "font") return route.abort();
+        return route.continue();
+      });
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+      });
+      context.setDefaultTimeout(30000);
+      // 小机器上磁盘/CPU 抢得厉害时，30s 导航超时会把正常连接判成失败
+      context.setDefaultNavigationTimeout(60000);
+      page = await context.newPage();
+      await page.goto("https://web.snapchat.com/", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await page.waitForTimeout(3000);
+      await dismissOverlays();
+      return page;
+    } catch (error) {
+      // 半开的 context 留在远端浏览器里会越积越多，最终把对方的 Chrome 撑爆
+      try {
+        await context?.close();
+      } catch {}
+      context = null;
+      page = null;
+      if (!cdpUrl) {
+        try {
+          await browser?.close();
+        } catch {}
+      }
+      browser = null;
+      throw error;
+    }
   }
 
   // Snapchat 会轮换登录 cookie（__Host-sc-a-auth-session 等），
@@ -326,7 +355,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
           id: titleId.replace(/^title-/, "") || `idx-${index}`,
           title: (titleNode?.textContent || lines[0] || "").trim() || "Snapchat 用户",
           username: "",
-          preview: lines[1] || ""
+          preview: lines.slice(1).join(" ").slice(0, 80)
         };
       }),
       selectors
@@ -339,16 +368,20 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     });
   }
 
+  let openChatId = null;
+
   async function openConversation(remoteId) {
     if (!page) return false;
     const id = String(remoteId);
+    if (openChatId === id && new RegExp(`/web/${id}`).test(page.url())) return true;
     const selector = `${selectors.conversationItem}:has([aria-labelledby*="title-${id}"])`;
     const item = await page.$(selector).catch(() => null);
     if (item) {
       const button = await item.$('[role="button"]');
       try {
         await (button || item).click({ timeout: 5000 });
-        await page.waitForTimeout(1500);
+        await page.waitForSelector(`${selectors.messageItem}, ${selectors.composer}`, { timeout: 6000 }).catch(() => {});
+        openChatId = id;
         return true;
       } catch {
         await dismissOverlays();
@@ -356,7 +389,8 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     }
     if (/^[0-9a-f-]{36}$/i.test(id)) {
       await page.goto(`https://www.snapchat.com/web/${id}`, { waitUntil: "domcontentloaded" }).catch(() => {});
-      await page.waitForTimeout(3000);
+      await page.waitForSelector(`${selectors.messageItem}, ${selectors.composer}`, { timeout: 8000 }).catch(() => {});
+      openChatId = id;
       return true;
     }
     return false;
@@ -366,7 +400,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
     const opened = await openConversation(remoteId);
     if (!opened) return [];
-    await page.waitForSelector(selectors.messageItem, { timeout: 15000 }).catch(() => {});
+    await page.waitForSelector(selectors.messageItem, { timeout: 4000 }).catch(() => {});
     const rows = await page.$$eval(
       selectors.messageItem,
       (nodes, sels) => {
@@ -395,11 +429,41 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     return rows.filter((row) => row.body);
   }
 
+  // 网页版改版过几次，输入框不一定还带 role=textbox，多给几个候选
+  function composerCandidates() {
+    return [selectors.composer, '[role="textbox"]', '[contenteditable="true"]', "textarea"]
+      .filter((sel, index, list) => sel && list.indexOf(sel) === index);
+  }
+
   async function waitForComposer(timeout = 15000) {
+    const deadline = Date.now() + timeout;
+    do {
+      for (const selector of composerCandidates()) {
+        const found = await page.$(selector).catch(() => null);
+        if (found) return found;
+      }
+      await page.waitForTimeout(500);
+    } while (Date.now() < deadline);
+    return null;
+  }
+
+  // 找不到输入框时把页面状态写进报错，省得每次都靠远程连进去看
+  async function describePage() {
+    if (!page) return "page=null";
     try {
-      await page.waitForSelector(selectors.composer, { timeout });
-    } catch {}
-    return page.$(selectors.composer);
+      const info = await page.evaluate(() => ({
+        url: location.href,
+        editable: document.querySelectorAll("[contenteditable]").length,
+        editableTrue: document.querySelectorAll('[contenteditable="true"]').length,
+        textbox: document.querySelectorAll('[role="textbox"]').length,
+        textarea: document.querySelectorAll("textarea").length,
+        items: document.querySelectorAll('[role="listitem"]').length,
+        text: (document.body?.innerText || "").slice(0, 100).replace(/\s+/g, " ")
+      }));
+      return JSON.stringify(info);
+    } catch (error) {
+      return `describe failed: ${error?.message || error}`;
+    }
   }
 
   async function sendMessage(remoteId, text) {
@@ -413,7 +477,9 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       await openConversation(remoteId);
       composer = await waitForComposer(15000);
     }
-    if (!composer) throw new SnapchatError("找不到 Snapchat 输入框，页面结构可能已变化", "INVALID_INPUT");
+    if (!composer) {
+      throw new SnapchatError(`找不到 Snapchat 输入框，页面结构可能已变化（${await describePage()}）`, "INVALID_INPUT");
+    }
     await composer.click();
     await composer.fill(text);
     await page.keyboard.press("Enter");
@@ -634,7 +700,7 @@ function createSnapchatService({
 
   // 远端浏览器（隧道掉线、对面 Chrome 被关）会让 page 直接失效，轮询只会一直报错，
   // 必须把失效的会话丢掉再重连，否则服务会永远卡在僵尸状态。
-  function dropIfBrowserGone() {
+  function dropIfBrowserGone(force = false) {
     if (!browser) return false;
     let alive = true;
     try {
@@ -642,7 +708,7 @@ function createSnapchatService({
     } catch {
       alive = false;
     }
-    if (alive) return false;
+    if (alive && !force) return false;
     const stale = browser;
     browser = null;
     running = false;
@@ -667,20 +733,21 @@ function createSnapchatService({
       pollOnce().catch(error => {
         lastError = error?.message || String(error);
         logger?.warn("Snapchat 账号轮询失败", lastError);
-        if (dropIfBrowserGone()) scheduleReconnect();
+        if (dropIfBrowserGone(isBrowserGoneError(lastError))) scheduleReconnect();
       });
     }, pollIntervalMs);
     pollTimer.unref?.();
     pollOnce().catch(error => {
       lastError = error?.message || String(error);
       logger?.warn("Snapchat 账号首次轮询失败", lastError);
-      if (dropIfBrowserGone()) scheduleReconnect();
+      if (dropIfBrowserGone(isBrowserGoneError(lastError))) scheduleReconnect();
     });
   }
 
   async function pollOnce() {
     if (!running || !browser || polling || sending) return;
     polling = true;
+    const startedAt = Date.now();
     try {
       pollCount += 1;
       if (pollCount % 12 === 0) await browser.persistSession?.();
@@ -694,7 +761,10 @@ function createSnapchatService({
         if (!fullScan && previewCache.get(conversation.id) === preview) continue;
         previewCache.set(conversation.id, preview);
         try {
+          const readStartedAt = Date.now();
           const messages = await browser.fetchMessages(conversation.id);
+          const readCost = Date.now() - readStartedAt;
+          if (readCost > 2000) logger?.info(`${scopeLabel}：读取会话「${conversation.title || conversation.id}」耗时 ${readCost}ms`);
           for (const message of messages) {
             try {
               await ingestMessage(conversation, message);
@@ -709,6 +779,8 @@ function createSnapchatService({
       }
     } finally {
       polling = false;
+      const cost = Date.now() - startedAt;
+      if (cost > 2500) logger?.info(`${scopeLabel}：本轮轮询耗时 ${cost}ms`);
     }
   }
 
@@ -935,11 +1007,13 @@ function createSnapchatService({
       : { text, language: null, meta: {} };
     const outboundText = prepared.text;
     let sent;
+    const sendStartedAt = Date.now();
     sending = true;
     try {
       sent = await browser.sendMessage(remoteId, outboundText);
     } finally {
       sending = false;
+      logger?.info(`${scopeLabel}：发送耗时 ${Date.now() - sendStartedAt}ms`);
     }
     const messageId = String(sent?.id || `snap-out-${Date.now()}`);
     const createdAt = sent?.createdAt || nowIso();
