@@ -598,12 +598,20 @@ function createSnapchatService({
       : RECONNECT_DELAY_MS * 2 ** Math.max(0, connectFailures - 1);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      connect().catch(error => {
-        lastError = error?.message || String(error);
-        connectFailures += 1;
-        logger?.warn("Snapchat 账号重连失败", lastError);
+      // 远端浏览器慢的时候一轮连接要跑两三分钟，上一轮没结束时直接放弃会把重连循环掐死
+      if (connecting) {
         scheduleReconnect();
-      });
+        return;
+      }
+      connect()
+        .catch(error => {
+          lastError = error?.message || String(error);
+          connectFailures += 1;
+          logger?.warn("Snapchat 账号重连失败", lastError);
+        })
+        .finally(() => {
+          if (!running && !stopping && configuredNow() && !reconnectTimer) scheduleReconnect();
+        });
     }, delay);
     reconnectTimer.unref?.();
   }
