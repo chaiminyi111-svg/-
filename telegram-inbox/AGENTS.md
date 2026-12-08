@@ -74,6 +74,10 @@
 - UA 用远端 Chrome 的真实版本号（`browser.version()`）拼，仍然不能用 HeadlessChrome。
 - **隧道掉线必须自愈**：远端 Chrome 被关或隧道断掉时 `page` 直接失效，轮询会一直报 `Target page, context or browser has been closed`。服务侧在轮询错误里用 `isConnected()` 判断，丢掉失效会话后 `scheduleReconnect()`，远端模式每 30 秒重试且不设上限。实测：杀掉远端 Chrome → 30 秒一轮报「连不上远端浏览器」，重启 Chrome → 10 秒自动连回。
 - Windows 客户端脚本在 `deploy/windows-cdp/`（`snap-cdp.bat` 起 Chrome + 自动重连隧道，`install-autostart.bat` 开机自启，`README.txt` 中文说明）。
-- 专用 key 用受限写法挂在 `~admin/.ssh/authorized_keys`：`restrict,port-forwarding,permitlisten="127.0.0.1:9222",command="/bin/false"` —— 只能做这一个转发，不能开 shell。
+- 专用 key 用受限写法挂在 `~admin/.ssh/authorized_keys`：`restrict,port-forwarding,permitlisten="127.0.0.1:9222",permitlisten="localhost:9222",command="/bin/false"` —— 只能做这一个转发，不能开 shell。**两个 permitlisten 都要写**：Windows 客户端用 `-R 9222:...` 时申请绑定的是 `localhost`，只写 `127.0.0.1` 会被拒（`TCP forwarding request denied`）。
+- 客户端命令固定用 `-R 127.0.0.1:9222:127.0.0.1:9222`，别用 `-R 9222:...`。
+- 排障：客户端只报 `Error: remote port forwarding failed for listen port 9222`，真正原因要去服务器看 —— `sudo journalctl --since -10min | grep -iE 'refused|bind .*9222'`。常见两种：
+  - `bind [127.0.0.1]:9222: Address already in use` → 之前的会话没退干净，`sudo ss -ltnp | grep 9222` 找到 `sshd: admin` 的 pid，`kill` 掉即可（客户端会自动重试接上）。
+  - `TCP forwarding request denied` → `permitlisten` 不匹配，见上一条。
 
 - 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright + 真实 Chrome UA 打开 `web.snapchat.com`，能出 `[role="listitem"]` 说明 cookie 有效。
