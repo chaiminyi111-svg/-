@@ -395,11 +395,24 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     return rows.filter((row) => row.body);
   }
 
+  async function waitForComposer(timeout = 15000) {
+    try {
+      await page.waitForSelector(selectors.composer, { timeout });
+    } catch {}
+    return page.$(selectors.composer);
+  }
+
   async function sendMessage(remoteId, text) {
     if (!page) throw new SnapchatError("Snapchat 浏览器未启动", "NOT_CONFIGURED");
     const opened = await openConversation(remoteId);
     if (!opened) throw new SnapchatError("找不到该 Snapchat 会话，可能已被删除", "INVALID_INPUT");
-    const composer = await page.$(selectors.composer);
+    // 网页版点开会话后输入框要过一会儿才挂载，第一次点击也常被通知横幅吃掉
+    let composer = await waitForComposer(8000);
+    if (!composer) {
+      await dismissOverlays();
+      await openConversation(remoteId);
+      composer = await waitForComposer(15000);
+    }
     if (!composer) throw new SnapchatError("找不到 Snapchat 输入框，页面结构可能已变化", "INVALID_INPUT");
     await composer.click();
     await composer.fill(text);
@@ -410,10 +423,18 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
 
   async function close() {
     const current = browser;
+    const currentContext = context;
     browser = null;
     context = null;
     page = null;
-    if (current) {
+    if (currentContext) {
+      try {
+        await currentContext.close();
+      } catch {}
+    }
+    // CDP 连的是别人机器上的 Chrome，browser.close() 会把那个浏览器整个关掉，
+    // 这里只能断开引用，不能调 close。
+    if (current && !cdpUrl) {
       try {
         await current.close();
       } catch {}
@@ -461,6 +482,7 @@ function createSnapchatService({
   let reconnectTimer = null;
   let connectFailures = 0;
   let polling = false;
+  let sending = false;
   let pollCount = 0;
   let connectedAt = 0;
   let recycling = false;
@@ -657,7 +679,7 @@ function createSnapchatService({
   }
 
   async function pollOnce() {
-    if (!running || !browser || polling) return;
+    if (!running || !browser || polling || sending) return;
     polling = true;
     try {
       pollCount += 1;
@@ -667,6 +689,7 @@ function createSnapchatService({
       const fullScan = pollCount % 8 === 0;
       const conversations = await browser.listConversations();
       for (const conversation of conversations) {
+        if (!browser) break;
         const preview = String(conversation.preview || "");
         if (!fullScan && previewCache.get(conversation.id) === preview) continue;
         previewCache.set(conversation.id, preview);
@@ -911,7 +934,13 @@ function createSnapchatService({
       ? await translate.prepareOutbound(text, options.targetLanguage, conversation)
       : { text, language: null, meta: {} };
     const outboundText = prepared.text;
-    const sent = await browser.sendMessage(remoteId, outboundText);
+    let sent;
+    sending = true;
+    try {
+      sent = await browser.sendMessage(remoteId, outboundText);
+    } finally {
+      sending = false;
+    }
     const messageId = String(sent?.id || `snap-out-${Date.now()}`);
     const createdAt = sent?.createdAt || nowIso();
     const now = nowIso();
