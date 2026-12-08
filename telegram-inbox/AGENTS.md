@@ -72,6 +72,8 @@
 - **绝不要把 9222 暴露到公网**：CDP 端口等于那台机器上 Chrome 的完全控制权。
 - CDP 模式下的行为差异：跳过本机内存门槛、跳过「内存不足触发回收」（只按 `SNAPCHAT_RECYCLE_MINUTES` 时间回收）、连不上时每 60 秒重试且不放弃（隧道随时开都能自动连上）。
 - UA 用远端 Chrome 的真实版本号（`browser.version()`）拼，仍然不能用 HeadlessChrome。
+- **CDP 模式下永远不要调 `browser.close()`**：那会把对方机器上的 Chrome 整个关掉（实测踩过，用户浏览器被关）。只能关自己创建的 context，然后丢引用。
+- **发送前要等输入框挂载**：点开会话后 `div[contenteditable="true"][role="textbox"]` 大约 1.5s 才出现，固定等待就断言必然偶发失败；现在最多等 8s，失败再关遮罩重点一次会话等 15s。发送期间暂停轮询，避免轮询把页面点走。
 - **隧道掉线必须自愈**：远端 Chrome 被关或隧道断掉时 `page` 直接失效，轮询会一直报 `Target page, context or browser has been closed`。服务侧在轮询错误里用 `isConnected()` 判断，丢掉失效会话后 `scheduleReconnect()`，远端模式每 30 秒重试且不设上限。实测：杀掉远端 Chrome → 30 秒一轮报「连不上远端浏览器」，重启 Chrome → 10 秒自动连回。
 - Windows 客户端脚本在 `deploy/windows-cdp/`（`snap-cdp.bat` 起 Chrome + 自动重连隧道，`install-autostart.bat` 开机自启，`README.txt` 中文说明）。
 - 专用 key 用受限写法挂在 `~admin/.ssh/authorized_keys`：`restrict,port-forwarding,permitlisten="127.0.0.1:9222",permitlisten="localhost:9222",command="/bin/false"` —— 只能做这一个转发，不能开 shell。**两个 permitlisten 都要写**：Windows 客户端用 `-R 9222:...` 时申请绑定的是 `localhost`，只写 `127.0.0.1` 会被拒（`TCP forwarding request denied`）。
