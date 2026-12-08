@@ -226,6 +226,9 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       await context.addInitScript(() => {
         Object.defineProperty(navigator, "webdriver", { get: () => undefined });
       });
+      await context
+        .grantPermissions(["notifications"], { origin: "https://www.snapchat.com" })
+        .catch(() => {});
       context.setDefaultTimeout(30000);
       // 小机器上磁盘/CPU 抢得厉害时，30s 导航超时会把正常连接判成失败
       context.setDefaultNavigationTimeout(60000);
@@ -393,10 +396,20 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     if (item) {
       const button = await item.$('[role="button"]');
       try {
-        await (button || item).click({ timeout: 5000 });
-        await page.waitForSelector(`${selectors.messageItem}, ${selectors.composer}`, { timeout: 6000 }).catch(() => {});
-        openChatId = id;
-        return true;
+        const target = button || item;
+        const clicked = await target
+          .evaluate(node => {
+            node.click?.();
+            return true;
+          })
+          .catch(() => false);
+        if (clicked) {
+          await page
+            .waitForSelector(`${selectors.messageItem}, ${selectors.composer}`, { timeout: 6000 })
+            .catch(() => {});
+          openChatId = id;
+          return true;
+        }
       } catch {
         await dismissOverlays();
       }
