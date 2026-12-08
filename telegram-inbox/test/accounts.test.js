@@ -726,6 +726,11 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
   assert.equal(viewerQr.response.status, 200, JSON.stringify(viewerQr.data));
   assert.equal(viewerQr.data.url, "https://wa.me/8613800000001", "统计员点用户名能拿到加号链接");
   assert.match(viewerQr.data.qrDataUrl, /^data:image\/png;base64,/, "返回二维码图片");
+  const viewerRelogin = await httpRequest(base, "/api/auth/login", {
+    method: "POST", cookie: viewerCookie,
+    body: { username: "dave", password: "dave-pass-123" }
+  });
+  assert.equal(viewerRelogin.response.status, 200, "统计员带着旧 cookie 也能重新登录");
   const viewerQrMissing = await httpRequest(base, "/api/accounts/999999/add-link", { cookie: viewerCookie });
   assert.equal(viewerQrMissing.response.status, 404, "不在本组的号拿不到二维码");
 

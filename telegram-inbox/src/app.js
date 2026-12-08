@@ -577,6 +577,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (req.user?.role !== "viewer") return next();
     if (!req.path.startsWith("/api/")) return next();
     if (viewerAllowedPaths.has(req.path)) return next();
+    // 身份接口和站点联系方式跟数据无关；统计员带着旧 cookie 重新登录不能被拦
+    if (req.path.startsWith("/api/auth/")) return next();
+    if (req.path === "/api/site/contact") return next();
     if (req.path.startsWith("/api/accounts")) return next();
     if (req.path === "/api/groups") return next();
     return jsonError(res, 403, "统计员账号只能查看统计数据");
