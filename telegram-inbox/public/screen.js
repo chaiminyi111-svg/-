@@ -52,11 +52,11 @@ const SCREEN_FEATURE_ICONS = {
 
 const SCREEN_CHANNEL_SHORT = {
   telegram_bot: "TG", telegram_user: "TG", telegram: "TG",
-  whatsapp_web: "WA", whatsapp: "WA", snapchat: "SC", facebook: "FB"
+  whatsapp_web: "WA", whatsapp: "WA", facebook: "FB"
 };
 
 const SCREEN_AVATAR_CLASS = {
-  whatsapp_web: "wa", whatsapp: "wa", snapchat: "sc", facebook: "fb"
+  whatsapp_web: "wa", whatsapp: "wa", facebook: "fb"
 };
 
 function renderScreenFeatures(features) {

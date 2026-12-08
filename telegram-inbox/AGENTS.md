@@ -1,6 +1,6 @@
 # AGENTS.md
 
-聚合客服台（Telegram / WhatsApp / Snapchat / Facebook 账号池）后端 + 前端。
+聚合客服台（Telegram / WhatsApp / Facebook 账号池）后端 + 前端。
 
 ## 常用命令
 
@@ -45,9 +45,12 @@
 - 前端对应 `isGroupLeaderUser()`（`public/app.js`）控制 `#accountsBtn`、上号弹窗、`loadLeaderChannels()`（组长级走 `/api/accounts` 渲染，不能调 `/api/admin/diagnostics`）。
 - 没分组的统计员看不到任何账号（`listForGroup` 返回空），前端提示「你的账号还没加入分组」。
 
-## Snapchat / Facebook 网页渠道（浏览器驱动）
+## Facebook 网页渠道（浏览器驱动，原 Snapchat 已下线）
 
-- 用 Playwright 驱动真实 Chrome（`SNAPCHAT_BROWSER_EXECUTABLE` / `FACEBOOK_BROWSER_EXECUTABLE`），必须传真实 Chrome UA：Snapchat 会拒绝 `HeadlessChrome`，返回 `Browser not supported`，登录状态再好也进不去。
+- **Snapchat 渠道 2026-12 整体下线**：`src/snapchat.js`、`scripts/snapchat-login.js`、前端入口、`SNAPCHAT_*` 配置全部删除；DB 的 `channel_accounts.channel` CHECK 里仍保留 `'snapchat'`，只是为了不重建生产表、兼容历史行，不要再往里加号。
+- 下面的经验原本是在 Snapchat 上踩出来的，Facebook 走同一套 Playwright + CDP 逻辑，结论通用（代码里对应的变量名已换成 `FACEBOOK_*`）。
+
+- 用 Playwright 驱动真实 Chrome（`FACEBOOK_BROWSER_EXECUTABLE`），必须传真实 Chrome UA：这些网页版会拒绝 `HeadlessChrome`，返回 `Browser not supported`，登录状态再好也进不去。
 - 登录 cookie 会轮换（`__Host-sc-a-auth-session` 等），连上后必须把 `context.storageState()` 写回 `storage-state.json`，否则重启即掉登录。
 - 实测 DOM：会话列表 `[role="listitem"]`，标题在 `[role="button"]` 的 `aria-labelledby="title-<uuid>"`，会话 id 就是这个 uuid；消息是 `li:has(> header time)`，正文 `span[dir="auto"]`，自己发的 header 是 `ME`。
 - 左侧「开启通知」横幅（`div.UriZL`）会拦截点击，打开页面后要关掉。
@@ -57,29 +60,29 @@
   - Firefox（Playwright 构建，`dom.ipc.processCount=1`、图片关）：加载后 RSS 445MB，机器 load 冲到 16~21。
   - `--single-process --no-zygote`：Chrome 158 直接崩，Playwright 报 `Target page, context or browser has been closed`，不能用。
   - 同一份 `storage-state.json` 在内存充裕的机器上 20s 就渲染出 3 个会话，说明 cookie 有效、问题纯在资源。
-  - 结论：要 ≥2GB 内存（建议 4GB），或把浏览器放另一台机器用 CDP 连。已做的缓解：4G `/swapfile`、apt 定时任务限流（`CPUQuota=40%`+`Nice=19`）、`OOMScoreAdjust=-600`、浏览器 20 分钟回收（`SNAPCHAT_RECYCLE_MINUTES`）、图片/媒体/字体请求拦截、登录检查窗口 120s、导航超时 90s。
+  - 结论：要 ≥2GB 内存（建议 4GB），或把浏览器放另一台机器用 CDP 连。已做的缓解：4G `/swapfile`、apt 定时任务限流（`CPUQuota=40%`+`Nice=19`）、`OOMScoreAdjust=-600`、浏览器 20 分钟回收（`FACEBOOK_RECYCLE_MINUTES`）、图片/媒体/字体请求拦截、登录检查窗口 120s、导航超时 90s。
 - 内存门槛：Chrome 稳定工作集约 250~300MB，加上 node 与系统，1GB 档机器是临界值。**同一时刻只能跑一个浏览器**——两个同时开必崩，页面变成 Snapchat 的「Oops! Something went wrong…」，`waitForSelector` 超时、找不到输入框，看着像登录失效，其实是内存。服务器侧的配套：
   - 磁盘 swap（`/swapfile` 4G，已写进 `/etc/fstab`；zram 2G 之外再加真实 swap，zram 压缩不增加容量）；
-  - `SNAPCHAT_MIN_AVAILABLE_MB=300`；
+  - `FACEBOOK_MIN_AVAILABLE_MB=300`；
   - systemd drop-in `/etc/systemd/system/telegram-inbox.service.d/oom.conf` 设 `OOMScoreAdjust=-600`，让内核优先杀 Chrome 而不是 node 服务（Chrome 被杀会自动重连）。
 ### 远端浏览器（CDP）模式：本机内存不够时用这条
 
-- 服务器 `.env` 设 `SNAPCHAT_CDP_URL=http://127.0.0.1:9222`，浏览器跑在别的机器上，服务器只做业务（实测 CDP 模式在 894MB 机器上内存占用几乎为零，会话/消息照常同步）。
+- 服务器 `.env` 设 `FACEBOOK_CDP_URL=http://127.0.0.1:9222`，浏览器跑在别的机器上，服务器只做业务（实测 CDP 模式在 894MB 机器上内存占用几乎为零，会话/消息照常同步）。
 - 用户机器上开 Chrome（必须带 `--user-data-dir`，否则 `--remote-debugging-port` 不生效）：
-  - Windows：`"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\snap-cdp --window-size=1000,700`
-  - macOS：`/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=$HOME/snap-cdp`
+  - Windows：`"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\fb-cdp --window-size=1000,700`
+  - macOS：`/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=$HOME/fb-cdp`
 - 隧道（用户机器执行，把服务器上的 9222 转到本机）：`ssh -N -R 9222:127.0.0.1:9222 admin@47.254.194.57`
 - **绝不要把 9222 暴露到公网**：CDP 端口等于那台机器上 Chrome 的完全控制权。
-- CDP 模式下的行为差异：跳过本机内存门槛、跳过「内存不足触发回收」（只按 `SNAPCHAT_RECYCLE_MINUTES` 时间回收）、连不上时每 60 秒重试且不放弃（隧道随时开都能自动连上）。
+- CDP 模式下的行为差异：跳过本机内存门槛、跳过「内存不足触发回收」（只按 `FACEBOOK_RECYCLE_MINUTES` 时间回收）、连不上时每 60 秒重试且不放弃（隧道随时开都能自动连上）。
 - UA 用远端 Chrome 的真实版本号（`browser.version()`）拼，仍然不能用 HeadlessChrome。
 - **CDP 模式下永远不要调 `browser.close()`**：那会把对方机器上的 Chrome 整个关掉（实测踩过，用户浏览器被关）。只能关自己创建的 context，然后丢引用。
 - **发送前要等输入框挂载**：点开会话后 `div[contenteditable="true"][role="textbox"]` 大约 1.5s 才出现，固定等待就断言必然偶发失败；现在最多等 8s，失败再关遮罩重点一次会话等 15s。发送期间暂停轮询，避免轮询把页面点走。
 - **隧道掉线必须自愈**：远端 Chrome 被关或隧道断掉时 `page` 直接失效，轮询会一直报 `Target page, context or browser has been closed`。服务侧在轮询错误里用 `isConnected()` 判断，丢掉失效会话后 `scheduleReconnect()`，远端模式每 30 秒重试且不设上限。实测：杀掉远端 Chrome → 30 秒一轮报「连不上远端浏览器」，重启 Chrome → 10 秒自动连回。
-- Windows 客户端脚本在 `deploy/windows-cdp/`（`snap-cdp.bat` 起 Chrome + 自动重连隧道，`install-autostart.bat` 开机自启，`README.txt` 中文说明）。
+- Windows 客户端脚本在 `deploy/windows-cdp/`（`fb-cdp.bat` 起 Chrome + 自动重连隧道，`install-autostart.bat` 开机自启，`README.txt` 中文说明）。
 - 专用 key 用受限写法挂在 `~admin/.ssh/authorized_keys`：`restrict,port-forwarding,permitlisten="127.0.0.1:9222",permitlisten="localhost:9222",command="/bin/false"` —— 只能做这一个转发，不能开 shell。**两个 permitlisten 都要写**：Windows 客户端用 `-R 9222:...` 时申请绑定的是 `localhost`，只写 `127.0.0.1` 会被拒（`TCP forwarding request denied`）。
 - 客户端命令固定用 `-R 127.0.0.1:9222:127.0.0.1:9222`，别用 `-R 9222:...`。
 - 排障：客户端只报 `Error: remote port forwarding failed for listen port 9222`，真正原因要去服务器看 —— `sudo journalctl --since -10min | grep -iE 'refused|bind .*9222'`。常见两种：
   - `bind [127.0.0.1]:9222: Address already in use` → 之前的会话没退干净，`sudo ss -ltnp | grep 9222` 找到 `sshd: admin` 的 pid，`kill` 掉即可（客户端会自动重试接上）。
   - `TCP forwarding request denied` → `permitlisten` 不匹配，见上一条。
 
-- 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright + 真实 Chrome UA 打开 `web.snapchat.com`，能出 `[role="listitem"]` 说明 cookie 有效。
+- 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright 打开 `facebook.com/messages`，能看到会话列表说明 cookie 有效。

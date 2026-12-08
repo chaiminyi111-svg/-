@@ -1,5 +1,5 @@
 // 重复客户：同一个客户在同一个分组里通过多个号进来。
-// 会话主键形如 tgbot:12:345、mtproto:5:123、waweb:3:8613@s.whatsapp.net、snapchat:2:abc，
+// 会话主键形如 tgbot:12:345、mtproto:5:123、waweb:3:8613@s.whatsapp.net、facebook:2:abc，
 // 去掉「渠道:账号ID:」前缀后剩下的就是客户本身，跨号才能对上。
 // 每个分组是一个独立个体：同一个客户出现在两个组里不算重复，只有同组内多号才算。
 // 机器人会话通常没有 group_id，要回落到账号所属分组；两边都没有分组的会话单独成组。
@@ -12,7 +12,6 @@ const CHANNEL_FAMILIES = {
   mtproto: "telegram",
   whatsapp: "whatsapp",
   whatsapp_web: "whatsapp",
-  snapchat: "snapchat",
   facebook: "facebook"
 };
 

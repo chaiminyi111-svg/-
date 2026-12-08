@@ -1665,7 +1665,6 @@ function channelLabel(channel) {
   if (channel === "whatsapp") return "WhatsApp";
   if (channel === "whatsapp_web") return "WhatsApp 账号";
   if (channel === "telegram_user") return "Telegram 账号";
-  if (channel === "snapchat") return "Snapchat 账号";
   if (channel === "facebook") return "Facebook 账号";
   return "Telegram";
 }
@@ -5038,7 +5037,6 @@ async function loadGroupAccounts() {
 function accountChannelName(account) {
   if (account.channel === "whatsapp_web") return "WhatsApp 个人号";
   if (account.channel === "telegram_bot") return "Telegram Bot";
-  if (account.channel === "snapchat") return "Snapchat";
   if (account.channel === "facebook") return "Facebook";
   return "飞机号";
 }
@@ -5911,9 +5909,9 @@ async function accountPoolAddAccount(event) {
       await loadAdminChannels();
       return;
     }
-    if (channel === "snapchat" || channel === "facebook") {
+    if (channel === "facebook") {
       event.target.reset();
-      showToast(`${channel === "facebook" ? "Facebook" : "Snapchat"} 账号已添加，请上传登录状态`, "success");
+      showToast("Facebook 账号已添加，请上传登录状态", "success");
       await loadAdminChannels();
       return;
     }
@@ -6414,7 +6412,7 @@ async function loadLeaderChannels() {
       $("#accountsList"),
       accounts.filter(account => account.channel !== "telegram_bot"),
       [],
-      "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
+      "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Facebook）。"
     );
     if (leaderChannelPollTimer) clearTimeout(leaderChannelPollTimer);
     leaderChannelPollTimer = null;
@@ -6450,7 +6448,7 @@ function accountStatusLabel(account) {
   if (status.loginInProgress) return status.qr ? "等待扫码" : "正在生成二维码…";
   if (status.error) return status.error;
   if (!account.available) return "渠道未启用";
-  if ((account.channel === "snapchat" || account.channel === "facebook") && status.loginRequired) return "未上传登录状态";
+  if (account.channel === "facebook" && status.loginRequired) return "未上传登录状态";
   return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
 
@@ -6472,8 +6470,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     const channelName = account.channel === "whatsapp_web"
       ? "WhatsApp 个人号"
       : account.channel === "telegram_bot" ? "Telegram Bot"
-        : account.channel === "snapchat" ? "Snapchat"
-          : account.channel === "facebook" ? "Facebook" : "Telegram 个人号";
+        : account.channel === "facebook" ? "Facebook" : "Telegram 个人号";
     title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
     const status = document.createElement("div");
     const identity = account.displayName || account.externalId || "";
@@ -6511,7 +6508,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
         <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
       row.appendChild(form);
     }
-    if ((account.channel === "snapchat" || account.channel === "facebook") && account.available) {
+    if (account.channel === "facebook" && account.available) {
       const upload = document.createElement("label");
       upload.className = "mini-button";
       upload.textContent = "上传登录状态";
@@ -6526,7 +6523,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       paste.className = "mini-button";
       paste.textContent = "粘贴登录状态";
       paste.dataset.sessionPaste = String(account.id);
-      paste.dataset.sessionPasteLabel = account.channel === "facebook" ? "Facebook" : "Snapchat";
+      paste.dataset.sessionPasteLabel = "Facebook";
       row.appendChild(paste);
     }
     const actions = document.createElement("div");
@@ -6541,8 +6538,8 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     };
     if (account.channel === "telegram_bot") {
       addAction(account.status?.running ? "重连" : "启动", "reconnect");
-    } else if (account.channel === "snapchat" || account.channel === "facebook") {
-      // 这两个渠道只能上传登录状态，没有二维码
+    } else if (account.channel === "facebook") {
+      // Facebook 只能上传登录状态，没有二维码
       addAction("重连", "reconnect");
     } else {
       if (!account.status?.running) {
@@ -6629,7 +6626,7 @@ function renderAdminDiagnostics() {
     overview,
     isSuperAdminUser()
       ? "还没有任何账号。账号由各分组组长在「上号」里添加。"
-      : "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp、Snapchat 或 Facebook。"
+      : "还没有挂任何账号。点右上角「去上号」添加 Bot、飞机号、WhatsApp 或 Facebook。"
   );
   const onlineCount = accounts.filter(account => account.status?.running).length;
   setAdminFoldMeta("channels", "每个号的状态", `${accounts.length} 个号 · ${onlineCount} 在线`);
@@ -6638,7 +6635,7 @@ function renderAdminDiagnostics() {
     $("#accountsList"),
     accounts.filter(account => account.channel !== "telegram_bot"),
     overview,
-    "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Snapchat / Facebook）。"
+    "还没有挂账号。用左侧表单添加一个（Bot / 飞机号 / WhatsApp / Facebook）。"
   );
 }
 
@@ -7457,7 +7454,7 @@ function bindEvents() {
   $("#accountsList").addEventListener("click", event => {
     const pasteBtn = event.target.closest("[data-session-paste]");
     if (pasteBtn) {
-      openPasteSession(Number(pasteBtn.dataset.sessionPaste), pasteBtn.dataset.sessionPasteLabel || "Snapchat");
+      openPasteSession(Number(pasteBtn.dataset.sessionPaste), pasteBtn.dataset.sessionPasteLabel || "Facebook");
       return;
     }
     const button = event.target.closest("[data-admin-account-action]");

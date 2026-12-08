@@ -32,7 +32,7 @@ test("重建 channel_accounts 时不会因为触发器引用而失败", () => {
       "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES ('一号组',1,'',?,?)"
     ).run(now, now).lastInsertRowid);
     db.prepare(
-      "INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at, group_id) VALUES ('snapchat', ?, '旧号', '/tmp/x', ?, ?, ?)"
+      "INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at, group_id) VALUES ('telegram_user', ?, '旧号', '/tmp/x', ?, ?, ?)"
     ).run(owner, now, now, groupId);
 
     migrateChannelAccounts(db);

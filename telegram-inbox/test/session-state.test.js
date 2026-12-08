@@ -3,7 +3,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { normalizeStorageState } = require("../src/session-state");
-const snapchat = require("../src/snapchat");
 const facebook = require("../src/facebook");
 
 const fail = (message, code) => {
@@ -15,7 +14,7 @@ const fail = (message, code) => {
 test("accepts a Cookie-Editor cookie array", () => {
   const state = normalizeStorageState([
     {
-      domain: ".snapchat.com",
+      domain: ".facebook.com",
       expirationDate: 1893456000.5,
       hostOnly: false,
       httpOnly: true,
@@ -27,14 +26,14 @@ test("accepts a Cookie-Editor cookie array", () => {
       storeId: "0",
       value: "abc"
     },
-    { domain: ".snapchat.com", name: "sc-session", path: "/", session: true, value: "xyz" }
+    { domain: ".facebook.com", name: "c_user", path: "/", session: true, value: "xyz" }
   ], fail);
 
   assert.equal(state.cookies.length, 2);
   assert.deepEqual(state.cookies[0], {
     name: "sc-a-user",
     value: "abc",
-    domain: ".snapchat.com",
+    domain: ".facebook.com",
     path: "/",
     expires: 1893456000,
     httpOnly: true,
@@ -48,8 +47,8 @@ test("accepts a Cookie-Editor cookie array", () => {
 
 test("keeps Playwright storage state untouched", () => {
   const input = {
-    cookies: [{ name: "a", value: "1", domain: ".snapchat.com", path: "/", expires: 100, httpOnly: false, secure: true, sameSite: "Lax" }],
-    origins: [{ origin: "https://web.snapchat.com", localStorage: [{ name: "k", value: "v" }] }]
+    cookies: [{ name: "a", value: "1", domain: ".facebook.com", path: "/", expires: 100, httpOnly: false, secure: true, sameSite: "Lax" }],
+    origins: [{ origin: "https://web.facebook.com", localStorage: [{ name: "k", value: "v" }] }]
   };
   const state = normalizeStorageState(input, fail);
   assert.deepEqual(state.cookies, input.cookies);
@@ -57,7 +56,7 @@ test("keeps Playwright storage state untouched", () => {
 });
 
 test("parses a JSON string and drops cookies without name or domain", () => {
-  const state = normalizeStorageState('{"cookies":[{"name":"a","value":"1","domain":".snapchat.com"},{"name":"","value":"x","domain":".snapchat.com"}]}', fail);
+  const state = normalizeStorageState('{"cookies":[{"name":"a","value":"1","domain":".facebook.com"},{"name":"","value":"x","domain":".facebook.com"}]}', fail);
   assert.equal(state.cookies.length, 1);
 });
 
@@ -68,11 +67,11 @@ test("rejects empty payloads and broken JSON", () => {
   assert.throws(() => normalizeStorageState([{ value: "x" }], fail), /没有有效的 cookie/);
 });
 
-test("snapchat and facebook services share the normalizer", () => {
-  const cookies = [{ name: "sc-a-user", value: "abc", domain: ".snapchat.com", path: "/", secure: true }];
-  assert.equal(snapchat.normalizeSessionState(cookies).cookies.length, 1);
+test("facebook 服务用统一的 storageState 归一化", () => {
+  const cookies = [{ name: "c_user", value: "abc", domain: ".facebook.com", path: "/", secure: true }];
+  assert.equal(facebook.normalizeSessionState(cookies).cookies.length, 1);
   assert.equal(facebook.normalizeSessionState({ cookies }).cookies.length, 1);
-  assert.throws(() => snapchat.normalizeSessionState([]), /没有 cookies/);
+  assert.throws(() => facebook.normalizeSessionState([]), /没有 cookies/);
   assert.throws(() => facebook.normalizeSessionState("nope"), /不是合法的 JSON/);
 });
 

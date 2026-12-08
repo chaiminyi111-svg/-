@@ -135,9 +135,6 @@ function accountAddTarget(account, overrideHandle = "") {
   if (channel === "telegram_bot" || channel === "telegram_user" || channel === "telegram") {
     return telegramHandle ? `https://t.me/${telegramHandle}` : "";
   }
-  if (channel === "snapchat") {
-    return plainHandle ? `https://www.snapchat.com/add/${plainHandle}` : "";
-  }
   if (channel === "facebook") {
     return plainHandle ? `https://www.facebook.com/${plainHandle}` : "";
   }
@@ -472,7 +469,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   function channelNotConfiguredMessage(channel) {
     if (channel === "whatsapp") return "未配置 WhatsApp Cloud API 凭据，暂时无法发送消息";
     if (channel === "whatsapp_web") return "渠道账号未登录，请管理员在「管理 → 渠道账号」中检查";
-    if (channel === "snapchat") return "Snapchat 账号未连接，请管理员在「管理 → 渠道账号」中上传登录状态";
     if (channel === "facebook") return "Facebook 账号未连接，请管理员在「管理 → 渠道账号」中上传登录状态";
     return "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息";
   }
@@ -1846,12 +1842,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           hint: accounts.channelHint("telegram_bot")
         },
         {
-          channel: "snapchat",
-          label: "Snapchat",
-          available: accounts.channelAvailable("snapchat"),
-          hint: accounts.channelHint("snapchat")
-        },
-        {
           channel: "facebook",
           label: "Facebook",
           available: accounts.channelAvailable("facebook"),
@@ -1968,7 +1958,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  // Snapchat 没有二维码登录：管理员在本机登录后把 Playwright storageState 传上来
+  // Facebook 没有二维码登录：管理员在本机登录后把 Playwright storageState 传上来
   app.post("/api/accounts/:id/session", requireLeaderOrAdmin, requireStaff, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);

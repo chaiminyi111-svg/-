@@ -124,7 +124,7 @@
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
-        <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Snapchat / Facebook 账号">上号</button>
+        <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Facebook 账号">上号</button>
         <button id="teamBtn" class="ghost" type="button" hidden title="本组客服与接待规则">团队</button>
         <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
@@ -559,8 +559,8 @@
         </div>
         <button id="pasteSessionClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
-      <p class="channel-note">支持 Cookie-Editor 导出的 cookies 数组，也支持本机 <code>npm run snapchat:login</code> 生成的 storage-state.json 全文。</p>
-      <textarea id="pasteSessionText" rows="10" spellcheck="false" placeholder='[{"name":"sc-a-user","value":"...","domain":".snapchat.com","path":"/","secure":true,"sameSite":"no_restriction"}]'></textarea>
+      <p class="channel-note">支持 Cookie-Editor 导出的 cookies 数组，也支持本机 <code>npm run facebook:login</code> 生成的 storage-state.json 全文。</p>
+      <textarea id="pasteSessionText" rows="10" spellcheck="false" placeholder='[{"name":"c_user","value":"...","domain":".facebook.com","path":"/","secure":true,"sameSite":"no_restriction"}]'></textarea>
       <div id="pasteSessionError" class="form-error" hidden></div>
       <div class="channel-actions"><button id="pasteSessionSave" class="primary" type="button">保存并上线</button></div>
     </div>
@@ -709,7 +709,7 @@
       <header class="modal-head">
         <div>
           <h3 id="channelsTitle">管理员渠道设置</h3>
-          <p>这里只填密钥和参数；Bot、飞机号、WhatsApp、Snapchat、Facebook 账号都在顶栏「上号」里添加。保存后立即生效，无需重启。</p>
+          <p>这里只填密钥和参数；Bot、飞机号、WhatsApp、Facebook 账号都在顶栏「上号」里添加。保存后立即生效，无需重启。</p>
         </div>
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1256,7 +1256,6 @@
                 <option value="telegram_bot">Telegram Bot（填 Token，不用扫码）</option>
                 <option value="telegram_user">Telegram 个人号（飞机号）</option>
                 <option value="whatsapp_web">WhatsApp 个人号（WS）</option>
-                <option value="snapchat">Snapchat 账号</option>
                 <option value="facebook">Facebook 账号</option>
               </select>
             </label>
@@ -1288,7 +1287,7 @@
             </div>
           </details>
 
-          <p class="channel-note">Bot 粘 Token 即上线；飞机号 / WhatsApp 添加后点「扫码登录」用手机扫；Snapchat 和 Facebook 没有二维码，先在本机执行 <code>npm run snapchat:login</code> 或 <code>npm run facebook:login</code> 生成 storage-state.json，再点「上传登录状态」。二维码只显示在当前管理员页面。</p>
+          <p class="channel-note">Bot 粘 Token 即上线；飞机号 / WhatsApp 添加后点「扫码登录」用手机扫；Facebook 没有二维码，先在本机执行 <code>npm run facebook:login</code> 生成 storage-state.json，再点「上传登录状态」。二维码只显示在当前管理员页面。</p>
         </section>
 
         <section class="accounts-list-wrap">
@@ -1641,7 +1640,7 @@
       <section id="helpLeader" class="help-section" hidden>
         <h4>管理员说明</h4>
         <ul>
-          <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Snapchat、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Snapchat / Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
+          <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
           <li><b>顶栏「团队」</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
           <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
           <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>

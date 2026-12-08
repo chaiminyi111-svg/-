@@ -109,7 +109,7 @@ test("客户身份取号前缀之后的部分", () => {
   assert.equal(remoteKeyOf("tgbot:12:345"), "345");
   assert.equal(remoteKeyOf("mtproto:5:123456789"), "123456789");
   assert.equal(remoteKeyOf("waweb:3:8613800000000@s.whatsapp.net"), "8613800000000@s.whatsapp.net");
-  assert.equal(remoteKeyOf("snapchat:2:abc"), "abc");
+  assert.equal(remoteKeyOf("facebook:2:abc"), "abc");
   assert.equal(remoteKeyOf("legacy-plain-id"), "legacy-plain-id");
 });
 

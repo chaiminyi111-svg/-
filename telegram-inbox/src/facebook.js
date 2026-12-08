@@ -117,26 +117,43 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   const selectors = parseSelectors(config?.facebookSelectors);
   const headless = config?.facebookHeadless !== false;
   const executablePath = config?.facebookBrowserExecutable || undefined;
+  // 远端浏览器模式：Chrome 跑在别的机器上，本机只通过 CDP 连过去
+  const cdpUrl = String(config?.facebookCdpUrl || "").trim();
 
   let browser = null;
   let context = null;
   let page = null;
 
   async function open() {
-    const minFreeMb = Number(config?.facebookMinAvailableMb || process.env.FACEBOOK_MIN_AVAILABLE_MB || 600);
-    const freeMb = availableMemoryMb();
-    if (freeMb < minFreeMb) {
-      throw new FacebookError(
-        `服务器可用内存不足（${freeMb}MB，启动浏览器至少需要 ${minFreeMb}MB），已跳过启动。请先升级服务器内存再挂 Facebook`,
-        "NOT_CONFIGURED"
-      );
+    if (!cdpUrl) {
+      const minFreeMb = Number(config?.facebookMinAvailableMb || process.env.FACEBOOK_MIN_AVAILABLE_MB || 600);
+      const freeMb = availableMemoryMb();
+      if (freeMb < minFreeMb) {
+        throw new FacebookError(
+          `服务器可用内存不足（${freeMb}MB，启动浏览器至少需要 ${minFreeMb}MB），已跳过启动。请先升级服务器内存再挂 Facebook`,
+          "NOT_CONFIGURED"
+        );
+      }
     }
     const { chromium } = loadPlaywright();
     const state = readSessionState(sessionPath);
     if (!state) {
       throw new FacebookError("还没有上传 Facebook 登录状态，请先在本机登录并上传 storage-state.json", "NOT_CONFIGURED");
     }
-    browser = await chromium.launch({
+    if (cdpUrl) {
+      // 复用已有连接：每轮重连都新开一条 CDP 连接的话，旧连接不会马上释放
+      if (!(browser && browser.isConnected?.())) {
+        try {
+          browser = await chromium.connectOverCDP(cdpUrl, { timeout: 30000 });
+        } catch (error) {
+          browser = null;
+          throw new FacebookError(
+            `连不上远端浏览器（${cdpUrl}）：${error?.message || error}。请确认那台机器上的 Chrome 带 --remote-debugging-port 启动，且隧道/端口通`,
+            "NOT_CONFIGURED"
+          );
+        }
+      }
+    } else browser = await chromium.launch({
       headless,
       executablePath,
       args: [
@@ -161,6 +178,8 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       viewport: { width: 1280, height: 900 }
     });
     context.setDefaultTimeout(30000);
+    // 不授权通知的话 Facebook 会弹横幅，一弹就把整页刷掉
+    await context.grantPermissions(["notifications"], { origin: "https://www.facebook.com" }).catch(() => {});
     page = await context.newPage();
     await page.goto(MESSENGER_URL, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(4000);
@@ -290,10 +309,17 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
 
   async function close() {
     const current = browser;
-    browser = null;
+    const currentContext = context;
     context = null;
     page = null;
-    if (current) {
+    if (currentContext) {
+      try {
+        await currentContext.close();
+      } catch {}
+    }
+    // CDP 连的是别人机器上的 Chrome：只关自己的上下文，browser.close() 会把对方浏览器关掉
+    if (current && !cdpUrl) {
+      browser = null;
       try {
         await current.close();
       } catch {}

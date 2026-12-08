@@ -51,6 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 
 CREATE TABLE IF NOT EXISTS channel_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- 'snapchat' 是已下线渠道，仅保留给历史行，避免重建生产表
   channel TEXT NOT NULL CHECK (channel IN ('whatsapp_web', 'telegram_user', 'telegram_bot', 'snapchat', 'facebook')),
   owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label TEXT NOT NULL,

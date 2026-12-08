@@ -2,14 +2,14 @@
 
 一个可私有化部署的多渠道客服工作台，适合小团队集中接收 Telegram / WhatsApp 消息、分配客服、跟进客户并统一回复。
 
-这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API、WhatsApp 个人号（Web 扫码）和 Snapchat 账号（Playwright 驱动网页版）四个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
+这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API、WhatsApp 个人号（Web 扫码）和 Facebook 账号（Playwright 驱动网页版 Messenger）四个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
 
 ## 已实现功能
 
 - Telegram Bot 长轮询收消息，无需公网 webhook
 - WhatsApp Cloud API webhook 收消息，支持文本回复；出站消息展示已发送/已送达/已读回执
 - WhatsApp 个人号（WhatsApp Web / Baileys，实验渠道）：管理员扫码登录，收私聊文本并回复，session 保存在本地
-- Snapchat 账号（Playwright 驱动网页版，实验渠道）：管理员上传一次登录状态，收私聊文本并回复；网页版没有二维码，登录在有界面的电脑上完成
+- Facebook 账号（Playwright 驱动网页版 Messenger，实验渠道）：管理员上传一次登录状态，收私聊文本并回复；网页版没有二维码，登录在有界面的电脑上完成
 - 管理员渠道账号池：Telegram 个人号（飞机号）和 WhatsApp 个人号只允许管理员添加、扫码、退出和删除；每个渠道可挂多个账号，客户消息统一进入共用收件箱，回复自动从收到消息的账号发出
 - 消息回执：出站消息下方显示单勾（已发送）和双勾（已送达/对方已读）；Telegram Bot API 不提供已读回执，WhatsApp 支持
 - 界面风格：顶栏 🎨 图标提供 6 套主题（夕阳橙默认、熔岩红、森林绿、夜樱粉、深海蓝、暖纸白），保存在当前浏览器
@@ -27,7 +27,7 @@
 - 统计看板：最近 7/14/30 天会话、消息趋势、客服工作量、平均首响、平均解决时长、SLA 超时，支持导出 CSV
 - 团队管理：管理员创建客服、调整角色、停用/启用、重置密码
 - 渠道设置：管理员在「管理 → 账号与渠道 → 渠道配置」里配置 WhatsApp、Google 翻译和 AI 服务，保存后立即生效，无需改 `.env` 或重启
-- 上号：顶栏「上号」是唯一的加号入口，Bot / 飞机号 / WhatsApp / Snapchat / Facebook 都在这里添加、扫码、上传登录状态
+- 上号：顶栏「上号」是唯一的加号入口，Bot / 飞机号 / WhatsApp / Facebook 都在这里添加、扫码、上传登录状态
 - 实时更新：SSE 推送新消息和会话变更，断线自动降级轮询
 - 本地账号体系：scrypt 密码哈希、HttpOnly 会话 Cookie、登录限流
 - 安全基线：CSRF 同源校验、CSP、参数化 SQL、审计日志
@@ -58,7 +58,6 @@ telegram-inbox/
 │   ├── telegram.js        # Telegram Bot 长轮询、收发消息、媒体
 │   ├── whatsapp.js        # WhatsApp Cloud API webhook、文本收发
 │   ├── whatsapp-web.js    # WhatsApp 个人号（Baileys）扫码、私聊收发
-│   ├── snapchat.js        # Snapchat 账号（Playwright）轮询、私聊收发
 │   ├── facebook.js        # Facebook 账号（Playwright）轮询 Messenger 私聊收发
 │   ├── telegram-user.js   # Telegram 个人号（MTProto）扫码、私聊收发
 │   ├── accounts.js        # 管理员渠道账号池、登录与消息路由
@@ -107,7 +106,7 @@ WHATSAPP_APP_SECRET=...
 npm start
 ```
 
-打开 `http://localhost:3000/app`，用 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 登录。根路径 `http://localhost:3000/` 是给客户的 Snapchat 引流页。
+打开 `http://localhost:3000/app`，用 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 登录。根路径 `http://localhost:3000/` 是给客户的引流页。
 
 如果首次启动没有设置 `ADMIN_PASSWORD`，服务会生成一个随机密码并打印在启动日志里。登录后请立即在「修改密码」里改掉。
 
@@ -178,52 +177,13 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
 - 连接断开后会自动重连；登录失效（被手机端退出）需要重新扫码。
 - 当前未实现消息历史同步，只接收服务在线期间的新消息。
 
-## 配置 Snapchat 账号（实验）
-
-Snapchat 网页版用 Playwright 驱动：后台按间隔轮询会话列表，抓取新的私聊文本，回复时在输入框里输入并回车。
-
-> 非官方接入方式，封号风险比 Telegram 高，Snapchat 改版也可能让选择器失效；建议先用测试号。
-
-1. 服务器装依赖并复用系统 Chromium：
-
-   ```bash
-   npm i --no-save playwright
-   apt-get install -y chromium        # 或者用 npx playwright install chromium
-   ```
-
-2. `.env` 里打开开关：
-
-   ```dotenv
-   SNAPCHAT_ENABLED=true
-   SNAPCHAT_BROWSER_EXECUTABLE=/usr/bin/chromium
-   # 抓不到消息时用 JSON 覆盖默认选择器
-   SNAPCHAT_SELECTORS=
-   SNAPCHAT_POLL_MS=5000
-   ```
-
-3. 在**有图形界面的电脑**上登录一次，生成登录状态：
-
-   ```bash
-   npm i --no-save playwright && npx playwright install chromium
-   node scripts/snapchat-login.js        # 浏览器里登录完回车，生成 snapchat-storage-state.json
-   ```
-
-4. 回到台子：顶栏「上号」→ 账号类型选「Snapchat 账号」→ 添加后在该账号上点「上传登录状态」，选第 3 步生成的文件。上传成功会自动开始连接。
-
-注意：
-
-- 登录状态文件等同于账号凭证（`storage-state.json`），保存在账号目录下，权限 `600`；不要提交到 Git、不要外发。
-- 只处理**私聊文本**；图片、语音、快照、撤回暂不支持，入站附件不会落库。
-- 登录失效（在手机上退出登录、改密码）需要重新在本机登录并上传新的状态文件。
-- 页面结构变化导致抓不到消息时，优先调整 `SNAPCHAT_SELECTORS`，不需要改代码。
-
 ## 配置 Facebook 账号（实验）
 
 Facebook 走的是同一套思路：Playwright 驱动 Messenger 网页版（`facebook.com/messages`），按间隔轮询会话列表、抓取私聊文本，回复时在输入框里输入并回车。登录状态同样是 `storage-state.json`，由管理员上传。
 
-> 非官方接入方式，和 Snapchat 一样存在封号风险；Facebook 对自动化更敏感，建议先用测试号，并且只在同一台常用 IP 上登录。
+> 非官方接入方式，存在封号风险；Facebook 对自动化更敏感，建议先用测试号，并且只在同一台常用 IP 上登录。
 
-1. 服务器复用系统 Chrome（和 Snapchat 共用一份即可）：
+1. 服务器复用系统 Chrome：
 
    ```bash
    npm i --no-save playwright
@@ -256,13 +216,33 @@ Facebook 走的是同一套思路：Playwright 驱动 Messenger 网页版（`fac
 - 页面改版导致抓不到消息时，优先调整 `FACEBOOK_SELECTORS`（例如 `conversationItem`、`messageRow`、`composer`），不需要改代码。
 - 每个账号会常驻一个无头 Chrome，2 核 / 1G 内存的机器建议最多挂 1～2 个，再多要加内存。
 
+### 内存不够时：远端浏览器（CDP）模式
+
+服务器内存 < 2G 时不要在服务器上起 Chrome，让浏览器跑在你自己电脑上，服务器只通过 CDP 连过去：
+
+```dotenv
+FACEBOOK_ENABLED=true
+FACEBOOK_CDP_URL=http://127.0.0.1:9222
+```
+
+你电脑上带调试端口起 Chrome（必须带 `--user-data-dir`，否则端口不生效）：
+
+```bat
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\fb-cdp --window-size=1000,700
+```
+
+再把端口反向隧道到服务器：`ssh -N -R 127.0.0.1:9222:127.0.0.1:9222 admin@<服务器IP>`。
+
+> 绝不要把 9222 暴露到公网：拿到 CDP 端口就等于拿到那台机器上 Chrome 的完全控制权。
+> CDP 模式下服务只关自己建的浏览器上下文，不会去关你电脑上的 Chrome。
+
 ## 界面结构（管理员的入口都在这两处）
 
 顶栏只留两个管理入口，其余都收进「管理」里，避免按钮堆一排：
 
 | 入口 | 放什么 |
 | --- | --- |
-| **上号**（顶栏，橙色边框） | 唯一的加号入口：Telegram Bot（粘 Token，可批量）、飞机号、WhatsApp 个人号、Snapchat、Facebook；添加后可扫码或上传登录状态，也能改归属分组、删除账号 |
+| **上号**（顶栏，橙色边框） | 唯一的加号入口：Telegram Bot（粘 Token，可批量）、飞机号、WhatsApp 个人号、Facebook；添加后可扫码或上传登录状态，也能改归属分组、删除账号 |
 | **管理**（顶栏） | 左侧七项：运行概览 / 账号与渠道 / 员工与分组 / 会话调配 / 数据与备份 / 操作记录 / 安全设置 |
 | 🎨 🔔 🔑（顶栏图标） | 界面风格、提示音、修改密码 |
 
@@ -274,7 +254,7 @@ Facebook 走的是同一套思路：Playwright 驱动 Messenger 网页版（`fac
 
 ## 管理员渠道账号池（多个 Bot / 飞机号 / WhatsApp 号）
 
-Telegram Bot、Telegram 个人号、WhatsApp 个人号、Snapchat 和 Facebook 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
+Telegram Bot、Telegram 个人号、WhatsApp 个人号、Facebook 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
 
 - 管理员在顶栏「上号」里挂载多个账号；每个渠道不再限制只能有一个账号，Telegram Bot 可以挂多个不同 Token（也支持批量粘贴）。
 - 客户发给哪个账号，会话就记录来源账号；所有消息进入同一个共用收件箱。
@@ -433,9 +413,9 @@ TRUST_PROXY=true
 - 私有化：把同一套 Docker Compose 放到内网服务器，按需开放给团队 VPN/内网。
 - 如果不用反向代理、直接通过 HTTP 访问，`COOKIE_SECURE=false`，但生产环境不建议这样做。
 
-## Snapchat 引流落地页
+## 引流落地页
 
-如果客户主要在 Snapchat，但 Snapchat 没有开放私信 API，可以把 Snapchat 当作引流入口：
+如果客户主要在 Snapchat / Instagram 这类没有开放私信 API 的平台，可以把它们当作引流入口，把人导到 WhatsApp 或 Telegram 上聊：
 
 1. 用管理员登录工作台，打开「渠道 → 客户页跳转」，填写 WhatsApp 号码和 Telegram 用户名。保存后立即生效，不需要重启。
    - 也可以先在 `.env` 配置默认值，再在「渠道」页面覆盖：
@@ -443,7 +423,7 @@ TRUST_PROXY=true
      SUPPORT_WHATSAPP_NUMBER=8613800138000
      SUPPORT_TELEGRAM_BOT=your_support_bot
      ```
-2. 把下面的链接放到 Snapchat 主页、Story 链接或广告落地页：
+2. 把下面的链接放到主页简介、Story 链接或广告落地页：
    - 客户页：`https://你的域名/`
    - 让客户选择渠道：`https://你的域名/go`
    - 直接跳 WhatsApp：`https://你的域名/?to=whatsapp`
@@ -562,7 +542,7 @@ sqlite3 data/inbox.db ".backup 'data/inbox-backup.db'"
 - WhatsApp 个人号（实验）只处理私聊文本；群聊/状态广播会被忽略，非官方接入有封号风险，且不保证长期可用。
 - 出站附件上限 20MB；Telegram Bot API 下载文件通常也限制在 20MB 内。
 - 统计看板是基础版，暂未计算平均首响、满意度等指标。
-- Snapchat 没有公开的双向客服消息 API（Marketing API 主要面向广告，Snap Kit 面向登录/分享），因此暂不能像 Telegram/WhatsApp 一样直接接入；如果你指的是其他平台，请确认名称。
+- Snapchat 已于 2026-12 整体下线（没有公开的双向客服消息 API，非官方网页自动化在生产机上跑不动），现在只作为引流入口；Facebook 走 Playwright 网页版 Messenger，属于实验渠道。
 - SQLite 适合单实例小团队；多实例部署需要换 PostgreSQL 并处理 SSE 广播。
 - 没有多租户计费；当前是单团队工作台。
 
