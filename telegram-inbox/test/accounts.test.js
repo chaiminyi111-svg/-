@@ -718,8 +718,7 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
     method: "POST", cookie: viewerCookie,
     body: { channel: "whatsapp_web", label: "统计员的号" }
   });
-  assert.equal(viewerCreate.response.status, 201, JSON.stringify(viewerCreate.data));
-  assert.equal(Number(viewerCreate.data.account.groupId), ctx.groupId, "统计员上号也自动归本组");
+  assert.equal(viewerCreate.response.status, 403, "统计员只读，不能上号");
 
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
     method: "PATCH", cookie: leaderCookie,

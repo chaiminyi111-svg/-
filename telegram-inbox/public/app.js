@@ -349,6 +349,8 @@ function applyRoleScope() {
   $$(".scope-tab").forEach(tab => tab.classList.toggle("active", tab.dataset.scope === state.filters.scope));
 }
 
+let viewerBoardOpened = false;
+
 function showViewer() {
   stopRealtime();
   stopFallbackPolling();
@@ -358,6 +360,11 @@ function showViewer() {
   $("#viewerUser").textContent = `${state.me.displayName} · 统计员`;
   $("#viewerRange").value = String(state.viewerDays || 1);
   document.title = "客服统计 · 只读看板";
+  // 统计员只看大屏：登录后直接铺满，关掉大屏才回落到明细页
+  if (!viewerBoardOpened && typeof openScreenBoard === "function") {
+    viewerBoardOpened = true;
+    openScreenBoard();
+  }
 }
 
 function showInbox() {
@@ -7077,7 +7084,6 @@ function bindEvents() {
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#viewerRefresh").addEventListener("click", loadViewerStats);
-  $("#viewerAccountsBtn").addEventListener("click", openAccountsModal);
   $("#viewerRange").addEventListener("change", loadViewerStats);
   $("#viewerPasswordBtn").addEventListener("click", () => {
     $("#passwordModal").hidden = false;

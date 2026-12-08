@@ -1834,7 +1834,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ account });
   });
 
-  app.post("/api/accounts", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     try {
       const row = await accounts.createAccount(
@@ -1865,7 +1865,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   });
 
-  app.post("/api/accounts/:id/login", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/login", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1878,7 +1878,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/password", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/password", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1891,7 +1891,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/logout", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/logout", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1905,7 +1905,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   }));
 
   // Snapchat 没有二维码登录：管理员在本机登录后把 Playwright storageState 传上来
-  app.post("/api/accounts/:id/session", requireLeaderOrAdmin, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/session", requireLeaderOrAdmin, requireStaff, express.json({ limit: "1mb" }), asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1918,7 +1918,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/relogin", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/relogin", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1932,7 +1932,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.post("/api/accounts/:id/reconnect", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.post("/api/accounts/:id/reconnect", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
@@ -1945,7 +1945,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.delete("/api/accounts/:id", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+  app.delete("/api/accounts/:id", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
