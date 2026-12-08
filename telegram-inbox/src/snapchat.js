@@ -165,13 +165,18 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       throw new SnapchatError("还没有上传 Snapchat 登录状态，请先在本机登录并上传 storage-state.json", "NOT_CONFIGURED");
     }
     if (cdpUrl) {
-      try {
-        browser = await chromium.connectOverCDP(cdpUrl, { timeout: 30000 });
-      } catch (error) {
-        throw new SnapchatError(
-          `连不上远端浏览器（${cdpUrl}）：${error?.message || error}。请确认那台机器上的 Chrome 带 --remote-debugging-port 启动，且隧道/端口通`,
-          "NOT_CONFIGURED"
-        );
+      // 复用已有连接：每轮重连都新开一条 CDP 连接的话，旧连接不会马上释放，
+      // 这台小机器攒一小时就被吃光（表现为 sshd/nginx 一起卡死）
+      if (!(browser && browser.isConnected?.())) {
+        try {
+          browser = await chromium.connectOverCDP(cdpUrl, { timeout: 30000 });
+        } catch (error) {
+          browser = null;
+          throw new SnapchatError(
+            `连不上远端浏览器（${cdpUrl}）：${error?.message || error}。请确认那台机器上的 Chrome 带 --remote-debugging-port 启动，且隧道/端口通`,
+            "NOT_CONFIGURED"
+          );
+        }
       }
     } else {
       browser = await chromium.launch({
@@ -248,8 +253,10 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         try {
           await browser?.close();
         } catch {}
+        browser = null;
+      } else if (!browser?.isConnected?.()) {
+        browser = null;
       }
-      browser = null;
       throw error;
     }
   }
@@ -517,17 +524,18 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   async function close() {
     const current = browser;
     const currentContext = context;
-    browser = null;
     context = null;
     page = null;
+    openChatId = null;
     if (currentContext) {
       try {
         await currentContext.close();
       } catch {}
     }
-    // CDP 连的是别人机器上的 Chrome，browser.close() 会把那个浏览器整个关掉，
-    // 这里只能断开引用，不能调 close。
+    // CDP 连的是别人机器上的 Chrome：只关自己的上下文，连接本身留着复用。
+    // browser.close() 会把对方整个浏览器关掉，绝不能调。
     if (current && !cdpUrl) {
+      browser = null;
       try {
         await current.close();
       } catch {}
@@ -749,9 +757,12 @@ function createSnapchatService({
     running = false;
     connectedAt = 0;
     clearPoll();
-    try {
-      Promise.resolve(stale.close?.()).catch(() => {});
-    } catch {}
+    // CDP 模式下 stale 是对方机器上的浏览器，调 close 会把人家整个 Chrome 关掉
+    if (!cdpUrl) {
+      try {
+        Promise.resolve(stale.close?.()).catch(() => {});
+      } catch {}
+    }
     return true;
   }
 
