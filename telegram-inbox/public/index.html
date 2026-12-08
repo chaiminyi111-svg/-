@@ -1186,6 +1186,27 @@
     </div>
   </div>
 
+  <div id="accountQrModal" class="modal" hidden>
+    <div class="modal-card qr-card" role="dialog" aria-modal="true" aria-labelledby="accountQrTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="accountQrTitle">扫码添加账号</h3>
+          <p id="accountQrSub">用手机扫一下就能加上这个号</p>
+        </div>
+        <button id="accountQrClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="qr-body">
+        <img id="accountQrImage" alt="添加账号二维码">
+        <p id="accountQrLink" class="qr-link"></p>
+        <div id="accountQrManual" class="qr-manual" hidden>
+          <input id="accountQrHandle" type="text" autocomplete="off" placeholder="输入这个号在平台上的用户名">
+          <button id="accountQrGenerate" class="primary" type="button">生成二维码</button>
+        </div>
+        <button id="accountQrCopy" class="ghost" type="button">复制链接</button>
+      </div>
+    </div>
+  </div>
+
   <div id="passwordModal" class="modal" hidden>
     <div class="modal-card password-card" role="dialog" aria-modal="true" aria-labelledby="passwordTitle">
       <header class="modal-head">

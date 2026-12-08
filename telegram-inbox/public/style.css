@@ -4549,3 +4549,63 @@ body.image-viewer-open { overflow: hidden; }
   background: var(--ui-modal-card, var(--card));
   font-size: 12px;
 }
+
+/* 统计页点用户名弹出的加号二维码 */
+.account-link {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent, #2563eb);
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed currentColor;
+  cursor: pointer;
+}
+
+.account-link:hover { opacity: .8; }
+
+.qr-card { width: min(360px, 92vw); }
+
+.qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 4px;
+}
+
+.qr-body img {
+  width: 240px;
+  height: 240px;
+  padding: 10px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.qr-body img[hidden] { display: none; }
+
+.qr-link {
+  max-width: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+  word-break: break-all;
+  text-align: center;
+}
+
+.qr-manual {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.qr-manual[hidden] { display: none; }
+
+.qr-manual input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+}

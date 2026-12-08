@@ -214,7 +214,15 @@ function renderScreenRows(data) {
     avatarCell.appendChild(avatar);
 
     const username = document.createElement("td");
-    username.textContent = account.username || "—";
+    const usernameBtn = document.createElement("button");
+    usernameBtn.type = "button";
+    usernameBtn.className = "screen-username-btn";
+    usernameBtn.textContent = account.username || "—";
+    if (account.username) {
+      usernameBtn.title = "生成加号二维码";
+      usernameBtn.addEventListener("click", () => openAccountQr(account.id, usernameBtn.textContent));
+    }
+    username.appendChild(usernameBtn);
 
     const nickname = document.createElement("td");
     nickname.textContent = account.nickname || account.label || "—";

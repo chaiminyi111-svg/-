@@ -2612,6 +2612,39 @@ async function loadStats() {
   }
 }
 
+async function openAccountQr(accountId, label, handle = "") {
+  const modal = $("#accountQrModal");
+  if (!modal) return;
+  $("#accountQrTitle").textContent = label ? `扫码添加 ${label}` : "扫码添加账号";
+  const image = $("#accountQrImage");
+  image.removeAttribute("src");
+  image.hidden = true;
+  $("#accountQrManual").hidden = true;
+  $("#accountQrLink").textContent = "生成中…";
+  state.accountQrUrl = "";
+  state.accountQrTarget = { id: accountId, label };
+  modal.hidden = false;
+  const query = handle ? `?handle=${encodeURIComponent(handle)}` : "";
+  try {
+    const data = await api(`/api/accounts/${accountId}/add-link${query}`);
+    image.src = data.qrDataUrl;
+    image.hidden = false;
+    $("#accountQrLink").textContent = data.url;
+    state.accountQrUrl = data.url;
+  } catch (error) {
+    $("#accountQrLink").textContent = error.message;
+    if (error?.data?.needHandle) {
+      const input = $("#accountQrHandle");
+      input.value = handle;
+      input.placeholder = String(error.data.channel || "").startsWith("whatsapp")
+        ? "输入手机号，例如 8613800000000"
+        : "输入这个号在平台上的用户名，例如 alex_lee";
+      $("#accountQrManual").hidden = false;
+      input.focus();
+    }
+  }
+}
+
 async function loadViewerAccounts() {
   const tbody = $("#viewerAccountRows");
   if (!tbody) return;
@@ -2639,8 +2672,12 @@ async function loadViewerAccounts() {
     const row = document.createElement("tr");
     const nameCell = document.createElement("td");
     nameCell.className = "agent-cell";
-    const name = document.createElement("strong");
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "account-link";
+    name.title = "生成加号二维码";
     name.textContent = account.username || account.label || `#${account.id}`;
+    name.addEventListener("click", () => openAccountQr(account.id, name.textContent));
     const channel = document.createElement("span");
     channel.textContent = [account.channelLabel, account.groupName].filter(Boolean).join(" · ");
     nameCell.append(name, channel);
@@ -7083,6 +7120,32 @@ function bindEvents() {
   }, { capture: true });
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
+  $("#accountQrClose").addEventListener("click", () => { $("#accountQrModal").hidden = true; });
+  $("#accountQrModal").addEventListener("click", event => {
+    if (event.target === $("#accountQrModal")) $("#accountQrModal").hidden = true;
+  });
+  $("#accountQrGenerate").addEventListener("click", () => {
+    const target = state.accountQrTarget;
+    const handle = $("#accountQrHandle").value.trim();
+    if (!target || !handle) return;
+    void openAccountQr(target.id, target.label, handle);
+  });
+  $("#accountQrHandle").addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      $("#accountQrGenerate").click();
+    }
+  });
+  $("#accountQrCopy").addEventListener("click", async () => {
+    const url = state.accountQrUrl || $("#accountQrLink").textContent || "";
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("链接已复制", "success");
+    } catch {
+      showToast("复制失败，请手动选中复制", "error");
+    }
+  });
   $("#viewerRefresh").addEventListener("click", loadViewerStats);
   $("#viewerRange").addEventListener("change", loadViewerStats);
   $("#viewerPasswordBtn").addEventListener("click", () => {

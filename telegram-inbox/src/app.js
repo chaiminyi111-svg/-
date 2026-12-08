@@ -111,6 +111,39 @@ function isGroupAdminUser(user) {
   return Boolean(user) && user.role === "admin";
 }
 
+// 各渠道的「加好友/加号」链接：统计页点用户名出二维码用
+function accountAddTarget(account, overrideHandle = "") {
+  if (!account) return "";
+  const channel = String(account.channel || "");
+  const me = account.status?.me || {};
+  const strip = value => String(value || "").trim().replace(/^@/, "");
+  const labelHandle = strip(account.label).includes(" ") ? "" : strip(account.label);
+  const candidates = [strip(overrideHandle), strip(me.username), strip(account.externalId), labelHandle]
+    .filter(Boolean);
+
+  if (channel === "whatsapp_web" || channel === "whatsapp") {
+    const digits = candidates
+      .map(value => value.replace(/\D/g, ""))
+      .find(value => value.length >= 7 && value.length <= 15);
+    return digits ? `https://wa.me/${digits}` : "";
+  }
+
+  // Telegram 用户名不能全是数字（external_id 存的是数字 id，不能拿来拼链接）
+  const telegramHandle = candidates.find(value => /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value));
+  const plainHandle = candidates.find(value => /^[A-Za-z0-9._-]{2,40}$/.test(value));
+
+  if (channel === "telegram_bot" || channel === "telegram_user" || channel === "telegram") {
+    return telegramHandle ? `https://t.me/${telegramHandle}` : "";
+  }
+  if (channel === "snapchat") {
+    return plainHandle ? `https://www.snapchat.com/add/${plainHandle}` : "";
+  }
+  if (channel === "facebook") {
+    return plainHandle ? `https://www.facebook.com/${plainHandle}` : "";
+  }
+  return "";
+}
+
 function scopedGroupId(user) {
   if (isSuperAdmin(user)) return null;
   // 没有分组的组长不能因为 groupId 为空就看到全站数据，用不存在的分组号兜底；
@@ -1833,6 +1866,34 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!account) return jsonError(res, 404, "渠道账号不存在");
     res.json({ account });
   });
+
+  app.get("/api/accounts/:id/add-link", requireAuth, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "账号编号不正确");
+    const visible = req.user.role === "viewer"
+      ? accounts.listForGroup(req.user)
+      : accounts.list(req.user);
+    const account = visible.find(item => Number(item.id) === Number(id));
+    if (!account) return jsonError(res, 404, "账号不存在或不在你的分组里");
+    const url = accountAddTarget(account, req.query.handle);
+    if (!url) {
+      return res.status(400).json({
+        error: "这个号还没拿到可用的用户名，先手动填一个",
+        needHandle: true,
+        channel: account.channel,
+        channelLabel: account.channelLabel
+      });
+    }
+    const qrDataUrl = await shareCardQrDataUrl(url);
+    res.json({
+      url,
+      qrDataUrl,
+      channel: account.channel,
+      channelLabel: account.channelLabel,
+      label: account.label || "",
+      displayName: account.displayName || ""
+    });
+  }));
 
   app.post("/api/accounts", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");

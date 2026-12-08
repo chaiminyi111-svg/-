@@ -720,6 +720,15 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
   });
   assert.equal(viewerCreate.response.status, 403, "统计员只读，不能上号");
 
+  const carolAccountId = Number(carolCreate.data.account.id);
+  ctx.db.prepare("UPDATE channel_accounts SET external_id = ? WHERE id = ?").run("8613800000001", carolAccountId);
+  const viewerQr = await httpRequest(base, `/api/accounts/${carolAccountId}/add-link`, { cookie: viewerCookie });
+  assert.equal(viewerQr.response.status, 200, JSON.stringify(viewerQr.data));
+  assert.equal(viewerQr.data.url, "https://wa.me/8613800000001", "统计员点用户名能拿到加号链接");
+  assert.match(viewerQr.data.qrDataUrl, /^data:image\/png;base64,/, "返回二维码图片");
+  const viewerQrMissing = await httpRequest(base, "/api/accounts/999999/add-link", { cookie: viewerCookie });
+  assert.equal(viewerQrMissing.response.status, 404, "不在本组的号拿不到二维码");
+
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
     method: "PATCH", cookie: leaderCookie,
     body: { assigneeId: Number(carol.lastInsertRowid) }
