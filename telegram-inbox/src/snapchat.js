@@ -351,11 +351,21 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
         const titleId = labelIds.find((token) => token.startsWith("title-")) || "";
         const titleNode = titleId ? document.getElementById(titleId) : null;
         const lines = (button?.innerText || "").split("\n").map((line) => line.trim()).filter(Boolean);
+        const title = (titleNode?.textContent || lines[0] || "").trim() || "Snapchat 用户";
+        // 当前打开的会话会把预览换成「Close Chat」，相对时间（· 35m）也一直在变，
+        // 这两样都得剔掉，否则预览缓存永远命中不了，每轮都会把会话重新点开一遍。
+        const preview = (node.innerText || "")
+          .replace(title, "")
+          .replace(/Close Chat/i, "")
+          .replace(/[·•]\s*[^·•]*$/, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 80);
         return {
           id: titleId.replace(/^title-/, "") || `idx-${index}`,
-          title: (titleNode?.textContent || lines[0] || "").trim() || "Snapchat 用户",
+          title,
           username: "",
-          preview: lines.slice(1).join(" ").slice(0, 80)
+          preview
         };
       }),
       selectors
@@ -369,6 +379,10 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   }
 
   let openChatId = null;
+
+  function currentChatId() {
+    return openChatId;
+  }
 
   async function openConversation(remoteId) {
     if (!page) return false;
@@ -515,7 +529,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     }
   }
 
-  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, persistSession, close, isConnected, captureDebugShot };
+  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, persistSession, close, isConnected, currentChatId, captureDebugShot };
 }
 
 function createSnapchatService({
@@ -761,12 +775,13 @@ function createSnapchatService({
       if (pollCount % 12 === 0) await browser.persistSession?.();
       // Snapchat 网页版打开过的会话会一直留在内存里，逐个点开会把内存撑爆。
       // 平时只看列表预览，有新消息才点进去；每隔几轮做一次全量扫描兜底。
-      const fullScan = pollCount % 8 === 0;
+      const fullScan = pollCount % 20 === 0;
       const conversations = await browser.listConversations();
       for (const conversation of conversations) {
         if (!browser) break;
         const preview = String(conversation.preview || "");
-        if (!fullScan && previewCache.get(conversation.id) === preview) continue;
+        // 正开着的会话没有预览（被换成「Close Chat」），别因为它「没变化」又重开一遍
+        if (!fullScan && (conversation.id === browser.currentChatId?.() || previewCache.get(conversation.id) === preview)) continue;
         previewCache.set(conversation.id, preview);
         try {
           const readStartedAt = Date.now();
