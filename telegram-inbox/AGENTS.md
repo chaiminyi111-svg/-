@@ -62,4 +62,15 @@
   - 磁盘 swap（`/swapfile` 4G，已写进 `/etc/fstab`；zram 2G 之外再加真实 swap，zram 压缩不增加容量）；
   - `SNAPCHAT_MIN_AVAILABLE_MB=300`；
   - systemd drop-in `/etc/systemd/system/telegram-inbox.service.d/oom.conf` 设 `OOMScoreAdjust=-600`，让内核优先杀 Chrome 而不是 node 服务（Chrome 被杀会自动重连）。
+### 远端浏览器（CDP）模式：本机内存不够时用这条
+
+- 服务器 `.env` 设 `SNAPCHAT_CDP_URL=http://127.0.0.1:9222`，浏览器跑在别的机器上，服务器只做业务（实测 CDP 模式在 894MB 机器上内存占用几乎为零，会话/消息照常同步）。
+- 用户机器上开 Chrome（必须带 `--user-data-dir`，否则 `--remote-debugging-port` 不生效）：
+  - Windows：`"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\snap-cdp --window-size=1000,700`
+  - macOS：`/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome --remote-debugging-port=9222 --user-data-dir=$HOME/snap-cdp`
+- 隧道（用户机器执行，把服务器上的 9222 转到本机）：`ssh -N -R 9222:127.0.0.1:9222 admin@47.254.194.57`
+- **绝不要把 9222 暴露到公网**：CDP 端口等于那台机器上 Chrome 的完全控制权。
+- CDP 模式下的行为差异：跳过本机内存门槛、跳过「内存不足触发回收」（只按 `SNAPCHAT_RECYCLE_MINUTES` 时间回收）、连不上时每 60 秒重试且不放弃（隧道随时开都能自动连上）。
+- UA 用远端 Chrome 的真实版本号（`browser.version()`）拼，仍然不能用 HeadlessChrome。
+
 - 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright + 真实 Chrome UA 打开 `web.snapchat.com`，能出 `[role="listitem"]` 说明 cookie 有效。

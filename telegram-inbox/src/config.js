@@ -51,6 +51,8 @@ const config = {
   snapchatPollIntervalMs: Math.max(readInt("SNAPCHAT_POLL_MS", 5000), 2000),
   snapchatSelectors: (process.env.SNAPCHAT_SELECTORS || "").trim(),
   snapchatUserAgent: (process.env.SNAPCHAT_USER_AGENT || "").trim(),
+  // 远端浏览器（CDP）：本机内存不够时，把 Chrome 放别的机器，这里填 http://127.0.0.1:9222 之类
+  snapchatCdpUrl: (process.env.SNAPCHAT_CDP_URL || "").trim(),
   facebookEnabled: readBool("FACEBOOK_ENABLED", false),
   facebookBrowserExecutable: (process.env.FACEBOOK_BROWSER_EXECUTABLE || "").trim(),
   facebookHeadless: readBool("FACEBOOK_HEADLESS", true),

@@ -16,6 +16,7 @@ const DEFAULT_CHROME_MAJOR = "158";
 // 必须伪装成真实 Chrome，否则登录状态有效也进不去聊天界面。
 const UA_TEMPLATE = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36";
 const RECONNECT_DELAY_MS = 15000;
+const REMOTE_RECONNECT_DELAY_MS = 60000;
 const MAX_RECONNECT_ATTEMPTS = 3;
 // 小机器上 Snapchat 冷启动渲染会话列表能到一分钟以上，检查窗口给足，别把慢当成没登录
 const LOGIN_CHECK_MS = Number(process.env.SNAPCHAT_LOGIN_CHECK_MS || 120000);
@@ -53,10 +54,11 @@ function chromeMajor(executablePath) {
   return cachedChromeMajor || DEFAULT_CHROME_MAJOR;
 }
 
-function resolveUserAgent(config, executablePath) {
+function resolveUserAgent(config, executablePath, versionHint) {
   const custom = (config?.snapchatUserAgent || "").trim();
   if (custom) return custom;
-  return UA_TEMPLATE.replace("%s", chromeMajor(executablePath));
+  const hinted = String(versionHint || "").match(/^(\d+)\./);
+  return UA_TEMPLATE.replace("%s", hinted ? hinted[1] : chromeMajor(executablePath));
 }
 
 function loadPlaywright() {
@@ -134,15 +136,17 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   const selectors = parseSelectors(config?.snapchatSelectors);
   const headless = config?.snapchatHeadless !== false;
   const executablePath = config?.snapchatBrowserExecutable || undefined;
+  const cdpUrl = String(config?.snapchatCdpUrl || process.env.SNAPCHAT_CDP_URL || "").trim();
 
   let browser = null;
   let context = null;
   let page = null;
 
   async function open() {
+    // 远端浏览器（CDP）模式下浏览器跑在别的机器上，本机内存门槛不适用
     const minFreeMb = Number(config?.snapchatMinAvailableMb || process.env.SNAPCHAT_MIN_AVAILABLE_MB || 600);
     const freeMb = availableMemoryMb();
-    if (freeMb < minFreeMb) {
+    if (!cdpUrl && freeMb < minFreeMb) {
       throw new SnapchatError(
         `服务器可用内存不足（${freeMb}MB，启动浏览器至少需要 ${minFreeMb}MB），已跳过启动。请先升级服务器内存再挂 Snapchat`,
         "NOT_CONFIGURED"
@@ -153,38 +157,49 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     if (!state) {
       throw new SnapchatError("还没有上传 Snapchat 登录状态，请先在本机登录并上传 storage-state.json", "NOT_CONFIGURED");
     }
-    browser = await chromium.launch({
-      headless,
-      executablePath,
-      args: [
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-        "--disable-extensions",
-        "--disable-sync",
-        "--no-first-run",
-        "--disable-default-apps",
-        "--mute-audio",
-        "--disable-background-networking",
-        "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
-        "--enable-low-end-device-mode",
-        // 后台标签页被降频会让轮询计时器停摆，低内存机器上照样要跑
-        "--disable-backgrounding-occluded-windows",
-        "--disable-renderer-backgrounding",
-        "--disable-background-timer-throttling",
-        "--disable-accelerated-2d-canvas",
-        "--disable-software-rasterizer",
-        // 只处理文字消息，图片解码是这台小机器的主要内存开销
-        "--blink-settings=imagesEnabled=false",
-        "--force-device-scale-factor=1",
-        "--renderer-process-limit=1",
-        "--disk-cache-size=4194304",
-        "--js-flags=--max-old-space-size=320 --max-semi-space-size=2"
-      ]
-    });
+    if (cdpUrl) {
+      try {
+        browser = await chromium.connectOverCDP(cdpUrl, { timeout: 30000 });
+      } catch (error) {
+        throw new SnapchatError(
+          `连不上远端浏览器（${cdpUrl}）：${error?.message || error}。请确认那台机器上的 Chrome 带 --remote-debugging-port 启动，且隧道/端口通`,
+          "NOT_CONFIGURED"
+        );
+      }
+    } else {
+      browser = await chromium.launch({
+        headless,
+        executablePath,
+        args: [
+          "--no-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+          "--disable-extensions",
+          "--disable-sync",
+          "--no-first-run",
+          "--disable-default-apps",
+          "--mute-audio",
+          "--disable-background-networking",
+          "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
+          "--enable-low-end-device-mode",
+          // 后台标签页被降频会让轮询计时器停摆，低内存机器上照样要跑
+          "--disable-backgrounding-occluded-windows",
+          "--disable-renderer-backgrounding",
+          "--disable-background-timer-throttling",
+          "--disable-accelerated-2d-canvas",
+          "--disable-software-rasterizer",
+          // 只处理文字消息，图片解码是这台小机器的主要内存开销
+          "--blink-settings=imagesEnabled=false",
+          "--force-device-scale-factor=1",
+          "--renderer-process-limit=1",
+          "--disk-cache-size=4194304",
+          "--js-flags=--max-old-space-size=320 --max-semi-space-size=2"
+        ]
+      });
+    }
     context = await browser.newContext({
       storageState: normalizeSessionState(state),
-      userAgent: resolveUserAgent(config, executablePath),
+      userAgent: resolveUserAgent(config, executablePath, cdpUrl ? browser.version?.() : null),
       locale: "en-US",
       viewport: { width: 900, height: 640 }
     });
@@ -445,6 +460,7 @@ function createSnapchatService({
   // Snapchat 网页版是 SPA，会话开得越久渲染进程越胖；低内存机器上必须定期重开浏览器。
   const recycleMinutes = Number(config?.snapchatRecycleMinutes || process.env.SNAPCHAT_RECYCLE_MINUTES || 45);
   const recycleMinFreeMb = Number(config?.snapchatRecycleMinFreeMb || process.env.SNAPCHAT_RECYCLE_MIN_FREE_MB || 150);
+  const usingRemoteBrowser = Boolean(String(config?.snapchatCdpUrl || process.env.SNAPCHAT_CDP_URL || "").trim());
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -476,11 +492,14 @@ function createSnapchatService({
   function scheduleReconnect() {
     clearReconnect();
     if (stopping || !configuredNow()) return;
-    if (connectFailures >= MAX_RECONNECT_ATTEMPTS) {
+    // 远端浏览器最常见的失败原因是隧道/Chrome 还没起来，这种情况一直等下去比放弃更有用
+    if (!usingRemoteBrowser && connectFailures >= MAX_RECONNECT_ATTEMPTS) {
       logger?.warn(`${scopeLabel}：连续重连失败已达上限，停止自动重连，请检查登录状态后手动重连`);
       return;
     }
-    const delay = RECONNECT_DELAY_MS * 2 ** Math.max(0, connectFailures - 1);
+    const delay = usingRemoteBrowser
+      ? REMOTE_RECONNECT_DELAY_MS
+      : RECONNECT_DELAY_MS * 2 ** Math.max(0, connectFailures - 1);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect().catch(error => {
@@ -535,7 +554,7 @@ function createSnapchatService({
       loggedOut = false;
       me = (await session.loggedInAs?.()) || me;
       startPolling();
-      logger?.info(`${scopeLabel}：已连接${me?.name ? " " + me.name : ""}`);
+      logger?.info(`${scopeLabel}：已连接${me?.name ? " " + me.name : ""}${usingRemoteBrowser ? "（远端浏览器 CDP）" : ""}`);
       return status();
     } catch (error) {
       lastError = error?.message || String(error);
@@ -554,7 +573,8 @@ function createSnapchatService({
   function recycleDue() {
     if (!connectedAt) return false;
     if (recycleMinutes > 0 && Date.now() - connectedAt > recycleMinutes * 60000) return true;
-    return availableMemoryMb() < recycleMinFreeMb;
+    // 远端浏览器吃的是别人机器的内存，本机剩余内存与它无关
+    return usingRemoteBrowser ? false : availableMemoryMb() < recycleMinFreeMb;
   }
 
   async function recycle(reason) {
