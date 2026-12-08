@@ -767,3 +767,22 @@ body.screen-open { overflow: hidden; }
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* 统计员只看大屏：不提供明细表/关闭，只留一个退出 */
+body.viewer-only #screenDetailBtn,
+body.viewer-only #screenClose { display: none; }
+
+.screen-logout {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, .55);
+  border: 1px solid rgba(148, 163, 184, .35);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.screen-logout:hover {
+  color: #fff;
+  border-color: #67e8f9;
+}

@@ -360,7 +360,9 @@ function showViewer() {
   $("#viewerUser").textContent = `${state.me.displayName} · 统计员`;
   $("#viewerRange").value = String(state.viewerDays || 1);
   document.title = "客服统计 · 只读看板";
-  // 统计员只看大屏：登录后直接铺满，关掉大屏才回落到明细页
+  // 统计员只看大屏：登录后直接铺满，页面上不给别的入口
+  document.body.classList.add("viewer-only");
+  $("#screenLogout").hidden = false;
   if (!viewerBoardOpened && typeof openScreenBoard === "function") {
     viewerBoardOpened = true;
     openScreenBoard();
@@ -514,6 +516,9 @@ function applyInviteFromUrl() {
 }
 
 function showLogin() {
+  document.body.classList.remove("viewer-only");
+  const screenLogout = $("#screenLogout");
+  if (screenLogout) screenLogout.hidden = true;
   stopRealtime();
   stopFallbackPolling();
   state.me = null;
@@ -7120,6 +7125,7 @@ function bindEvents() {
   }, { capture: true });
   $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
+  $("#screenLogout").addEventListener("click", logout);
   $("#accountQrClose").addEventListener("click", () => { $("#accountQrModal").hidden = true; });
   $("#accountQrModal").addEventListener("click", event => {
     if (event.target === $("#accountQrModal")) $("#accountQrModal").hidden = true;
