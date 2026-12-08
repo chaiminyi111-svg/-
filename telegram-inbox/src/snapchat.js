@@ -16,7 +16,7 @@ const DEFAULT_CHROME_MAJOR = "158";
 // 必须伪装成真实 Chrome，否则登录状态有效也进不去聊天界面。
 const UA_TEMPLATE = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36";
 const RECONNECT_DELAY_MS = 15000;
-const REMOTE_RECONNECT_DELAY_MS = 60000;
+const REMOTE_RECONNECT_DELAY_MS = 30000;
 const MAX_RECONNECT_ATTEMPTS = 3;
 // 小机器上 Snapchat 冷启动渲染会话列表能到一分钟以上，检查窗口给足，别把慢当成没登录
 const LOGIN_CHECK_MS = Number(process.env.SNAPCHAT_LOGIN_CHECK_MS || 120000);
@@ -420,7 +420,15 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
     }
   }
 
-  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, persistSession, close };
+  function isConnected() {
+    try {
+      return Boolean(browser?.isConnected?.());
+    } catch {
+      return false;
+    }
+  }
+
+  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, sendMessage, persistSession, close, isConnected, captureDebugShot };
 }
 
 function createSnapchatService({
@@ -516,7 +524,8 @@ function createSnapchatService({
     if (!enabled) {
       throw new SnapchatError("Snapchat 渠道未启用，请设置 SNAPCHAT_ENABLED=true", "NOT_CONFIGURED");
     }
-    if (browser || connecting) return status();
+    if (browser && !dropIfBrowserGone()) return status();
+    if (connecting) return status();
     if (!hasState()) {
       throw new SnapchatError("还没有上传 Snapchat 登录状态，请先在本机登录后上传 storage-state.json", "NOT_CONFIGURED");
     }
@@ -601,6 +610,28 @@ function createSnapchatService({
     }
   }
 
+  // 远端浏览器（隧道掉线、对面 Chrome 被关）会让 page 直接失效，轮询只会一直报错，
+  // 必须把失效的会话丢掉再重连，否则服务会永远卡在僵尸状态。
+  function dropIfBrowserGone() {
+    if (!browser) return false;
+    let alive = true;
+    try {
+      alive = typeof browser.isConnected === "function" ? browser.isConnected() : true;
+    } catch {
+      alive = false;
+    }
+    if (alive) return false;
+    const stale = browser;
+    browser = null;
+    running = false;
+    connectedAt = 0;
+    clearPoll();
+    try {
+      Promise.resolve(stale.close?.()).catch(() => {});
+    } catch {}
+    return true;
+  }
+
   function startPolling() {
     clearPoll();
     pollTimer = setInterval(() => {
@@ -614,12 +645,14 @@ function createSnapchatService({
       pollOnce().catch(error => {
         lastError = error?.message || String(error);
         logger?.warn("Snapchat 账号轮询失败", lastError);
+        if (dropIfBrowserGone()) scheduleReconnect();
       });
     }, pollIntervalMs);
     pollTimer.unref?.();
     pollOnce().catch(error => {
       lastError = error?.message || String(error);
       logger?.warn("Snapchat 账号首次轮询失败", lastError);
+      if (dropIfBrowserGone()) scheduleReconnect();
     });
   }
 
@@ -648,7 +681,7 @@ function createSnapchatService({
           }
         } catch (error) {
           logger?.warn(`Snapchat 账号读取会话失败（${conversation.title || conversation.id}）`, error?.message || String(error));
-          await captureDebugShot("read-fail");
+          try { await browser?.captureDebugShot?.("read-fail"); } catch {}
         }
       }
     } finally {
