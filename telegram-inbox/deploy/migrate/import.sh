@@ -69,8 +69,12 @@ fi
 
 log "安装 Node 依赖"
 cd "$APP_DIR"
-sudo -u "$APP_USER" npm ci --omit=dev
-sudo -u "$APP_USER" npm install --no-save playwright
+# setup.sh 已经把 node_modules 装成 root 所有并设了 a+rX；这里只在缺失时重装，避免普通用户删不动
+if [[ ! -d node_modules ]]; then
+  npm ci --omit=dev
+fi
+npm install --no-save playwright
+chmod -R a+rX node_modules
 
 log "安装 Playwright 浏览器"
 install -d -o "$APP_USER" -g "$APP_USER" -m 755 "/var/lib/$SERVICE_NAME/.cache"

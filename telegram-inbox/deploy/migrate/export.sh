@@ -29,9 +29,9 @@ db.close();
 ' "$APP_DIR/data/inbox.db" "$STAGE/data/inbox.db"
 
 log "导出账号目录、上传文件、配置"
-for item in accounts uploads support-images; do
-  [[ -d "$APP_DIR/data/$item" ]] && cp -a "$APP_DIR/data/$item" "$STAGE/data/"
-done
+# 整个 data 目录都带上（账号 session、WhatsApp 扫码目录等），只排除数据库本体
+tar -C "$APP_DIR/data" -cf - --exclude='./inbox.db' --exclude='./inbox.db-wal' --exclude='./inbox.db-shm' . \
+  | tar -C "$STAGE/data" -xf -
 cp -a "$APP_DIR/.env" "$STAGE/.env"
 
 if [[ -d "$APP_DIR/.git" ]]; then

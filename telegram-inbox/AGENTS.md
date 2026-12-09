@@ -8,6 +8,15 @@
 - 语法检查：`node --check src/<file>.js`
 - 生产服务：`systemctl restart telegram-inbox`（`/opt/-/telegram-inbox`，端口 3000，nginx 反代 443）
 
+## 生产环境（2026-12 迁到 Vultr）
+
+- 机器：Vultr 新加坡 `139.180.128.136`，2 vCPU / 4G / 80G，Ubuntu 24.04，域名 `https://ailis.cc.cd`
+- SSH：只认密钥（`/workspace/project/-/.deploy/deploy_key`），密码登录已关闭；改配置用 Vultr 网页 Console
+- 旧机：阿里云吉隆坡 `47.254.194.57`（1G 内存，跑不动 Chrome），迁移后保留观察，确认稳定后再释放
+- 迁移脚本：`deploy/migrate/export.sh`（旧机打包，DB 用 `VACUUM INTO` 取一致快照，整个 `data/` 都带上）→ `deploy/migrate/import.sh`（新机还原，自动清空 `FACEBOOK_CDP_URL`、装 Chrome/Playwright、健康检查）
+- 迁移踩过的坑：① tar 解出来的文件属主是打包机 UID、权限 600，服务用户读不了 → 必须 `chown -R inbox:inbox`；② 路径里有 `/opt/-`，父目录 700 会让 systemd 的 `WorkingDirectory` 报 `200/CHDIR` → `chmod 755 /opt/-`；③ `npx playwright install` 要在项目目录里跑，否则 cwd 落到 `/root` 被拒
+- 内存够用后不再需要 CDP 远端浏览器：`FACEBOOK_CDP_URL` 留空，`FACEBOOK_BROWSER_EXECUTABLE=/usr/bin/google-chrome`（系统 Chrome 159）
+
 ## 部署流程（必须遵守）
 
 本地 `tar`（排除 `data`、`node_modules`、`desktop`、`public/downloads`、`.env`、`*.bak-*`）→ SFTP 到 `/tmp/deploy.tgz` → 解到 `/tmp/stage` → `sudo diff -rq` 确认只多不少 → 备份 `/opt/-/backup-*.tgz` → `sudo cp -a /tmp/stage/. /opt/-/telegram-inbox/` → `sudo chown -R inbox:inbox` → 重启 → 验证 `api/health`、`/app`、日志。
