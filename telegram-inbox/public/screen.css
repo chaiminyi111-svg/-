@@ -786,3 +786,29 @@ body.viewer-only #screenClose { display: none; }
   color: #fff;
   border-color: #67e8f9;
 }
+
+/* 账号名后面的复制按钮：点一下把账号复制走 */
+.screen-username-cell { white-space: nowrap; }
+
+.screen-copy-btn {
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 18px;
+  color: #94a3b8;
+  background: rgba(148, 163, 184, .12);
+  border: 1px solid rgba(148, 163, 184, .3);
+  border-radius: 999px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.screen-copy-btn:hover {
+  color: #67e8f9;
+  border-color: #67e8f9;
+}
+
+.screen-copy-btn.is-done {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, .6);
+}

@@ -214,6 +214,7 @@ function renderScreenRows(data) {
     avatarCell.appendChild(avatar);
 
     const username = document.createElement("td");
+    username.className = "screen-username-cell";
     const usernameBtn = document.createElement("button");
     usernameBtn.type = "button";
     usernameBtn.className = "screen-username-btn";
@@ -223,6 +224,24 @@ function renderScreenRows(data) {
       usernameBtn.addEventListener("click", () => openAccountQr(account.id, usernameBtn.textContent));
     }
     username.appendChild(usernameBtn);
+    if (account.username) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "screen-copy-btn";
+      copyBtn.textContent = "复制";
+      copyBtn.title = `复制 ${account.username}`;
+      copyBtn.addEventListener("click", async event => {
+        event.stopPropagation();
+        const copied = await copyScreenText(account.username);
+        copyBtn.textContent = copied ? "已复制" : "复制失败";
+        copyBtn.classList.toggle("is-done", copied);
+        setTimeout(() => {
+          copyBtn.textContent = "复制";
+          copyBtn.classList.remove("is-done");
+        }, 1500);
+      });
+      username.appendChild(copyBtn);
+    }
 
     const nickname = document.createElement("td");
     nickname.textContent = account.nickname || account.label || "—";
@@ -274,6 +293,24 @@ function renderScreenBoard(data) {
   renderScreenLeadCards(data);
   renderScreenNotes(data);
   renderScreenRows(data);
+}
+
+async function copyScreenText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const input = document.createElement("textarea");
+    input.value = text;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch {}
+    input.remove();
+    return copied;
+  }
 }
 
 async function loadScreenBoard({ silent = false } = {}) {
