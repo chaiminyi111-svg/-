@@ -446,3 +446,7 @@ if (state === "ok") return true;                                          // 明
 生产目录整理（同日）：
 - `/opt/-/` 下只留 `telegram-inbox`；迁移时留的全量快照和零散 db 副本移到 `/var/backups/telegram-inbox/`（`legacy/` 子目录，700 权限）。
 - 应用自带定时备份（`AUTO_BACKUP_ENABLED`，默认开），产物在 `data/backups/`，服务器上没有 cron 也照样备份。
+
+### CSP 与下载页脚本（2026-12-11）
+
+`src/app.js` 下发的 CSP 是 `script-src 'self'`，**页面里不能写内联 `<script>`**，会被浏览器直接拦掉、且不报错到页面上（表现为下载页一直停在"正在读取安装包信息…"）。下载页取版本号的逻辑因此移到 `public/download.js`，`test/csp.test.js` 会扫描 `public/*.html` 防止再写回去。
