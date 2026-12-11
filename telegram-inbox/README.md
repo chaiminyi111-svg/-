@@ -413,6 +413,26 @@ TRUST_PROXY=true
 - 私有化：把同一套 Docker Compose 放到内网服务器，按需开放给团队 VPN/内网。
 - 如果不用反向代理、直接通过 HTTP 访问，`COOKIE_SECURE=false`，但生产环境不建议这样做。
 
+## Windows 客户端
+
+仓库里的 `desktop/` 是一个 Electron 壳，打开的就是线上的 `/app` 工作台，本身不存数据。
+下载页 `/download` 的版本号和安装包都来自 `public/downloads/latest.json`。
+
+发版步骤（版本号只改一处）：
+
+```bash
+# 1. 改版本号：desktop/package.json 的 version
+# 2. 打包，产出 public/downloads/ailis-agent-win-x64-<版本>.zip 和 latest.json
+./desktop/build-win.sh
+# 3. 把 zip 和 latest.json 传到服务器的 public/downloads/
+#    （部署 tar 默认排除 public/downloads，安装包要单独传）
+```
+
+- `build-win.sh` 会同时刷新 `public/download.html` 里的静态兜底版本号，避免写死后过期。
+- 老客户端启动后会读 `latest.json`，版本比自己的新就下载、校验 sha256、退出后替换文件。
+- 旧版本的 zip 建议在服务器上留一份，回滚时把 `latest.json` 指回去即可。
+- 客户端快捷键：F5 / Ctrl+R 刷新界面，Ctrl+Shift+R 清缓存并刷新。
+
 ## 引流落地页
 
 如果客户主要在 Snapchat / Instagram 这类没有开放私信 API 的平台，可以把它们当作引流入口，把人导到 WhatsApp 或 Telegram 上聊：

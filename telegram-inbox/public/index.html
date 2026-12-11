@@ -236,7 +236,6 @@
               </div>
             </div>
             <div class="chat-actions">
-              <button id="customerBtn" class="ghost" type="button">资料</button>
               <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
               <label class="select-label">
                 <span>状态</span>
@@ -252,6 +251,7 @@
                 <em id="assigneeHint" class="assignee-hint" hidden>组长安排</em>
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
+              <button id="assigneeQuickBtn" class="ghost" type="button" hidden title="自动挑一个当前接待最少的客服">派给最闲的</button>
               <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
             </div>
           </header>
@@ -293,6 +293,7 @@
           </div>
 
           <div id="messageList" class="message-list" aria-live="polite"></div>
+          <button id="jumpLatestBtn" class="jump-latest" type="button" hidden>回到最新 ↓</button>
 
           <div id="aiSuggestion" class="ai-suggestion" hidden>
             <div class="ai-suggestion-head">
@@ -477,6 +478,7 @@
           <p>创建客服和统计员账号、调整角色、停用或删除账号。</p>
           <p id="teamPlanLine" class="channel-note" hidden></p>
           <p id="teamPlanContact" class="channel-note" hidden></p>
+          <p id="teamSummary" class="team-summary"></p>
         </div>
         <div class="modal-head-actions">
           <button id="teamOpenGroups" class="ghost" type="button" hidden>分组与管理员</button>
@@ -523,7 +525,7 @@
       </div>
 
       <div class="team-auto" id="teamAutoBlock">
-        <div class="section-label">自动分配</div>
+        <div class="section-label" id="teamAutoTitle">自动分配</div>
         <p id="teamAutoScope" class="channel-note" hidden>这里是平台默认：只影响没有分组的会话。分组内的自动分配归组长，在「分组与管理员」里只读查看。</p>
         <form id="assignmentForm" class="assignment-form">
           <label class="checkline">
@@ -538,8 +540,8 @@
             </select>
           </label>
           <label>
-            每人接待上限
-            <input id="autoAssignMax" type="number" min="1" max="50" step="1" value="1">
+            每人接待上限（0 = 不限制）
+            <input id="autoAssignMax" type="number" min="0" max="50" step="1" value="1">
           </label>
           <button class="primary" type="submit" id="autoAssignSaveBtn">保存自动分配</button>
           <div id="assignmentError" class="form-error" hidden></div>
@@ -1254,13 +1256,13 @@
             <label>账号类型
               <select id="accountsNewChannel">
                 <option value="telegram_bot">Telegram Bot（填 Token，不用扫码）</option>
-                <option value="telegram_user">Telegram 个人号（飞机号）</option>
-                <option value="whatsapp_web">WhatsApp 个人号（WS）</option>
+                <option value="telegram_user">Telegram 个人号</option>
+                <option value="whatsapp_web">WhatsApp 个人号</option>
                 <option value="facebook">Facebook 账号</option>
               </select>
             </label>
             <label>账号名称
-              <input id="accountsNewLabel" maxlength="60" placeholder="例如：飞机号 1 / WS 客服 1（Bot 可留空）">
+              <input id="accountsNewLabel" maxlength="60" placeholder="例如：客服号 1（Bot 可留空）">
             </label>
             <label id="accountsNewTokenWrap" hidden>Bot Token
               <input id="accountsNewToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">

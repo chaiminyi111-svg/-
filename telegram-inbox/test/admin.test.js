@@ -397,4 +397,40 @@ test("admin console, audit, backup and security APIs", async t => {
       assert.ok(actions.has(action), `missing audit action ${action}`);
     }
   });
+
+  await t.test("只有被指定的客服能回复，超管和组长也不例外", async () => {
+    const blocked = await apiRequest(base, `/api/conversations/${firstConversation}/messages`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: { text: "超管插话" }
+    });
+    assert.equal(blocked.response.status, 403, JSON.stringify(blocked.data));
+    assert.match(blocked.data.error, /只有对方可以回复/);
+
+    const media = await fetch(`${base}/api/conversations/${firstConversation}/media`, {
+      method: "POST",
+      headers: { cookie: adminCookie, "content-type": "application/octet-stream", "x-file-name": "note.txt" },
+      body: Buffer.from("x")
+    });
+    assert.equal(media.status, 403, "附件也要按分配关系拦住");
+
+    const freeId = Number(insertConversation.run(
+      "admin-free-1", "未分配客户", "free_customer", null, now, now, now, now
+    ).lastInsertRowid);
+    const unassigned = await apiRequest(base, `/api/conversations/${freeId}/messages`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: { text: "先回一句" }
+    });
+    assert.equal(unassigned.response.status, 403, JSON.stringify(unassigned.data));
+    assert.match(unassigned.data.error, /还没有分配给客服/);
+
+    db.prepare("UPDATE conversations SET assignee_id = ? WHERE id = ?").run(adminId, freeId);
+    const allowed = await apiRequest(base, `/api/conversations/${freeId}/messages`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: { text: "现在能回了" }
+    });
+    assert.notEqual(allowed.response.status, 403, JSON.stringify(allowed.data));
+  });
 });

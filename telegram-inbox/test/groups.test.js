@@ -1120,3 +1120,60 @@ test("a leader without a group sees no data from other groups", async t => {
   });
   assert.equal(globalSettings.response.status, 403, "平台默认分配只能超级管理员改");
 });
+
+test("分组没配接待上限时沿用全局设置，用户接口下发同一个 capacity", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "容量组" }
+  });
+  const groupId = group.data.group.id;
+
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "cap-leader", password: "cap-leader-pass", displayName: "容量组长" }
+  });
+  assert.equal(leader.response.status, 201, JSON.stringify(leader.data));
+  const agent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: leader.cookie,
+    body: { username: "cap-agent", password: "cap-agent-pass", displayName: "容量客服", role: "agent" }
+  });
+  assert.equal(agent.response.status, 201, JSON.stringify(agent.data));
+
+  const globalSaved = await request(ctx.base, "/api/admin/assignment", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { enabled: false, strategy: "least_active", maxActive: 4 }
+  });
+  assert.equal(globalSaved.response.status, 200, JSON.stringify(globalSaved.data));
+
+  const groupRules = await request(ctx.base, `/api/groups/${groupId}/assignment`, { cookie: leader.cookie });
+  assert.equal(groupRules.response.status, 200, JSON.stringify(groupRules.data));
+  assert.equal(groupRules.data.assignment.maxActive, 4, "组里没单独配过，读出来的是全局上限而不是 0");
+
+  const users = await request(ctx.base, "/api/users?includeInactive=1", { cookie: leader.cookie });
+  const row = users.data.users.find(user => user.username === "cap-agent");
+  assert.equal(row.capacity, 4, "派单下拉拿到的 capacity 和服务端拦截用的上限一致");
+
+  const ownRules = await request(ctx.base, `/api/groups/${groupId}/assignment`, {
+    method: "PUT",
+    cookie: leader.cookie,
+    body: { enabled: false, strategy: "least_active", maxActive: 1 }
+  });
+  assert.equal(ownRules.response.status, 200, JSON.stringify(ownRules.data));
+  const afterOwn = await request(ctx.base, "/api/users?includeInactive=1", { cookie: leader.cookie });
+  assert.equal(
+    afterOwn.data.users.find(user => user.username === "cap-agent").capacity,
+    1,
+    "组里配了自己的上限后以组为准"
+  );
+});

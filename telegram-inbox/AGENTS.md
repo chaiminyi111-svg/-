@@ -95,3 +95,354 @@
   - `TCP forwarding request denied` → `permitlisten` 不匹配，见上一条。
 
 - 判断「登录失效」还是「内存不足」：把 `storage-state.json` 拷到内存充裕的机器上，用普通 Playwright 打开 `facebook.com/messages`，能看到会话列表说明 cookie 有效。
+
+## Facebook 渠道：秒发秒收（2026-12 优化，2 核机器上跑通）
+
+目标：客服点开会话后，发送 <2 秒、收到新消息 <3 秒，不靠加机器。
+
+架构（`src/facebook.js`，共 3 个标签页）：
+
+1. **列表页**（常驻 `/messages/t/`）：只读 DOM，不重载。`ensureListPage()` 用 `new URL().pathname` 判断是否还在列表页——早先用正则 `\/messages\/t\/` 判断，列表页 URL 本身就命中，导致每轮整页重载（6 秒白等）。
+2. **工作页**：抓取非活跃会话用，抓完 `goto("about:blank")` 停掉，别让 FB 在后台烧 CPU。
+3. **发送页**：发送专用，独立队列；客服点开会话时（`POST /api/conversations/:id/read` → `accounts.warm()`）提前把它导航到该会话，真正发送时只差输入+回车。
+
+关键实现：
+
+- **热会话热读**：发送页停在某会话时，`fetchMessages()` 直接读它的消息区（30-100ms），不再重新加载；`hotThreadId()` 暴露给 service，每轮轮询都读一次 → 活跃会话收消息 ≈ 轮询间隔（1.2s）。
+- **发送**：`keyboard.insertText()`（不要逐字 `type`，25ms/字太慢）+ `Enter`，失败再点发送按钮；轮询输入框清空确认，别用固定 sleep。
+- **方向判断**：FB 消息行没有 aria 标记，用几何位置——气泡右边距 < 左边距 = 我方发出（`mainRect.right - rect.right < rect.left - mainRect.left`）。早先用 `justifyContent` 判断，永远判成 "in"，导致自己发的话变成"客户发来的"。
+- **去重**：发送路径用 `fb-out-<ts>` 入库，轮询用 `stableMessageId()`，两者不同 → 同一条消息进两次。靠 `recentOutbound` Map（发送时记内容，10 分钟内轮询跳过同内容 out 消息）+ store 里 5 分钟 out 去重窗口。
+- **变更检测**：列表 `activity` 用 `innerText`（`textContent` 没有换行，解析全空）；比较时把数字换成 `#`，"5分钟前→6分钟前"不算新消息；"刚刚/分钟"这类新鲜活动即使预览没变也抓（客户连发同样的话）。
+- **状态持久化**：`thread-state.json` 存 `fetchedAt/activityKey`，重启后不再全量重抓 16 个会话。
+- 其他：viewport 900x620、注入 CSS 关动画、路由拦截图片/媒体/字体、发送期间暂停轮询（`sending` 计数）。
+
+实测（Vultr 2 vCPU）：发送 0.7-2s，活跃会话收消息 1.2-2.5s，空闲轮询一轮 30-100ms，load 6.4 → 2.3。
+
+FB 登录：会话 cookie（`c_user`/`xs`）失效时页面跳 `/login`，profile 里的 cookie 会被 FB 删掉，只能重新导出 cookie 覆盖 `data/accounts/facebook/<id>/storage-state.json` 再重连。
+
+### 掉线韧性（2026-12 第二批）
+
+- **待发队列**：FB 发送失败（`NOT_CONFIGURED` / `SEND_FAILED` / `INVALID_INPUT`）时，`POST /api/conversations/:id/messages` 返回 **202 + `queued:true`**，消息以 `delivery_status='failed'` 入库（`meta.queued`），前端提示「已保存，恢复后自动补发」。`src/facebook.js` 的 `flushFailed()` 每 30 秒扫一次 24 小时内的 failed 消息（一次最多 3 条，失败即停，避免刷屏），发成功后置 `sent` 并广播 `message.updated`。手动重发：`POST /api/messages/:id/retry`。附件（`sendMedia`）目前不进队列。
+- **掉线不放弃**：`scheduleReconnect()` 识别登录类错误后不再受 `MAX_RECONNECT_ATTEMPTS` 限制，固定 10 分钟重试一次——管理员重新导入 cookie 后服务自己接上，不用重启。
+- **告警**：`src/ops.js` 的 `accountProblems()` 已覆盖 `facebook`，掉线超过 grace（默认 2 分钟）会推 Telegram 告警，文案带「需要重新导入 cookie」。
+- **自适应轮询**：`lastActivityAt` 在发送、`warm()`、补发时刷新；闲置超 5 分钟轮询间隔从 `FACEBOOK_POLL_INTERVAL_MS`（1.2s）降到 5s，省 CPU 也少给 FB 送自动化特征。
+- **反自动化**：启动参数加 `--disable-blink-features=AutomationControlled`，`addInitScript` 抹掉 `navigator.webdriver`/`languages`/`plugins`。
+- **前端在线状态**：`public/app.js` 每 60 秒拉 `/api/accounts`，`activeChannelConfigured()` 会因账号 `running=false` 返回 false → 复用 `#telegramWarning` 红条并禁用输入框。
+- **注意 Messenger 的 markdown**：输入 `__文本__` 会渲染成粗体、`_文本_` 变斜体，发测试消息时别用下划线/星号包裹（曾用 `__QUEUE_TEST__` 测试，客户看到的是粗体 `QUEUE_TEST`）。
+- **FB 支持撤回**：会话里悬停消息 → `aria-label="更多操作"` → 菜单项「撤回」→ 确认。`src/facebook.js` 的 `deleteMessage()` 目前仍抛 `NOT_SUPPORTED`，需要时可按这个路径实现。
+
+### 防掉线（2026-12 第三批）
+
+FB 一天踢三次登录，除了 cookie 本身失效，服务自己的行为也在"自证是机器人"。改的是行为特征，不是功能：
+
+- **开会话频率是最大的机器人特征**。原来的 `fresh` 判断把"34分钟"也算新鲜，每个会话每 45 秒重开一次（≈120 次/小时）；空读取失败还会 1.2 秒一次连开 3 次。现在：
+  - `isFreshActivity()` 只认 ≤1 分钟（刚刚/秒/1分钟）
+  - 预览文本变了（真来新消息）→ 间隔 2 秒就抓；只是"未读/刚发过"→ 60 秒才看一次
+  - 空读取失败 → 8 秒后再试（`nextTryAt`），不再连环开
+  - 预览最后一条是"你: ..."（自己发的）→ 直接跳过，不开会话
+  - 全局兜底：一分钟最多开 15 个会话
+- **轮询加抖动**：固定 1.2 秒的节拍太机械，`nextPollDelay()` 加 0-350ms 随机。
+- **cookie 自动续期**：FB 会不停轮换 `xs`/`datr`，`snapshotCookies()` 每 5 分钟把浏览器里的 cookie 写回 `storage-state.json`（只在 `c_user` 还在时才写），重启时不用再找管理员导入。
+- **掉登录必须被识别**：列表返回 0 个且 URL 是 `/login`、发送时发送页停在登录页、首次轮询失败，三种情况都会 `handleLoginLost()`：`running=false` + 停轮询 + 关浏览器 + 10 分钟后自探。之前只会静默返回 0 个，UI 还显示在线。
+- **导入提示**：上传登录状态弹窗里写明"别退出登录、别在别的设备重复登录、导出线路尽量和服务器同地区（新加坡）"。
+
+实测开会话频率：~120 次/小时 → 稳定期个位数/小时。
+
+### 漏消息修复（2026-12 第四批）
+
+现象：客户发了消息，界面一直不来，但服务显示在线、列表预览明明变了。根因有四个，都在接收链路：
+
+1. **加密会话渲染慢**：点开会话后输入框 0.5 秒就出现，但消息要 2-3 秒才解密出来。原来固定等 600ms 就读，读到 0 条。
+2. **读 0 条仍标记已读**：`emptyButHasPreview && attempts < 3` 之后会走"成功"分支写入 `activityKey`，消息被永久标记成已读，再也不会重抓。
+3. **同文本消息撞 ID**：`stableMessageId(conv, direction, body, occurrence)` 里 occurrence 只按本次读取结果计数，客户重复发同一句话时算出的 ID 和历史上的一样，`INSERT OR IGNORE` 静默丢弃。
+4. **热会话（发送页）兜底缺失**：正在聊的会话由发送页热读，热读没读到新消息时也会把预览记成已读，工作页又因为 `id === hotId` 直接跳过。
+
+修复：
+
+- `fetchMessages` 读之前 `scrollMessagesToBottom()`，并轮询等消息渲染（最多 4.5s）
+- `previewMatchesRows(activity, rows)`：只比**最后一条**，方向和"你:"前缀都要对上；占位预览（`?` / 端到端加密提示）不算真实消息，直接放过
+- 读不全就退避重试 8s→16s→…→5min，最多 6 次后告警放弃，**绝不标记已读**
+- `ingestThreadMessages` 用游标：先在库里找最后一条消息在本次读取结果里的位置，之后的才算新消息；occurrence 从库里已有条数往上加，不再和历史重复行撞 ID。注意 `conversation.id` 是 FB 会话号，要先用 `chatKeyFor()` 映射成数据库主键
+- 热会话读不全（`hotComplete` 为假）不再 settle，交给工作页打开兜底
+
+验证：07:05 丢失的那条英文消息已补回（DB 46801）；重复组 0；3 分钟内开会话 4 次（其中 2 次是读不全会话的退避重试）。
+
+## 图片收发（2026-12 第五批）
+
+**收图**（`src/facebook.js`）
+- 之前为省 CPU 把 `image` 请求全 abort，加密会话的图连解密后的 blob 都拿不到 → 现在只拦头像/表情（`t39.30808-1`、`rsrc.php`、`static.xx.fbcdn.net`），消息图片放行。
+- FB 收到的图渲染成 `data:image/...;base64`，且**没有 `div[dir=auto]` 文本节点**，行选择器扫不到 → 在文本行之外补"纯图片气泡"，按 DOM 顺序插回消息序列；方向用图片自身矩形判断（外层容器是整行宽，永远判成"收"）。
+- 取字节三条路：`data:` 直接 base64 解码；`blob:` 在页面内 `fetch` 转 base64（加密图只有这条路）；`https://scontent` 用 `context.request.get`（不受页面 route 拦截）。
+- 入库 `message_type='photo'`，文件落 `data/inbound-media/`，走现有 `/api/messages/:id/media`。
+
+**发图**（`sendMedia` + `sendAttachment`）
+- Messenger 的图片入口是隐藏的 `input[type=file]`，`setInputFiles` 塞文件后**必须点 `[aria-label="按 Enter 键发送"]`**——直接按回车只会把图挂在输入框里不发出。成功标志是 `[aria-label="移除附件"]` 消失。
+- 实测 3.2-4.9s/张（含打开会话与 FB 上传），文件落 `data/outbound-media/`。
+
+**去重规则（重要变更）**
+- 入库改成**按内容去重**，不再用"游标 + 出现次数"算 ID：图片用字节 SHA1，文字用 `direction+body`。
+- 原因：客户重发同一句话时会和库里旧行撞 ID 被静默丢弃（就是"卡住"的真凶）；图片排在最后一条文字之前也永远补不进来。
+- 代价：完全相同的文字/图片只留一条。测试 `test/facebook.test.js` 已同步改。
+- 自己发的图会被线程读回来：发送时把字节哈希和页面 `src` 哈希写入 `data/facebook-sent-images.json`（24h TTL），读取时命中就跳过，重启不丢。
+
+## FB 消息识别精准度（2026-12 第六批）
+
+**问题**：客户只发了一句「嗨 你在吗」，会话里却同时多出一张图，而且图片时间显示成"刚刚"。
+
+**根因**
+- 图片消息在 FB 里**没有 `time[datetime]` 节点**，`createdAt` 只能退化成"读到的那一刻"，所以几分钟前的老图会被排到最新。
+- 同一张图 FB 会按视口渲染多份（缩略图 / 原图，分辨率不同），用**字节哈希**做消息 ID 时两份哈希不同 → 同一张图存成两条。
+
+**修法**：用每条消息外层自带的 aria-label 做身份
+- 形如 `Enter，消息由Joe Robert发送于15:56：附加了一张图片` / `消息由你发送于11:16：…`。
+- `messageKeyFromLabel()` 用 `会话+方向+label` 算 ID → 换分辨率、重发都能正确区分。
+- `sentAtFromLabel()` 从 label 里取 `HH:MM` 当入库时间（标签没有日期，跨零点时往前挪一天）。
+- 方向也从 label 判：`消息由你发送于` = out。
+- 取 label 要**从消息容器往下找**（`labelledEls` + `contains`），因为 label 元素不一定是 img 的祖先，单纯爬 `parentElement` 找不到。
+
+**三重去重**（缺一不可）
+1. label ID —— 跨次读取去重；
+2. 内容哈希 `contentHash`（写进 meta，`meta_json LIKE` 查）—— 同一次读取里同一张图的两份渲染；
+3. 我方图片时间窗（±3 分钟，`existsOwnPhotoNear`）—— 自己从台子发的图被 FB 重新编码后读回来，字节哈希对不上。
+
+**代价**：`in` 方向的消息不再按内容合并，客户在不同时间重发同一句话会存两条（这是对的）；`out` 仍按内容去重。
+
+## 分组卡片界面（2026-12 第六批）
+
+`renderGroups()` 重写：原来所有控件挤在一个 flex 行里（分配规则和"停用/删除"并排），现在按功能分区：
+
+`标题行（组名 + 状态 + 停用/删除）` → `管理员/成员/客服 概览` → `套餐与期限` → `管理员` → `本组接单号` → `接待规则` → `邀请码`
+
+样式类：`.group-section` / `.group-section-title` / `.group-field-row` / `.group-field` / `.group-field-actions` / `.group-hint` / `.group-checkline`（见 `public/style.css` 末尾）。
+所有 `data-group-*` 钩子保持不变，`handleGroupAction` 不用改。
+
+## 派单上限的坑（2026-12 第六批）
+
+- `assignment_settings.maxActive = 0` 会被 `normalizeMaxActive` 当成 1（`base || 1`），界面上看不出差别。
+- 分组没单独配 `assignment_json` 时，原来回落到**代码默认值 1** 而不是全局设置 —— 管理员改全局对分组客服无效。已改为回落到全局。
+
+## 组长端界面与派单（2026-12 第七批）
+
+**问题**：组长的「团队」弹窗乱；派单时下拉只有名字，看不出谁手上还有客户，只能一个个试，撞到上限才报「手上还有未结束的客户」。
+
+**改动**
+- 团队弹窗顶部加一行概览 `#teamSummary`：可接待 N 人 · 接待中 x/y · 空闲 n 人 · 未分配会话 m。
+- 成员行加 `.team-load` 徽标（`接待中 3/5` / `空闲 0/5` / `已满 5/5`），数据来自 `/api/users` 已有的 `activeConversationCount`。
+- 「自动分配」按角色改标题：组长看到的是「本组接待规则」，超管看到的是「平台默认自动分配」。
+  组长这条链路其实一直可用：`assignmentScopeGroupId()` 对非超管返回本组 id，提交走 `PUT /api/groups/:id/assignment`。
+- 会话里的客服下拉带占用：`华东（接待 3/5）`，满了置灰且标「已满」。
+- 新增「派给最闲的」按钮（`#assigneeQuickBtn`）：组内接待最少且未满的人，一键派。
+- `userCapacity()` 统一算上限（分组规则 → 全局 → 0）。**0 表示规则还没拿到**，调用方只显示占用、不做拦截；
+  组长进页面时在 `enterInbox()` 里顺带 `loadGroups()`，避免刚登录时把所有人误判成「已满」。
+
+**注意**：`PUT /api/groups/:id/assignment` 明确拒绝超管（「组内接待规则由本组组长设置」），
+所以「分组与管理员」只给超管看，组长的规则入口在团队弹窗底部。
+
+## 上号卡片与资料入口（2026-12 第八批）
+
+- `channelSummaryCards()`（app.js）原来写死三张卡：Telegram Bot / 飞机号 / WhatsApp 个人号，**漏了 Facebook**，已补 `{ key: "facebook", label: "Facebook 号" }`。
+  容器 `.admin-channel-summary` 是 `auto-fit minmax(150px,1fr)`，四张卡能并排，不用改 CSS。
+- 会话头部「资料」按钮（`#customerBtn`）已移除。`#customerPanel`（标签 + 内部备注）和它的保存逻辑仍在，
+  只是没有入口；要彻底删掉得连 `renderCustomerPanel` / `saveCustomerProfile` / `#tagForm` 等绑定一起删，
+  否则 `$()` 拿到 null 会在初始化时抛错。
+
+## 列表内直接派单（2026-12 第九批）
+
+组长不用点开会话，直接在左侧列表把客户派给组内客服。
+
+- `buildConversationItem()` 的容器从 `<button>` 改成 `<div role="button" tabindex="0">`：
+  button 里不能再套 button，而这一行要放派单按钮。键盘 Enter/Space 仍可选会话。
+- 行内新增 `.assign-chip`：已分配显示「华东 ▾」，未分配显示「派单 ▾」，点击开浮层。
+  超管看没有分组的会话时不显示（和聊天头部 `canAssign` 规则一致）。
+- `openAssignMenu()`：浮层列出本组客服 + 各自接待量，满了置灰，底部「取消分配」。
+  点外面 / Esc / 滚动 / 缩放自动关闭；`setTimeout(0)` 之后再挂 document 监听，否则刚开就被自己关掉。
+- `assignConversationTo()`：直接 `PATCH /api/conversations/:id { assigneeId }`，
+  成功后 `upsertConversation` + 重绘列表 + `scheduleSidebarStats`。
+
+**注意**：`systemctl restart telegram-inbox` 会清掉内存里的实时连接，但 session 存在 SQLite `sessions` 表里，
+正常情况下不会把人踢下线；如果浏览器端登录态丢了，重新登录即可。
+
+## 列表重绘改成复用节点（2026-12 第十批）
+
+**症状**：`elementHandle.click: Element is not attached to the DOM`，点击偶尔落空。
+
+**根因**：`renderConversationListNow()` 原来每次都 `list.replaceChildren()` 整表重建。
+实时事件 + 5 秒兜底轮询都会触发重绘，所以行元素在「按下」和「抬起」之间可能被换成新节点：
+真人偶尔点不动，自动化工具直接报元素已脱离 DOM。
+
+**改法**
+- `conversationNodeCache`（id → 节点）+ `conversationSignature()`：内容没变就复用原节点，变了才重建该行。
+- `teamSectionCache`：分组头/分组容器同样复用，只更新计数和折叠态。
+- `syncChildren()`：顺序没变就不动 DOM，变了才 `replaceChildren`（传入的是同一批节点对象，不算重建）。
+- 选中态改由 `updateConversationSelection()` 统一维护（复用的节点不会自己改 class）。
+
+**顺带修的**：派单浮层原来在 document 上用**捕获阶段**监听 click 来关闭，
+点菜单项时菜单先被移除、再执行菜单项的处理 —— 自动化工具同样会报 detached。
+现在改成冒泡阶段 + `contains()` 判断，菜单内点击不再先关菜单；菜单内部滚动也不会把菜单关掉。
+
+## 进入会话停在聊天记录中间（2026-12 第十一批）
+
+**症状**：点开 Joe Robert Bennett 这类带图的会话，视图停在聊天记录中间，看不到最新几条。
+
+**根因**（两个叠加）
+1. `.message-list` 有 `scroll-behavior: smooth`。`list.scrollTop = list.scrollHeight` 会走平滑动画，
+   而图片是 `loading="lazy"` + 无固定高度，加载时不断撑高内容，动画目标过期，最后停在半路。
+2. 图片 `load` 之后没有任何补偿，撑高多少就往下漏多少。
+
+**改法**
+- `jumpToBottom()`：临时把 `scroll-behavior` 置 `auto`，赋值后还原 —— 贴底必须瞬间完成。
+- `chatPinnedToBottom` + `#messageList` 的 scroll 监听：只有用户还在底部时才自动贴底，滚上去看历史不打扰。
+- 图片 `load` 回调里 `keepChatPinned()`，加载一张补一次。
+- 顺带修了「加载更早消息」：原来 `renderMessages()` 是下一帧才重绘，紧接着量 `scrollHeight` 量到的是旧高度，
+  恢复位置算成 0 → 视图跳到顶部。改成同步 `renderMessagesNow()` 后再量。
+
+**验证**：本地做了对照页（smooth + 延迟加载图片，24 条消息）。
+旧逻辑停在第 10~13 条，新逻辑停在 22~24 条（底部）。
+
+## FB 消息发错人（2026-12 第十二批）
+
+**症状**：在 proscaApp 会话里发「2」，客户没收到；Joe Robert Bennett 的会话里却出现了「2」。
+
+**排查**：DB 里 46951「2」记在 conversation 22（proscaApp），meta.remoteConversationId=1076502332205297 也对，
+说明**接口层没发错**。问题在浏览器端：FB 的发送标签页其实还停在 Joe 的会话上，字打进了那个输入框。
+
+**根因**（`src/facebook.js` → `openConversationOn`）
+```js
+await target.waitForURL(/\/t\/<id>/, { timeout: 8000 }).catch(() => {});  // 超时被吞
+const state = await waitForComposer(target, 8000);                        // 旧会话的输入框也算 ok
+if (state === "ok") return true;                                          // 明明没切过去也报成功
+```
+输入框在上一个会话里同样存在，所以"有输入框"不能证明切过去了。
+
+**改法**
+- 新增 `ensureThreadOpen(target, remoteId, timeout)`：以 URL 是否命中 `/messages/(e2ee/)?t/<id>` 为准。
+- `openConversationOn` 的「点列表切换」和「直接 goto」两条路径都要求地址真的命中。
+- `sendMessageOnce` / `sendAttachment` 在**输入前**再确认一次，不匹配就抛
+  「Facebook 没有切换到目标会话，已中止发送（避免把消息发错人）」—— 宁可发失败，也不能发错人。
+
+**注意**：这类失败会以 `delivery_status=failed` 或报错形式出现，不会再静默记成"已发送"。
+
+## 发错人：第二轮（2026-12 第十三批）
+
+上一批只校验 URL 还不够 —— 用户复测仍然发错。05:30 的日志显示发送时页面地址已经是 proscaApp，
+但「2」还是进了 Joe 的会话：**地址先变、消息面板和输入框后换**，那几百毫秒里输入框还连着上一个人。
+
+**最终改法**
+- `openConversationOn(target, remoteId, { skipClick: true })`：**发送路径不再点列表**，一律整页打开目标会话。
+  点列表是前端路由，天生有这个竞态；整页加载后 DOM 一定属于目标会话。
+- 读消息（轮询）仍然走点列表，快且没有发错人的风险。
+- 打字前再断言一次地址命中目标会话，不匹配就中止。
+- 每次发送打一行日志：`[fb] 发送 conv=<id> 页面=<url> 沿用当前会话|需要切换`，方便下次定位。
+
+**代价**：切换到不同会话发送时要整页加载（几秒）。这是拿速度换"绝不发错人"。
+
+## 发错人：定案（2026-12 第十四批）
+
+线上实测（07:14–07:21）确认了两个独立的坑，都已修好并验证。
+
+**坑一：点列表切换是前端路由，地址先变、面板后换**
+- 只校验 URL 会在"地址已是新会话、输入框还是旧会话"的几百毫秒里打字。
+- 修法：发送路径 `openConversationOn(..., { skipClick: true })` 一律整页打开；
+  点列表只在读消息时用，且要求面板签名（行数+首行 aria-label）真的变了才认。
+
+**坑二：同一个联系人有两条会话（普通 `/messages/t/<id>/` 和加密 `/messages/e2ee/t/<id>/`）**
+- 侧栏两种地址交替出现，`encryptedThreads` 又加又删 → 发送在两条会话之间来回跳，
+  于是"1 收到了、3 没收到"。线上证据：07:09 的 "1" 让 Joe 预览变成 `你: 1`，
+  同一个人 12 秒后的 "3" 却让预览纹丝不动（进了加密那条）。
+- 修法：`threadUrls` 记住第一次成功打开的地址并优先使用，且**只钉第一次**；
+  `encryptedThreads` 改成只增不减。
+
+**验证方式**：临时建 `qa_probe`（super_admin）登录 UI 手工发消息，
+用 FB 侧栏预览 + DB `messages` 双向比对，测完删除账号。
+结果：`qa-joe-a`/`qa-joe-c` 只进 Joe，`qa-pro-b`/`qa-final-1` 只进 proscaApp，互不串。
+
+## 聊天记录贴底（2026-12 第十五批）
+
+症状：点开会话后消息停在中间，看不到最新一条（带图会话最明显）。
+
+三个原因，逐个堵住：
+
+1. **自己贴底触发的 scroll 事件被当成"用户上滚"**
+   `scroll` 监听里直接 `chatPinnedToBottom = isNearBottom()`。程序设 `scrollTop` 也会触发 scroll；
+   图片撑高内容时如果刚好来一次 scroll，就会被判成"用户在看历史"，之后所有贴底逻辑全部失效。
+   改法：记下自己设过的 `lastPinnedTop`，偏差 ≤8px 的 scroll 直接忽略。
+
+2. **贴底只做一次，内容还在长**
+   原来只在渲染后 `scrollTop = scrollHeight` 一次 + 一帧补一次。图片解码、字体、布局都会继续撑高。
+   改法：`settlePin` 每帧补一次，直到 `scrollHeight` 不再变化（最长 1.5 秒）；用户真的滚走就停。
+
+3. **再点同一个会话不动**
+   `selectConversation` 命中 `state.activeId === id` 时直接 return，不重绘也不贴底。
+   改法：这条分支补一次 `pinChatToBottom()`。
+
+另外加了 `#jumpLatestBtn`（"回到最新 ↓"）：不在底部时浮在消息区右下角，点一下回到最新。
+`window.resize` 也会补一次贴底（手机键盘、地址栏伸缩）。
+
+## 输入框草稿 + 测试账号两个坑（2026-12 第十六批）
+
+**草稿**：切换会话时输入框内容按会话暂存（`draftFor` / `storeDraft` / `restoreDraft`）。
+`restoreDraft` 必须传上一个会话 id，只存上一个的草稿，不能拿「当前输入框内容」去覆盖新会话。
+另外：草稿是纯前端内存态，刷新即丢，不要指望它落库。
+
+**建测试账号的两个坑**：
+
+1. `users` 表**没有** `password_salt` 列，密码是 `crypto.scryptSync` 的单串（`scrypt$N$r$p$salt$hash`，盐在串里）。
+   手工插数据要用 `require("./src/auth.js").hashPassword(pw)`，别自己拼列。
+2. `role='admin'` 但 `group_id IS NULL` 的账号**什么都看不到**：`scopedGroupId()` 会兜底成 `-1`，
+   会话列表和计数全是 0。要在 UI 里看全量数据，测试账号得是 `super_admin`，否则会误判成"列表坏了"。
+3. 角色改了要重新登录：会话里缓存的是登录时的用户快照，旧会话还是旧角色。
+
+## 回复权限：会话归谁谁才能回（2026-12 第十七批）
+
+业务规则：**只有会话的 `assignee_id` 那个人能发消息**，组长、超管一律不例外；未分配的会话谁都不能发，
+先在右侧「客服」里分配（或「派给最闲的」）再回复。超管要临时接手，就把会话分配给自己。
+
+实现：
+
+- 后端 `src/app.js` 的 `replyBlockedReason(conversation, user)`，在三条出站路由上拦：
+  `POST /api/conversations/:id/messages`、`POST /api/conversations/:id/media`、
+  `POST /api/messages/:id/retry`（重发待发消息也算发消息）。返回 403 + 中文原因。
+  `accessibleConversation()` 只管"能不能看见"，别把两者混在一起：看得见 ≠ 回得了。
+- 前端 `public/app.js` 的 `replyLockReason()`：`renderTelegramState()` 里禁用输入框/发送/附件，
+  placeholder 直接写明原因（"已分配给 X，只有 TA 可以回复" / "还没有分配给客服"），
+  `sendMessage()`、`uploadAttachment()` 各加一道兜底 toast。分配关系一变，
+  `renderChatHeader()` 会重跑 `renderTelegramState()`，输入框自动解锁。
+- 测试：`test/admin.test.js` 末尾有专门用例；改这条规则时注意各测试里发消息的人必须就是 assignee
+  （很多老用例是 admin 往未分配会话里发，要么先分配、要么换成客服身份发）。
+- 部署踩坑：`tar -czf` 打包运行中的库会因"file changed as we read it"返回 1，
+  脚本里带 `set -e` 会在备份后直接中断（看起来像部署成功，其实没 cp）。
+
+## 接待上限：0 = 不限制（2026-12 第十八批）
+
+老板不要"每个客服最多接几个"的限制，所以 `maxActive` 的语义改成：**0 = 不限，1..50 = 上限**。
+
+- `src/assignment.js` `normalizeMaxActive()`：`<= 0` 直接返回 0（以前 0 会被夹成 1，而分组里存的 0
+  又会被当成"永远满"，两种错法都存在）。自动分配的过滤条件同步改成 `!settings.maxActive || active < maxActive`。
+- `src/app.js` 派单校验：`if (capacityLimit > 0 && agentCapacity(...) >= capacityLimit)` 才报 409。
+- `/api/users` 下发 `capacity`（0 = 不限），前端 `userCapacity()` 优先用它；派单下拉/团队卡片显示
+  `接待 3 · 不限`，只有 `capacity > 0` 才会出现"已满"并置灰。
+- 「团队 → 派单设置 → 每人接待上限」输入框 `min=0`，标签写明"0 = 不限制"。
+- 生产 `assignment_settings.maxActive` 已设为 0（不限制）。要恢复限制就把这个值改回具体数字。
+
+### 派单后"接待 N"要跟着变（同批修复）
+
+`state.users[].activeConversationCount` 只来自 `/api/users`，而派单只刷新 `/api/conversations`，
+所以派完单下拉和团队卡片里的"接待 N"一直是旧数字，直到刷新整页。现在加了
+`scheduleUsersRefresh()`（400ms 防抖，只有组长/管理员才发请求）：
+- `updateConversation()` 成功后调用
+- SSE `conversation.created` / `conversation.updated` / `conversation.removed` 时调用（别人派单也能同步）
+- 团队弹窗开着时一并 `loadTeamUsers()`
+
+### 版本号与客户端发版（2026-12-11）
+
+版本号现在只有一个来源，别再到处写死：
+- 服务端：`/api/health` 的 `version` 来自根 `package.json`（`src/app.js` 里 `require("../package.json").version`），改版本只改这一处。
+- 客户端：`desktop/package.json` 的 `version`。`electron-packager` 默认读它，所以 `pack:win` 里不再写 `--app-version`。
+- `desktop/build-win.sh` 用 `node -p` 读版本，产出 `public/downloads/ailis-agent-win-x64-<版本>.zip` + `latest.json`（含 size/sha256/releasedAt），并顺手把 `public/download.html` 里 JS 兜底的版本号改掉。
+- 打包用 `--ignore` 排掉 `dist/node_modules/build-win.sh/README.txt/.gitignore/*.test.js`，asar 里只剩 `main.js/preload.js/badge.js/update.js/shortcuts.js/assets`。
+- 部署 tar 排除 `public/downloads`，安装包必须单独 SFTP 上传；旧版本 zip 留在服务器上做回滚。
+- 当前线上：客户端 1.5.0，服务端 `/api/health` version 1.5.0，`/downloads/ailis-agent-win-x64-1.4.0.zip` 仍可下载。
+
+生产目录整理（同日）：
+- `/opt/-/` 下只留 `telegram-inbox`；迁移时留的全量快照和零散 db 副本移到 `/var/backups/telegram-inbox/`（`legacy/` 子目录，700 权限）。
+- 应用自带定时备份（`AUTO_BACKUP_ENABLED`，默认开），产物在 `data/backups/`，服务器上没有 cron 也照样备份。

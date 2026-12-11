@@ -152,3 +152,63 @@ test("auto assignment skips agents that already have a customer", async t => {
   const assigned = autoAssignConversation(ctx.db, pending, ctx.cfg);
   assert.equal(assigned?.id, agentId);
 });
+
+test("接待上限设为 0 表示不限制，派单和自动分配都不再拦截", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "nolimit", displayName: "不限客服", password: "nolimit-pass-1", role: "agent" }
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  const agentId = created.data.user.id;
+
+  const saved = await request(ctx.base, "/api/admin/assignment", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { enabled: true, strategy: "least_active", maxActive: 0 }
+  });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.assignment.maxActive, 0, "0 原样存下来，不会被夹成 1");
+
+  const now = new Date().toISOString();
+  const insert = ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, created_at, updated_at)
+     VALUES (?, 'telegram', ?, 'open', ?, ?)`
+  );
+  const ids = [];
+  for (let i = 0; i < 3; i += 1) {
+    ids.push(Number(insert.run(`tg:nolimit-${i}`, `客户${i}`, now, now).lastInsertRowid));
+  }
+
+  for (const id of ids) {
+    const assigned = await request(ctx.base, `/api/conversations/${id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { assigneeId: agentId }
+    });
+    assert.equal(assigned.response.status, 200, `第 ${id} 个也该派得出去：${JSON.stringify(assigned.data)}`);
+  }
+
+  const users = await request(ctx.base, "/api/users?includeInactive=1", { cookie: adminCookie });
+  assert.equal(
+    users.data.users.find(user => user.username === "nolimit").capacity,
+    0,
+    "capacity 0 让前端显示「不限」而不是「已满」"
+  );
+
+  const pending = Number(insert.run("tg:nolimit-new", "新客户", now, now).lastInsertRowid);
+  const auto = autoAssignConversation(ctx.db, pending, ctx.cfg);
+  assert.equal(auto?.id, agentId, "自动分配也不因为超 1 个就跳过");
+
+  saveSettings(ctx.db, { enabled: true, strategy: "least_active", maxActive: 1 });
+  const blocked = await request(ctx.base, `/api/conversations/${pending}`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    body: { assigneeId: agentId }
+  });
+  assert.equal(blocked.response.status, 409, "改回 1 之后立刻恢复拦截");
+});

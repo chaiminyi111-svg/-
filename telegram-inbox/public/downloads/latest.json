@@ -1,8 +1,9 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "platform": "windows-x64",
-  "file": "ailis-agent-win-x64-1.4.0.zip",
-  "size": 157748938,
-  "sha256": "80ba99d5d0d3e3920a502c621a2206fd519d26f58feacac4cc75d9c3fe615404",
-  "url": "/downloads/ailis-agent-win-x64-1.4.0.zip"
+  "file": "ailis-agent-win-x64-1.5.0.zip",
+  "size": 157739768,
+  "sha256": "ab038383e8c34f347e1320b8678d5929ac85a5e676671aec790c79abff01ede2",
+  "url": "/downloads/ailis-agent-win-x64-1.5.0.zip",
+  "releasedAt": "2026-12-11T13:11:27Z"
 }

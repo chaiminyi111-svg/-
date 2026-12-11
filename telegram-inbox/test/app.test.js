@@ -1070,10 +1070,11 @@ test("Telegram support inbox end-to-end API", async t => {
   });
 
   await t.test("outbound document and photo are sent and stored", async () => {
+    // 会话归谁谁才能回话：这个会话分给了客服一，发消息用客服一的身份
     const documentUpload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
       method: "POST",
       headers: {
-        cookie: adminCookie,
+        cookie: agent1Cookie,
         "content-type": "application/octet-stream",
         "x-file-name": encodeURIComponent("报价单.pdf"),
         "x-file-type": "application/pdf",
@@ -1093,7 +1094,7 @@ test("Telegram support inbox end-to-end API", async t => {
     const photoUpload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
       method: "POST",
       headers: {
-        cookie: adminCookie,
+        cookie: agent1Cookie,
         "content-type": "application/octet-stream",
         "x-file-name": encodeURIComponent("photo.jpg"),
         "x-file-type": "image/jpeg"
@@ -1121,8 +1122,8 @@ test("Telegram support inbox end-to-end API", async t => {
     const directRes = await fetch(mock.base + "/botTEST/getMe").catch(e => null);
     const now = new Date().toISOString();
     const conversationId = Number(db.prepare(
-      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
-       VALUES (?, 'telegram', '安装包测试客户', ?, ?, ?)`
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at, assignee_id)
+       VALUES (?, 'telegram', '安装包测试客户', ?, ?, ?, (SELECT id FROM users WHERE username = 'admin'))`
     ).run("apk-test-chat", now, now, now).lastInsertRowid);
     const apk = Buffer.alloc(4096, 7);
     const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
@@ -1165,8 +1166,8 @@ test("Telegram support inbox end-to-end API", async t => {
        VALUES ('telegram_user', ?, '附件测试飞机号', ?, ?, ?)`
     ).run(adminId, path.join(tempDir, "apk-account"), now, now).lastInsertRowid);
     const conversationId = Number(db.prepare(
-      `INSERT INTO conversations (telegram_chat_id, channel, account_id, title, created_at, updated_at, last_message_at)
-       VALUES (?, 'telegram_user', ?, '飞机号测试客户', ?, ?, ?)`
+      `INSERT INTO conversations (telegram_chat_id, channel, account_id, title, created_at, updated_at, last_message_at, assignee_id)
+       VALUES (?, 'telegram_user', ?, '飞机号测试客户', ?, ?, ?, (SELECT id FROM users WHERE username = 'admin'))`
     ).run("apk-user-chat", accountId, now, now, now).lastInsertRowid);
 
     const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
@@ -1395,7 +1396,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(agent.newConversations, 1);
     assert.equal(agent.newAssigned, 1);
     assert.equal(agent.assigned, 1);
-    assert.equal(agent.outbound, 1);
+    assert.equal(agent.outbound, 3, "文本回复 + 文档 + 图片都是客服一发的");
     assert.equal(result.data.stats.agents.some(item => item.username === "viewer"), false);
 
     const csv = await fetch(base + "/api/stats/export.csv?days=7", {
@@ -2164,6 +2165,10 @@ test("WhatsApp Cloud API adapter", async t => {
   assert.equal(conversation.title, "WA 客户");
   assert.equal(conversation.unreadCount, 1);
 
+  // 会话归谁谁才能回话：先分配给管理员自己
+  db.prepare("UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'admin') WHERE id = ?")
+    .run(conversation.id);
+
   const reply = await apiRequest(base, `/api/conversations/${conversation.id}/messages`, {
     method: "POST",
     cookie: adminCookie,
@@ -2427,6 +2432,10 @@ test("Google translation detects language and translates replies", async t => {
   assert.equal(messages.data.messages[0].language, "en");
   assert.equal(messages.data.messages[0].translatedBody, "你好");
   assert.equal(messages.data.messages[0].translationLanguage, "zh-CN");
+
+  // 会话归谁谁才能回话：先分配给管理员自己
+  db.prepare("UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'admin') WHERE id = ?")
+    .run(conversation.id);
 
   const reply = await apiRequest(base, `/api/conversations/${conversation.id}/messages`, {
     method: "POST",

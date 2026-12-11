@@ -208,7 +208,7 @@ test("同一条入站消息不会重复入库", async () => {
   }
 });
 
-test("轮询会拉取会话消息，重复内容按出现次数分别入库", async () => {
+test("轮询会拉取会话消息，完全相同的文本只入库一次", async () => {
   const now = new Date().toISOString();
   const ctx = createContext({
     seed: {
@@ -225,11 +225,13 @@ test("轮询会拉取会话消息，重复内容按出现次数分别入库", as
     assert.equal(ctx.service.running, true);
     // 连接时会立刻跑一次轮询，等它结束后再断言，避免读到半途状态
     await new Promise(resolve => setTimeout(resolve, 300));
+    // 按内容去重：同一段文本重复出现只留一条。之前按"出现次数"生成 ID，
+    // 客户重发同一句话时会和库里的旧行撞 ID 被静默丢弃，宁可合并也不能漏
     const count = ctx.db.prepare("SELECT COUNT(*) AS c FROM messages").get().c;
-    assert.equal(Number(count), 2);
+    assert.equal(Number(count), 1);
     await ctx.service.pollOnce();
     const after = ctx.db.prepare("SELECT COUNT(*) AS c FROM messages").get().c;
-    assert.equal(Number(after), 2);
+    assert.equal(Number(after), 1);
   } finally {
     ctx.cleanup();
   }
@@ -329,6 +331,45 @@ test("FACEBOOK_ENABLED 关闭时渠道不可用", () => {
     assert.equal(accounts.channelAvailable("facebook"), false);
     assert.match(accounts.channelHint("facebook"), /FACEBOOK_ENABLED/);
   } finally {
+    ctx.cleanup();
+  }
+});
+
+test("掉线时消息进待发队列，恢复后能补发", async () => {
+  const ctx = createContext();
+  try {
+    writeState(ctx);
+    const { conversationId } = await ctx.service.ingestMessage(
+      { id: "t_9", title: "小红" },
+      { id: "m-9", direction: "in", body: "在吗", createdAt: new Date().toISOString() }
+    );
+    const conversation = getConversationById(ctx.db, conversationId);
+    const user = { id: ctx.admin.id, displayName: "客服小王" };
+
+    const queued = await ctx.service.queueOutbound(conversation, "马上到", user, {}, "Facebook 账号未连接");
+    assert.equal(queued.queued, true);
+    assert.equal(queued.message.deliveryStatus, "failed");
+    assert.equal(queued.message.body, "马上到");
+
+    const row = ctx.db.prepare("SELECT * FROM messages WHERE id = ?").get(queued.message.id);
+    assert.equal(row.delivery_status, "failed");
+    assert.equal(JSON.parse(row.meta_json).queued, true);
+    assert.ok(ctx.events.some(event => event.type === "message.created" && event.message.id === queued.message.id));
+
+    // 还没连上时点重发，要说清楚原因
+    await assert.rejects(() => ctx.service.retryOutbound(queued.message.id), /未连接/);
+
+    await ctx.service.connect();
+    const retried = await ctx.service.retryOutbound(queued.message.id);
+    assert.equal(retried.message.deliveryStatus, "sent");
+    assert.equal(ctx.fake.sent.length, 1);
+    assert.equal(ctx.fake.sent[0].text, "马上到");
+    const updated = ctx.db.prepare("SELECT * FROM messages WHERE id = ?").get(queued.message.id);
+    assert.equal(updated.delivery_status, "sent");
+    assert.equal(JSON.parse(updated.meta_json).queued, false);
+    assert.ok(ctx.events.some(event => event.type === "message.updated" && event.message.id === queued.message.id));
+  } finally {
+    await ctx.service.stop();
     ctx.cleanup();
   }
 });

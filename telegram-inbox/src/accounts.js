@@ -9,6 +9,9 @@ const { nowIso } = require("./util");
 
 const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot", "facebook"]);
 
+// 这些错误重连也没用，只能人工重新扫码 / 输两步验证密码
+const NEEDS_HUMAN = /AUTH_KEY_UNREGISTERED|SESSION_REVOKED|2FA is enabled|PHONE_NUMBER_/i;
+
 class AccountError extends Error {
   constructor(message, code = "ACCOUNT_ERROR") {
     super(message);
@@ -388,6 +391,41 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     }
   }
 
+  // 看门狗用：把「该连但没连上」的个人号重新拉起来。
+  // 凭据作废、2FA 这类只能人工处理，单独上报，别做无意义的重连。
+  async function reviveStalled() {
+    if (!enabled()) return { revived: [], stuck: [] };
+    const revived = [];
+    const stuck = [];
+    for (const row of db.prepare("SELECT * FROM channel_accounts").all()) {
+      if (row.channel !== "telegram_user" && row.channel !== "whatsapp_web") continue;
+      if (!channelAvailable(row.channel)) continue;
+      const service = services.get(row.id);
+      if (!service) continue;
+      const status = service.status?.() || {};
+      if (!status.configured || status.running || status.loginInProgress) continue;
+      const item = {
+        id: row.id,
+        channel: row.channel,
+        label: row.label || `${channelLabel(row.channel)} 账号 #${row.id}`,
+        error: String(status.error || "")
+      };
+      if (NEEDS_HUMAN.test(item.error)) {
+        stuck.push(item);
+        continue;
+      }
+      try {
+        await service.start();
+        revived.push(item);
+      } catch (error) {
+        const message = error?.message || String(error);
+        logger?.warn(`渠道账号 ${row.id} 自动重连失败`, message);
+        stuck.push({ ...item, error: message });
+      }
+    }
+    return { revived, stuck };
+  }
+
   async function beginLogin(user, id) {
     assertLeader(user);
     assertNotSuperAdmin(user);
@@ -454,6 +492,37 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     const service = serviceFor(row);
     if (!service.running) throw new AccountError(`${channelLabel(row.channel)} 未连接`, "NOT_CONFIGURED");
     return service.sendReply(conversation, text, user, options);
+  }
+
+  // 发不出去时先存下来，等账号恢复再补发（目前只有 Facebook 需要）
+  async function queueOutbound(conversation, text, user, options = {}, reason = "") {
+    const row = conversation?.account_id ? rowById(conversation.account_id) : null;
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
+    const service = serviceFor(row);
+    if (typeof service.queueOutbound !== "function") {
+      throw new AccountError(`${channelLabel(row.channel)} 不支持待发队列`, "NOT_SUPPORTED");
+    }
+    return service.queueOutbound(conversation, text, user, options, reason);
+  }
+
+  async function retryOutbound(conversation, messageId) {
+    const row = conversation?.account_id ? rowById(conversation.account_id) : null;
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
+    const service = serviceFor(row);
+    if (typeof service.retryOutbound !== "function") {
+      throw new AccountError(`${channelLabel(row.channel)} 不支持重发`, "NOT_SUPPORTED");
+    }
+    return service.retryOutbound(messageId);
+  }
+
+  // 用户点开会话时提前把它在浏览器里加载好，真正发送时就不用等整页加载
+  function warm(conversation) {
+    const row = conversation?.account_id ? rowById(conversation.account_id) : null;
+    if (!row) return;
+    try {
+      const service = serviceFor(row);
+      service.warm?.(conversation);
+    } catch {}
   }
 
   async function sendMedia(conversation, file, user, options = {}) {
@@ -535,6 +604,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     createAccount,
     ensureAccount: createAccount,
     startAll,
+    reviveStalled,
     beginLogin,
     submitPassword,
     logout,
@@ -542,6 +612,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     importSession,
     reconnect,
     sendReply,
+    queueOutbound,
+    retryOutbound,
+    warm,
     sendMedia,
     deleteMessage,
     getMedia,

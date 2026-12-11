@@ -7,13 +7,17 @@ const MAX_ACTIVE_LIMIT = 50;
 function normalizeMaxActive(value, fallback = 1) {
   const parsed = Number.parseInt(value, 10);
   const base = Number.isFinite(parsed) ? parsed : fallback;
-  return Math.min(Math.max(base || 1, 1), MAX_ACTIVE_LIMIT);
+  // 0 = 不限制接待人数，其余夹在 1..MAX_ACTIVE_LIMIT
+  if (base <= 0) return 0;
+  return Math.min(base, MAX_ACTIVE_LIMIT);
 }
 
 function readSettings(db, config = {}, groupId = null) {
   if (groupId) {
     const group = db.prepare("SELECT assignment_json FROM groups WHERE id = ?").get(groupId);
-    if (group) return parseGroupSettings(group.assignment_json, config);
+    // 分组没单独配过（空字符串）就沿用全局设置：以前这里直接回落到代码默认值，
+    // 管理员在「派单设置」里把上限改成 5，分组里的客服还是卡在 1
+    if (group?.assignment_json) return parseGroupSettings(group.assignment_json, config);
   }
   const defaults = {
     enabled: Boolean(config.autoAssign),
@@ -83,7 +87,9 @@ function autoAssignConversation(db, conversationId, config = {}) {
      FROM users u
      WHERE u.active = 1 AND u.role = 'agent' ${groupFilter}
      ORDER BY ${order}`
-  ).all(...(groupId ? [groupId] : [])).filter(agent => Number(agent.active) < settings.maxActive);
+  ).all(...(groupId ? [groupId] : [])).filter(
+    agent => !settings.maxActive || Number(agent.active) < settings.maxActive
+  );
 
   if (!agents.length) return null;
 

@@ -86,12 +86,17 @@ function createOpsService({
         }
         continue;
       }
-      if (account.channel !== "telegram_user" && account.channel !== "whatsapp_web") continue;
+      if (
+        account.channel !== "telegram_user" &&
+        account.channel !== "whatsapp_web" &&
+        account.channel !== "facebook"
+      ) continue;
       if (!status.configured) continue;
+      const hint = account.channel === "facebook" ? "（需要重新导入 cookie）" : "";
       if (status.error) {
-        problems.push({ key: `account:${account.id}`, message: `${label} 掉线：${status.error}` });
+        problems.push({ key: `account:${account.id}`, message: `${label} 掉线：${status.error}${hint}` });
       } else if (!status.running) {
-        problems.push({ key: `account:${account.id}`, message: `${label} 掉线，当前收不到客户消息` });
+        problems.push({ key: `account:${account.id}`, message: `${label} 掉线，当前收不到客户消息${hint}` });
       }
     }
     return problems;

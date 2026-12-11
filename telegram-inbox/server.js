@@ -9,6 +9,7 @@ const { createAccountsService } = require("./src/accounts");
 const { createTranslateService } = require("./src/translate");
 const { createAIService } = require("./src/ai");
 const { createOpsService } = require("./src/ops");
+const { createWatchdog } = require("./src/watchdog");
 const { createApp } = require("./src/app");
 const store = require("./src/store");
 
@@ -111,12 +112,16 @@ async function main() {
     logger.error("个人号账号启动失败", error.message);
   });
 
+  const watchdog = createWatchdog({ config, logger, accounts });
+  watchdog.start();
+
   let shuttingDown = false;
   async function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`收到 ${signal}，正在关闭服务…`);
     ops.stop();
+    watchdog.stop();
     ai.close();
     broadcaster.close();
     await Promise.allSettled([telegram.stop(), whatsappWeb.stop(), accounts.stopAll()]);

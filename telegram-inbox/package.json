@@ -1,6 +1,6 @@
 {
   "name": "telegram-support-inbox",
-  "version": "0.1.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Telegram 客服统一收件箱，支持多客服分配、会话状态与私有化部署",
   "type": "commonjs",

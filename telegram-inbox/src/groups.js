@@ -3,6 +3,7 @@ const { audit, withTransaction } = require("./db");
 const { hashPassword, destroyUserSessions } = require("./auth");
 const { nowIso } = require("./util");
 const { PLAN_TIERS, DEFAULT_PLAN_MONTHS, normalizeTier, addMonths, describePlan } = require("./plans");
+const { readSettings } = require("./assignment");
 
 const DEFAULT_ASSIGNMENT = { enabled: false, strategy: "least_active", maxActive: 0 };
 
@@ -179,9 +180,11 @@ function setGroupLeader(db, actor, groupId, userId) {
   return listGroups(db).find(item => item.id === groupId);
 }
 
-function readGroupAssignment(db, groupId) {
+function readGroupAssignment(db, groupId, config = {}) {
   const group = getGroup(db, groupId);
-  return parseAssignment(group?.assignment_json);
+  // 分组没单独配过就沿用全局设置，别显示成 0（服务端按全局上限放行，界面显示 0 会误导组长）
+  if (!group?.assignment_json) return readSettings(db, config, groupId);
+  return parseAssignment(group.assignment_json);
 }
 
 function saveGroupAssignment(db, actor, groupId, settings) {

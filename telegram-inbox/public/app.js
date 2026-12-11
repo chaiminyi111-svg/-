@@ -116,6 +116,7 @@ const state = {
   active: null,
   messages: [],
   hasMore: false,
+  accountStatus: new Map(),
   messageCache: new Map(),
   generatedInvites: new Map(),
   poolAccounts: [],
@@ -314,11 +315,17 @@ async function enterInbox() {
     loadAiPreferences(),
     loadConversations(),
     loadSidebarStats(),
-    loadLeadStats()
+    loadLeadStats(),
+    // 组内接待上限要用来算"谁还能接"，进页面就先拿到，别等打开团队弹窗
+    (state.me.groupId ? loadGroups() : Promise.resolve()).catch(() => {})
   ]);
   connectRealtime();
   startFallbackPolling();
   loadAlerts();
+  refreshAccountStatus();
+  if (!state.accountStatusTimer) {
+    state.accountStatusTimer = setInterval(refreshAccountStatus, 60000);
+  }
 }
 
 function roleLabel(role) {
@@ -699,13 +706,22 @@ function conversationTeam(conversation) {
 }
 
 function buildConversationItem(conversation) {
-  const item = document.createElement("button");
-  item.type = "button";
+  // 用 div 而不是 button：行内要放"派单"按钮，button 里不能再套 button
+  const item = document.createElement("div");
   const selected = conversation.id === state.activeId;
   item.className = "conversation-item" + (selected ? " active" : "");
   item.dataset.conversationId = String(conversation.id);
+  item.setAttribute("role", "button");
+  item.setAttribute("tabindex", "0");
   item.setAttribute("aria-current", selected ? "true" : "false");
   item.addEventListener("click", () => selectConversation(conversation.id));
+  item.addEventListener("keydown", event => {
+    if (event.target !== item) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectConversation(conversation.id);
+    }
+  });
 
   const avatar = document.createElement("div");
   avatar.className = "avatar";
@@ -746,7 +762,20 @@ function buildConversationItem(conversation) {
     account.title = "客户进来的账号";
     meta.appendChild(account);
   }
-  if (conversation.assigneeName) {
+  // 组长直接在这一行派单，不用先点开会话
+  const canAssignHere = isGroupLeaderUser() && !(isSuperAdminUser() && conversation.groupId);
+  if (canAssignHere) {
+    const assignBtn = document.createElement("button");
+    assignBtn.type = "button";
+    assignBtn.className = "assign-chip" + (conversation.assigneeName ? "" : " empty");
+    assignBtn.textContent = conversation.assigneeName ? `${conversation.assigneeName} ▾` : "派单 ▾";
+    assignBtn.title = "直接把这个客户派给组里的客服";
+    assignBtn.addEventListener("click", event => {
+      event.stopPropagation();
+      openAssignMenu(conversation, assignBtn);
+    });
+    meta.appendChild(assignBtn);
+  } else if (conversation.assigneeName) {
     const assignee = document.createElement("span");
     assignee.className = "assignee-chip";
     assignee.textContent = conversation.assigneeName;
@@ -792,6 +821,137 @@ function buildConversationItem(conversation) {
   return item;
 }
 
+let assignMenuEl = null;
+
+function closeAssignMenu() {
+  if (!assignMenuEl) return;
+  assignMenuEl.remove();
+  assignMenuEl = null;
+  document.removeEventListener("click", onAssignMenuClick);
+  document.removeEventListener("keydown", onAssignMenuKey);
+  window.removeEventListener("resize", closeAssignMenu);
+  window.removeEventListener("scroll", onAssignMenuScroll, true);
+}
+
+function onAssignMenuKey(event) {
+  if (event.key === "Escape") closeAssignMenu();
+}
+
+// 菜单自己的点击不要先关掉菜单：等在菜单项的处理跑完再关，
+// 否则元素在点击过程中被移除，自动化工具会报 "not attached to the DOM"
+function onAssignMenuClick(event) {
+  if (assignMenuEl && assignMenuEl.contains(event.target)) return;
+  closeAssignMenu();
+}
+
+function onAssignMenuScroll(event) {
+  if (assignMenuEl && assignMenuEl.contains(event.target)) return;
+  closeAssignMenu();
+}
+
+// 左侧列表里的派单浮层：直接看到每个客服手上几个客户，满了置灰
+function openAssignMenu(conversation, anchorEl) {
+  closeAssignMenu();
+  const conversationGroup = conversation.groupId ? Number(conversation.groupId) : null;
+  const agents = (state.users || [])
+    .filter(user => user.active !== false)
+    .filter(user => !["viewer", "super_admin"].includes(user.role))
+    .filter(user => (user.groupId ? Number(user.groupId) : null) === conversationGroup);
+
+  const menu = document.createElement("div");
+  menu.className = "assign-menu";
+  menu.setAttribute("role", "menu");
+
+  const title = document.createElement("div");
+  title.className = "assign-menu-title";
+  title.textContent = `派给谁 · ${conversation.title || "这个客户"}`;
+  menu.appendChild(title);
+
+  if (!agents.length) {
+    const empty = document.createElement("div");
+    empty.className = "assign-menu-empty";
+    empty.textContent = "本组还没有可派单的客服";
+    menu.appendChild(empty);
+  }
+
+  for (const user of agents) {
+    const cap = userCapacity(user);
+    const load = Number(user.activeConversationCount || 0);
+    const full = Boolean(cap) && load >= cap && user.id !== conversation.assigneeId;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "assign-menu-item" + (user.id === conversation.assigneeId ? " current" : "");
+    button.disabled = full;
+    const name = document.createElement("span");
+    name.textContent = user.displayName + (user.id === state.me?.id ? "（我）" : "");
+    const loadTag = document.createElement("span");
+    loadTag.className = "assign-menu-load";
+    loadTag.textContent = full ? `已满 ${load}/${cap}` : `接待 ${load}${cap ? `/${cap}` : ""}`;
+    button.append(name, loadTag);
+    button.addEventListener("click", () => {
+      closeAssignMenu();
+      assignConversationTo(conversation.id, user.id);
+    });
+    menu.appendChild(button);
+  }
+
+  if (conversation.assigneeId) {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "assign-menu-item clear";
+    clear.textContent = "取消分配";
+    clear.addEventListener("click", () => {
+      closeAssignMenu();
+      assignConversationTo(conversation.id, null);
+    });
+    menu.appendChild(clear);
+  }
+
+  document.body.appendChild(menu);
+  const rect = anchorEl.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const below = rect.bottom + 6;
+  const top = below + menuRect.height > window.innerHeight - 8
+    ? Math.max(8, rect.top - menuRect.height - 6)
+    : below;
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - menuRect.width - 8);
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+  assignMenuEl = menu;
+
+  // 等当前这次点击走完再挂"点外面关闭"，否则刚打开就被自己关掉
+  setTimeout(() => {
+    document.addEventListener("click", onAssignMenuClick);
+    document.addEventListener("keydown", onAssignMenuKey);
+  }, 0);
+  window.addEventListener("resize", closeAssignMenu);
+  window.addEventListener("scroll", onAssignMenuScroll, true);
+}
+
+async function assignConversationTo(conversationId, assigneeId) {
+  try {
+    const data = await api(`/api/conversations/${conversationId}`, {
+      method: "PATCH",
+      body: { assigneeId }
+    });
+    upsertConversation(data.conversation);
+    if (state.activeId === conversationId) {
+      state.active = data.conversation;
+      renderChatHeader();
+    }
+    renderConversationList();
+    scheduleSidebarStats();
+    // 不能只靠 SSE 兜底：连接断了（代理断流、休眠唤醒）时这里不主动刷，
+    // 侧栏的未分配数和每个人的接待数就会一直停在派单前
+    scheduleRefresh();
+    scheduleUsersRefresh();
+    const name = data.conversation?.assigneeName;
+    showToast(assigneeId ? `已派给 ${name || "客服"}` : "已取消分配", "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
 const COLLAPSED_TEAMS_KEY = "ailis.collapsedTeams";
 
 function collapsedTeams() {
@@ -827,30 +987,6 @@ function toggleConversationTeam(key) {
   }
 }
 
-function renderConversationTeamHead(team, items, collapsed) {
-  const head = document.createElement("button");
-  head.type = "button";
-  head.className = "conversation-team";
-  head.dataset.teamKey = team.key;
-  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  head.classList.toggle("collapsed", collapsed);
-  head.title = collapsed ? "展开这一组" : "收起这一组";
-  head.addEventListener("click", () => toggleConversationTeam(team.key));
-  const chevron = document.createElement("span");
-  chevron.className = "conversation-team-chevron";
-  chevron.setAttribute("aria-hidden", "true");
-  chevron.textContent = "▾";
-  const name = document.createElement("span");
-  name.className = "conversation-team-name";
-  name.textContent = team.name;
-  const badge = document.createElement("span");
-  badge.className = "conversation-team-count";
-  const unread = items.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
-  badge.textContent = unread ? `${items.length} · ${unread} 未读` : String(items.length);
-  head.append(chevron, name, badge);
-  return head;
-}
-
 // 合并同一帧内的多次重绘；后台标签页 rAF 会被暂停，用定时器兜底
 function scheduleFrame(callback, delay = 0) {
   let done = false;
@@ -882,11 +1018,99 @@ function renderConversationList() {
   }, delay);
 }
 
+// 轮询和实时事件会频繁触发重绘。这里复用行节点，只有内容变了才重建，
+// 否则每次刷新都换掉整批 DOM：点击会落空（元素在按下和抬起之间被替换），
+// 自动化工具也会报 "Element is not attached to the DOM"。
+function conversationSignature(conversation) {
+  return JSON.stringify([
+    conversation.title, conversation.channel, conversation.accountId, conversation.accountLabel,
+    conversation.accountName, conversation.lastMessageAt, conversation.lastMessagePreview,
+    conversation.lastMessageDirection, conversation.unreadCount, conversation.status,
+    conversation.assigneeId, conversation.assigneeName, conversation.groupId,
+    conversation.duplicate, conversation.duplicateAccounts, conversation.duplicateCount,
+    conversation.tags
+  ]);
+}
+
+const conversationNodeCache = new Map();
+const teamSectionCache = new Map();
+
+function conversationItemNode(conversation) {
+  const key = String(conversation.id);
+  const signature = conversationSignature(conversation);
+  const cached = conversationNodeCache.get(key);
+  if (cached && cached.dataset.signature === signature) return cached;
+  const node = buildConversationItem(conversation);
+  node.dataset.signature = signature;
+  conversationNodeCache.set(key, node);
+  return node;
+}
+
+function teamSectionNodes(section) {
+  let entry = teamSectionCache.get(section.key);
+  if (!entry) {
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "conversation-team";
+    head.dataset.teamKey = section.key;
+    head.addEventListener("click", () => toggleConversationTeam(section.key));
+    const chevron = document.createElement("span");
+    chevron.className = "conversation-team-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "▾";
+    const name = document.createElement("span");
+    name.className = "conversation-team-name";
+    const badge = document.createElement("span");
+    badge.className = "conversation-team-count";
+    head.append(chevron, name, badge);
+
+    const body = document.createElement("div");
+    body.className = "conversation-team-body";
+    body.dataset.teamKey = section.key;
+
+    entry = { head, body };
+    teamSectionCache.set(section.key, entry);
+  }
+
+  const { head, body } = entry;
+  const collapsed = collapsedTeams().has(section.key);
+  head.classList.toggle("collapsed", collapsed);
+  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  head.title = collapsed ? "展开这一组" : "收起这一组";
+  head.querySelector(".conversation-team-name").textContent = section.name;
+  const unread = section.items.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
+  head.querySelector(".conversation-team-count").textContent =
+    unread ? `${section.items.length} · ${unread} 未读` : String(section.items.length);
+  body.hidden = collapsed;
+  return entry;
+}
+
+function syncChildren(container, nodes) {
+  const current = [...container.children];
+  if (current.length === nodes.length && current.every((node, index) => node === nodes[index])) return;
+  container.replaceChildren(...nodes);
+}
+
+function pruneConversationCaches(alive) {
+  for (const key of [...conversationNodeCache.keys()]) {
+    if (!alive.has(key)) conversationNodeCache.delete(key);
+  }
+  const teamKeys = new Set(
+    [...document.querySelectorAll("#conversationList .conversation-team")].map(node => node.dataset.teamKey)
+  );
+  for (const key of [...teamSectionCache.keys()]) {
+    if (!teamKeys.has(key)) teamSectionCache.delete(key);
+  }
+}
+
 function renderConversationListNow() {
   const list = $("#conversationList");
-  list.replaceChildren();
+  const alive = new Set();
 
   if (!state.conversations.length) {
+    list.replaceChildren();
+    conversationNodeCache.clear();
+    teamSectionCache.clear();
     $("#listEmpty").hidden = false;
     $("#listEmptyText").textContent = state.filters.q
       ? "没有找到匹配的会话，试试其他关键词。"
@@ -900,7 +1124,11 @@ function renderConversationListNow() {
   }
 
   $("#listEmpty").hidden = true;
-  const fragment = document.createDocumentFragment();
+
+  const itemNodes = items => items.map(conversation => {
+    alive.add(String(conversation.id));
+    return conversationItemNode(conversation);
+  });
 
   if (isAdminUser()) {
     const teams = new Map();
@@ -911,27 +1139,23 @@ function renderConversationListNow() {
     }
     if (teams.size > 1) {
       const sections = [...teams.values()].sort((a, b) => a.order - b.order);
+      const nodes = [];
       for (const section of sections) {
-        const collapsed = collapsedTeams().has(section.key);
-        fragment.appendChild(renderConversationTeamHead(section, section.items, collapsed));
-        const body = document.createElement("div");
-        body.className = "conversation-team-body";
-        body.dataset.teamKey = section.key;
-        body.hidden = collapsed;
-        for (const conversation of section.items) body.appendChild(buildConversationItem(conversation));
-        fragment.appendChild(body);
+        const { head, body } = teamSectionNodes(section);
+        syncChildren(body, itemNodes(section.items));
+        nodes.push(head, body);
       }
-      list.appendChild(fragment);
+      syncChildren(list, nodes);
+      pruneConversationCaches(alive);
+      updateConversationSelection();
       updateDocumentTitle();
       return;
     }
   }
 
-  for (const conversation of state.conversations) {
-    fragment.appendChild(buildConversationItem(conversation));
-  }
-
-  list.appendChild(fragment);
+  syncChildren(list, itemNodes(state.conversations));
+  pruneConversationCaches(alive);
+  updateConversationSelection();
   updateDocumentTitle();
 }
 
@@ -1011,11 +1235,31 @@ function storeDraft(conversationId) {
   else state.drafts.delete(conversationId);
 }
 
-function restoreDraft(conversationId) {
+// 切换会话时恢复草稿。用户如果在切换的空档里已经打了字，就别用草稿把它盖掉。
+function restoreDraft(conversationId, previousId) {
   const input = $("#messageInput");
+  const previousDraft = draftFor(previousId);
+  const untouched = !input.value.trim() || input.value === previousDraft;
+  if (!untouched) {
+    updateCharCount();
+    autoResize(input);
+    return;
+  }
   input.value = draftFor(conversationId);
   updateCharCount();
   autoResize(input);
+}
+
+// 边打边存：切换会话时即使有别的重绘插进来，草稿也不会丢
+let draftTimer = 0;
+
+function scheduleDraftSave() {
+  const id = state.activeId;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    if (state.activeId !== id) return;
+    storeDraft(id);
+  }, 400);
 }
 
 function dropOptimisticMessage(id, conversationId) {
@@ -1033,6 +1277,8 @@ async function selectConversation(id) {
     $("#chatEmpty").hidden = true;
     $("#chatPanel").hidden = false;
     renderChatHeader();
+    // 再点一次同一个会话，回到最新一条
+    pinChatToBottom();
     loadAiSuggestion(id);
     markRead(id);
     return;
@@ -1042,10 +1288,12 @@ async function selectConversation(id) {
     rememberThread(state.activeId);
   }
 
-  storeDraft(state.activeId);
+  const previousId = state.activeId;
+  storeDraft(previousId);
+  clearTimeout(draftTimer);
   const token = ++state.threadToken;
   state.activeId = id;
-  restoreDraft(id);
+  restoreDraft(id, previousId);
   updateConversationSelection();
   state.active = state.conversations.find(item => item.id === id) || null;
   const cached = state.messageCache.get(id);
@@ -1126,8 +1374,13 @@ async function loadMoreMessages() {
     state.messages = [...older, ...state.messages];
     state.hasMore = data.hasMore;
     rememberThread(id, state.messages, state.hasMore);
-    renderMessages();
+    // 同步重绘后再量高度：renderMessages() 是下一帧才执行，
+    // 那时候量到的高度还是旧的，恢复位置会算成 0，视图直接跳到顶部
+    renderMessagesNow();
+    const behavior = list.style.scrollBehavior;
+    list.style.scrollBehavior = "auto";
     list.scrollTop = previousTop + (list.scrollHeight - previousHeight);
+    list.style.scrollBehavior = behavior;
   } catch (error) {
     showToast(error.message, "error");
   } finally {
@@ -1137,6 +1390,67 @@ async function loadMoreMessages() {
 
 let messagesRenderQueued = false;
 let messagesPendingScroll = false;
+let chatPinnedToBottom = true;
+
+// 图片是懒加载的，加载完才撑开高度。只要用户还停在底部就继续贴底，
+// 否则打开会话后会停在聊天记录的中间。
+// .message-list 带 scroll-behavior: smooth，直接赋值 scrollTop 会走动画：
+// 图片陆续加载时目标高度一直在变，动画被打断就停在半路。贴底必须瞬间完成。
+// 我们自己设的 scrollTop，用来区分"程序贴底"和"用户手动滚"
+let lastPinnedTop = -1;
+
+function jumpToBottom(list) {
+  const previous = list.style.scrollBehavior;
+  list.style.scrollBehavior = "auto";
+  list.scrollTop = list.scrollHeight;
+  list.style.scrollBehavior = previous;
+  lastPinnedTop = list.scrollTop;
+}
+
+function syncJumpLatest() {
+  const button = $("#jumpLatestBtn");
+  if (!button) return;
+  button.hidden = isNearBottom();
+}
+
+function keepChatPinned() {
+  if (!chatPinnedToBottom) return;
+  const list = $("#messageList");
+  if (!list) return;
+  jumpToBottom(list);
+}
+
+// 打开会话后图片、字体、布局还会继续把内容撑高，单次贴底会被撑开停在半路。
+// 这里在 1.5 秒内每帧补一次贴底；用户自己滚走就停手。
+let settleRaf = 0;
+let settleUntil = 0;
+let lastPinnedHeight = -1;
+
+function pinChatToBottom(list = $("#messageList")) {
+  if (!list) return;
+  chatPinnedToBottom = true;
+  lastPinnedHeight = -1;
+  jumpToBottom(list);
+  settleUntil = performance.now() + 1500;
+  if (!settleRaf) settleRaf = requestAnimationFrame(settlePin);
+}
+
+// 内容还在长高（图片陆续解码）就一直补，长高停下来再多补一帧就收手
+function settlePin() {
+  settleRaf = 0;
+  const list = $("#messageList");
+  if (!list || !list.isConnected || !chatPinnedToBottom) return;
+  const userMoved = Math.abs(list.scrollTop - lastPinnedTop) > 8;
+  if (userMoved && !isNearBottom()) {
+    chatPinnedToBottom = false;
+    return;
+  }
+  jumpToBottom(list);
+  syncJumpLatest();
+  const growing = list.scrollHeight !== lastPinnedHeight;
+  lastPinnedHeight = list.scrollHeight;
+  if (growing || performance.now() < settleUntil) settleRaf = requestAnimationFrame(settlePin);
+}
 
 function renderMessages(options = {}) {
   if (options.scrollToBottom) messagesPendingScroll = true;
@@ -1183,8 +1497,9 @@ function renderMessagesNow(options = {}) {
   $("#loadMoreBtn").disabled = false;
 
   if (options.scrollToBottom || wasNearBottom) {
-    list.scrollTop = list.scrollHeight;
+    pinChatToBottom(list);
   }
+  syncJumpLatest();
 }
 
 function buildMessageRow(message) {
@@ -1223,8 +1538,12 @@ function buildMessageRow(message) {
     const delivery = document.createElement("span");
     delivery.className = "delivery-status " + status;
     delivery.textContent = deliveryStatusIcon(status);
-    delivery.title = deliveryStatusLabel(status);
+    delivery.title = status === "failed" ? "发送失败，点击重发" : deliveryStatusLabel(status);
     delivery.setAttribute("aria-label", deliveryStatusLabel(status));
+    if (status === "failed") {
+      delivery.classList.add("clickable");
+      delivery.addEventListener("click", () => retryMessage(message.id, delivery));
+    }
     time.appendChild(delivery);
   }
 
@@ -1316,6 +1635,7 @@ function appendImagePreview(bubble, source, { alt = "图片", fileName = "" } = 
   image.addEventListener("load", () => {
     image.hidden = false;
     retry.hidden = true;
+    keepChatPinned();
   });
   retry.addEventListener("click", () => {
     retry.hidden = true;
@@ -1339,11 +1659,14 @@ function appendMessageContent(bubble, message) {
   const canProxyMedia =
     Boolean(previewUrl) ||
     (channel === "telegram" && state.telegramConfigured) ||
-    (channel === "whatsapp_web" && Boolean(meta.localFile));
+    (channel === "whatsapp_web" && Boolean(meta.localFile)) ||
+    (channel === "facebook" && Boolean(meta.localFile));
 
   if (type === "photo") {
     if (canProxyMedia) {
-      const alt = meta.fileName || (channel === "whatsapp_web" ? "WhatsApp 图片" : "Telegram 图片");
+      const alt =
+        meta.fileName ||
+        (channel === "whatsapp_web" ? "WhatsApp 图片" : channel === "facebook" ? "Facebook 图片" : "Telegram 图片");
       appendImagePreview(bubble, mediaSource, { alt, fileName: meta.fileName || "" });
     } else {
       bubble.appendChild(document.createTextNode("[图片]"));
@@ -1624,15 +1947,26 @@ function renderAssigneeOptions(conversation) {
   select.disabled = !canAssign;
   $("#assigneeHint").hidden = !(isSuper && conversation.groupId);
 
+  const quick = $("#assigneeQuickBtn");
+  if (quick) quick.hidden = !canAssign;
+
   if (canAssign) {
     addOption(null, "未分配");
     // 组内安排归组长：候选只列这个会话所属组的客服，超管也不在候选里。
+    // 每个名字后面带当前接待量，满了就置灰，省得派完才报错
     const conversationGroup = conversation.groupId ? Number(conversation.groupId) : null;
     for (const user of state.users) {
       if (user.role === "viewer" || user.role === "super_admin") continue;
       const userGroup = user.groupId ? Number(user.groupId) : null;
       if (userGroup !== conversationGroup) continue;
-      addOption(user.id, user.displayName);
+      const cap = userCapacity(user);
+      const load = Number(user.activeConversationCount || 0);
+      const full = cap > 0 && load >= cap && user.id !== conversation.assigneeId;
+      addOption(
+        user.id,
+        `${user.displayName}（接待 ${load}${cap > 0 ? `/${cap}` : " · 不限"}）${full ? " 已满" : ""}`,
+        full
+      );
     }
     if (
       conversation.assigneeId &&
@@ -1669,8 +2003,22 @@ function channelLabel(channel) {
   return "Telegram";
 }
 
+// 只有被指定的客服能回话，组长/超管也一样
+function replyLockReason() {
+  const conversation = state.active;
+  if (!conversation) return "";
+  if (conversation.assigneeId && conversation.assigneeId === state.me?.id) return "";
+  if (!conversation.assigneeId) return "该会话还没有分配给客服，先分配再回复";
+  const who = conversation.assigneeName || conversation.assigneeUsername || "其他客服";
+  return `该会话已分配给 ${who}，只有 TA 可以回复`;
+}
+
 function activeChannelConfigured() {
-  if (state.active?.accountId) return true;
+  if (state.active?.accountId) {
+    const account = state.accountStatus?.get(state.active.accountId);
+    if (account && account.running === false) return false;
+    return true;
+  }
   const channel = state.active?.channel || "telegram";
   if (channel === "whatsapp") return state.whatsappConfigured;
   if (channel === "whatsapp_web") return state.whatsappWebConfigured;
@@ -1685,14 +2033,29 @@ function canAttachInConversation(conversation) {
   return ATTACHABLE_CHANNELS.includes(conversation.channel || "telegram");
 }
 
+async function refreshAccountStatus() {
+  try {
+    const data = await api("/api/accounts");
+    const map = new Map();
+    for (const account of data.accounts || []) {
+      map.set(account.id, { running: Boolean(account.status?.running), error: account.status?.error || "" });
+    }
+    state.accountStatus = map;
+    renderTelegramState();
+  } catch {}
+}
+
 function renderTelegramState() {
   const channel = state.active?.channel || "telegram";
   const configured = activeChannelConfigured();
   const label = channelLabel(channel);
   $("#telegramWarning").hidden = configured;
   $("#setupHint").hidden = configured;
+  const activeAccount = state.active?.accountId ? state.accountStatus?.get(state.active.accountId) : null;
   $("#telegramWarning").textContent = state.active?.accountId
-    ? "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 账号与渠道」里检查登录状态。"
+    ? channel === "facebook"
+      ? `Facebook 已掉线${activeAccount?.error ? `（${activeAccount.error.slice(0, 60)}…）` : ""}：现在发出去的消息会先存下来，账号恢复后自动补发。请管理员在「渠道账号」里重新导入 cookie。`
+      : "该渠道账号未连接，回复可能失败。请联系管理员在「管理 → 账号与渠道」里检查登录状态。"
     : channel === "whatsapp"
       ? "未配置 WhatsApp 凭据，当前只能查看本地数据，无法发送回复。请让管理员在「管理 → 账号与渠道 → 渠道配置」里配置。"
       : channel === "whatsapp_web"
@@ -1705,20 +2068,23 @@ function renderTelegramState() {
   const send = $("#sendBtn");
   const attach = $("#attachBtn");
   const canAttach = canAttachInConversation(state.active);
-  input.disabled = !configured;
-  send.disabled = !configured || state.sending || state.uploading;
+  const lock = replyLockReason();
+  input.disabled = !configured || Boolean(lock);
+  send.disabled = !configured || Boolean(lock) || state.sending || state.uploading;
   if (attach) {
     attach.hidden = !canAttach;
-    attach.disabled = !configured || state.uploading;
+    attach.disabled = !configured || Boolean(lock) || state.uploading;
   }
-  input.placeholder = configured
+  input.placeholder = lock || (configured
     ? "输入回复，Enter 发送，Shift + Enter 换行"
-    : `未配置 ${label} 凭据，暂时无法发送`;
+    : `未配置 ${label} 凭据，暂时无法发送`);
   const hint = $("#composerHint");
   if (hint) {
-    hint.textContent = canAttach
-      ? "Enter 发送 · Shift + Enter 换行 · 可直接粘贴图片"
-      : "Enter 发送 · Shift + Enter 换行";
+    hint.textContent = lock
+      ? "只有被指定的客服可以回复"
+      : canAttach
+        ? "Enter 发送 · Shift + Enter 换行 · 可直接粘贴图片"
+        : "Enter 发送 · Shift + Enter 换行";
   }
 }
 
@@ -1735,6 +2101,7 @@ async function updateConversation(payload) {
     renderConversationList();
     scheduleSidebarStats();
     scheduleRefresh();
+    scheduleUsersRefresh();
     showToast("会话已更新", "success");
   } catch (error) {
     showToast(error.message, "error");
@@ -1853,6 +2220,7 @@ function startFallbackPolling() {
   state.fallbackTimer = setInterval(() => {
     if (state.sseConnected) return;
     loadConversations({ silent: true });
+    scheduleUsersRefresh();
     if (state.activeId) refreshActiveThread();
   }, 10000);
 }
@@ -2069,6 +2437,7 @@ function handleRealtime(event) {
     }
     renderConversationList();
     scheduleSidebarStats();
+    scheduleUsersRefresh();
     return;
   }
 
@@ -2111,6 +2480,8 @@ function handleRealtime(event) {
     if (event.type === "message.created" && event.message?.direction === "in") {
       alertIncomingMessage(event);
     }
+    // 之前只重渲染列表却没更新会话数据：侧栏要等下一次全量刷新才显示新消息，看起来就是"收消息慢"
+    if (event.conversation) upsertConversation(event.conversation);
     if (event.message && state.activeId === event.conversation?.id) {
       const nearBottom = isNearBottom();
       upsertMessage(event.message);
@@ -2147,6 +2518,7 @@ function handleRealtime(event) {
     if (state.activeId === event.conversation?.id) renderChatHeader();
     scheduleSidebarStats();
     scheduleRefresh();
+    scheduleUsersRefresh();
     return;
   }
 
@@ -2191,6 +2563,18 @@ function scheduleRefresh() {
   state.refreshTimer = setTimeout(() => {
     loadConversations({ silent: true });
   }, 600);
+}
+
+// 派单/改状态会让每个客服的"接待 N"变，但 conversations 接口不包含这个数，
+// 不重新拉 /api/users 的话下拉和团队卡片会一直显示派单前的旧数字
+function scheduleUsersRefresh() {
+  if (!isGroupLeaderUser()) return;
+  if (state.usersTimer) clearTimeout(state.usersTimer);
+  state.usersTimer = setTimeout(() => {
+    loadUsers().catch(() => {});
+    const team = $("#teamModal");
+    if (team && !team.hidden) loadTeamUsers().catch(() => {});
+  }, 400);
 }
 
 async function refreshActiveThread() {
@@ -2253,6 +2637,11 @@ async function sendMessage() {
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
+  const lock = replyLockReason();
+  if (lock) {
+    showToast(lock, "error");
+    return;
+  }
   if (!activeChannelConfigured()) {
     showToast(conversation.accountId
       ? "该渠道账号未连接，请联系管理员检查登录状态"
@@ -2311,7 +2700,12 @@ async function sendMessage() {
       if (cached) mergeMessage(cached.messages, data.message);
       renderConversationList();
     }
-    showToast("已发送", "success");
+    if (data.queued) {
+      showToast("Facebook 掉线，消息已保存，恢复后自动补发", "error");
+      refreshAccountStatus();
+    } else {
+      showToast("已发送", "success");
+    }
   } catch (error) {
     dropOptimisticMessage(tempId, conversationId);
     if (!input.value.trim()) {
@@ -2346,6 +2740,11 @@ async function uploadAttachment(file) {
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
+  const lock = replyLockReason();
+  if (lock) {
+    showToast(lock, "error");
+    return;
+  }
   if (!canAttachInConversation(conversation)) {
     showToast("当前渠道暂不支持出站附件", "error");
     return;
@@ -5144,9 +5543,6 @@ function renderGroups() {
   list.innerHTML = groups.map(group => {
     const generatedInvite = state.generatedInvites.get(group.id) || null;
     const assignment = group.assignment || {};
-    const leader = group.leaderName
-      ? `管理员：${escapeHtml(group.leaderName)}`
-      : "管理员：待邀请";
     const plan = group.plan || {};
     const planTierOptions = PLAN_TIER_CHOICES.map(tier =>
       `<option value="${tier}"${Number(plan.tier) === tier ? " selected" : ""}>${tier} 客服 + 5 统计员</option>`
@@ -5154,81 +5550,109 @@ function renderGroups() {
     const planBadge = plan.tier
       ? (plan.expired
         ? `<span class="group-tag warn">已到期 ${escapeHtml(String(plan.expiresAt || "").slice(0, 10))}</span>`
-        : `<span class="group-tag ok">剩 ${plan.daysLeft} 天 · ${escapeHtml(String(plan.expiresAt || "").slice(0, 10))} 到期</span>`)
-      : `<span class="group-tag warn">未开通套餐</span>`;
-    const planSummary = plan.tier
-      ? `<span class="channel-note">本组可建 ${plan.agentLimit} 个客服 + ${plan.viewerLimit} 个统计员（管理员占 1 席）</span>`
-      : `<span class="channel-note">未开通套餐时按旧上限（默认 5 个客服）执行。</span>`;
+        : `<span class="group-tag ok">剩 ${plan.daysLeft} 天</span>`)
+      : `<span class="group-tag warn">未开通</span>`;
+    const planNote = plan.tier
+      ? `本组可建 ${plan.agentLimit} 个客服 + ${plan.viewerLimit} 个统计员（管理员占 1 席），${escapeHtml(String(plan.expiresAt || "").slice(0, 10))} 到期。`
+      : "未开通套餐时按旧上限（默认 5 个客服）执行。";
+    const leaderText = group.leaderName ? escapeHtml(group.leaderName) : "待邀请";
+    const assignHint = canManage
+      ? "组内接待规则由本组组长设置，超级管理员只读。"
+      : "超过上限时不能再派新客户；关闭会话不占名额。";
     return `
-      <div class="group-card" data-group-id="${group.id}">
-        <div class="group-card-head">
-          <strong>${escapeHtml(group.name)}</strong>
-          <span class="group-tag">${leader}</span>
-          <span class="group-tag">成员 ${group.memberCount} · 客服 ${group.agentCount}</span>
-          <span class="group-tag ${group.active ? "" : "warn"}">${group.active ? "启用" : "已停用"}</span>
-        </div>
-        <div class="group-plan">
-          <div class="group-plan-head">
-            <strong>套餐与期限</strong>
-            ${planBadge}
-            ${planSummary}
+      <article class="group-card" data-group-id="${group.id}">
+        <header class="group-card-head">
+          <div class="group-card-title">
+            <strong>${escapeHtml(group.name)}</strong>
+            <span class="group-tag ${group.active ? "ok" : "warn"}">${group.active ? "启用" : "已停用"}</span>
           </div>
           ${canManage ? `
-          <div class="group-plan-controls">
-            <label>档位
+          <div class="group-card-actions">
+            <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
+            <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
+          </div>` : ""}
+        </header>
+        <p class="group-card-meta">管理员 ${leaderText} · 成员 ${group.memberCount} · 客服 ${group.agentCount}</p>
+
+        <section class="group-section">
+          <h4 class="group-section-title">套餐与期限 ${planBadge}</h4>
+          <p class="group-hint">${planNote}</p>
+          ${canManage ? `
+          <div class="group-field-row">
+            <label class="group-field">档位
               <select data-group-plan-tier>
                 <option value="">未开通</option>
                 ${planTierOptions}
               </select>
             </label>
-            <label>到期
+            <label class="group-field">到期
               <input type="date" data-group-plan-date value="${plan.expiresAt ? escapeHtml(String(plan.expiresAt).slice(0, 10)) : ""}">
             </label>
-            <button class="ghost" type="button" data-group-action="save-plan">保存套餐</button>
-            <button class="ghost" type="button" data-group-action="renew-plan">续 1 个月</button>
+            <div class="group-field-actions">
+              <button class="ghost" type="button" data-group-action="save-plan">保存套餐</button>
+              <button class="ghost" type="button" data-group-action="renew-plan">续 1 个月</button>
+            </div>
           </div>` : ""}
-        </div>
+        </section>
+
         ${canManage ? `
-        <div class="group-leader">
-          <label>
-            指定管理员
-            <select data-group-leader>
-              <option value="">（不设管理员）</option>
-              ${leaderOptions(group)}
-            </select>
-          </label>
-          <button class="ghost" type="button" data-group-action="set-leader">设为管理员</button>
-          <span class="channel-note">直接把人提成管理员，不用发邀请码；原管理员自动降为客服。</span>
-        </div>` : ""}
-        ${canManage || isAdminUser() ? groupAccountsHtml(group, canManage) : ""}
-        <div class="group-assign">
-          <label class="checkline">
+        <section class="group-section">
+          <h4 class="group-section-title">管理员</h4>
+          <div class="group-field-row">
+            <label class="group-field grow">指定管理员
+              <select data-group-leader>
+                <option value="">（不设管理员）</option>
+                ${leaderOptions(group)}
+              </select>
+            </label>
+            <div class="group-field-actions">
+              <button class="ghost" type="button" data-group-action="set-leader">设为管理员</button>
+            </div>
+          </div>
+          <p class="group-hint">直接把人提成管理员，不用发邀请码；原管理员自动降为客服。</p>
+        </section>` : ""}
+
+        ${canManage || isAdminUser() ? `
+        <section class="group-section">
+          <h4 class="group-section-title">本组接单号</h4>
+          ${groupAccountsHtml(group, canManage)}
+        </section>` : ""}
+
+        <section class="group-section">
+          <h4 class="group-section-title">接待规则</h4>
+          <label class="checkline group-checkline">
             <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}${canManage ? " disabled" : ""}>
-            新客户会话自动分配给本组客服
+            <span>新客户会话自动分配给本组客服</span>
           </label>
-          <label>
-            策略
-            <select data-group-field="strategy"${canManage ? " disabled" : ""}>
-              <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
-              <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
-            </select>
-          </label>
-          <label>
-            每人上限
-            <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}"${canManage ? " disabled" : ""}>
-          </label>
-          ${canManage
-            ? `<span class="channel-note">组内接待规则由本组组长设置，超级管理员只读。</span>`
-            : `<button class="ghost" type="button" data-group-action="save-assignment">保存分配规则</button>`}
-          ${canManage ? `
-            <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
-            <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
-            <button class="ghost" type="button" data-group-action="toggle">${group.active ? "停用分组" : "启用分组"}</button>
-            <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
-          ` : ""}
-        </div>
-        <div class="group-invite"${generatedInvite ? "" : " hidden"}>${generatedInvite ? inviteBoxHtml(generatedInvite) : ""}</div>
-      </div>`;
+          <div class="group-field-row">
+            <label class="group-field">分配策略
+              <select data-group-field="strategy"${canManage ? " disabled" : ""}>
+                <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
+                <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
+              </select>
+            </label>
+            <label class="group-field narrow">每人上限
+              <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}"${canManage ? " disabled" : ""}>
+            </label>
+            ${canManage ? "" : `<div class="group-field-actions">
+              <button class="ghost" type="button" data-group-action="save-assignment">保存规则</button>
+            </div>`}
+          </div>
+          <p class="group-hint">${assignHint}</p>
+        </section>
+
+        ${canManage ? `
+        <section class="group-section">
+          <h4 class="group-section-title">邀请码</h4>
+          <div class="group-field-row">
+            <div class="group-field-actions">
+              <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
+              <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
+            </div>
+          </div>
+          <div class="group-invite"${generatedInvite ? "" : " hidden"}>${generatedInvite ? inviteBoxHtml(generatedInvite) : ""}</div>
+        </section>` : ""}
+      </article>`;
   }).join("");
 }
 
@@ -5376,13 +5800,19 @@ async function openTeamModal() {
   $("#teamModal").hidden = false;
   $("#teamOpenGroups").hidden = isSuperAdminUser();
   $("#teamAutoBlock").hidden = !isSuperAdminUser() && !state.me?.groupId;
+  $("#teamAutoTitle").textContent = isSuperAdminUser() ? "平台默认自动分配" : "本组接待规则";
   $("#teamAutoScope").hidden = !isSuperAdminUser();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
   if (adminOption) adminOption.disabled = !isSuperAdminUser();
   renderTeamPlan();
-  await Promise.all([loadTeamUsers(), loadAssignmentSettings()]);
+  await Promise.all([
+    loadTeamUsers(),
+    loadAssignmentSettings(),
+    (state.groups || []).length ? Promise.resolve() : loadGroups()
+  ]);
+  renderTeamUsers();
 }
 
 async function loadAssignmentSettings() {
@@ -5402,7 +5832,7 @@ function renderAssignmentSettings(settings) {
   state.assignment = settings || state.assignment;
   $("#autoAssignEnabled").checked = Boolean(state.assignment.enabled);
   $("#autoAssignStrategy").value = state.assignment.strategy || "least_active";
-  $("#autoAssignMax").value = Number(state.assignment.maxActive || 1);
+  $("#autoAssignMax").value = Number(state.assignment.maxActive ?? 1);
 }
 
 function assignmentScopeGroupId() {
@@ -5424,7 +5854,7 @@ async function saveAssignmentSettings(event) {
       body: {
         enabled: $("#autoAssignEnabled").checked,
         strategy: $("#autoAssignStrategy").value,
-        maxActive: Number($("#autoAssignMax").value) || 1
+        maxActive: Number($("#autoAssignMax").value) || 0
       }
     });
     renderAssignmentSettings(data.assignment);
@@ -5447,9 +5877,35 @@ async function loadTeamUsers() {
   }
 }
 
+// 客服的接待上限：分组自己的规则优先，没配就回落到全局设置
+function userCapacity(user) {
+  // 服务端下发的 capacity 就是派单时真正拦截的上限，优先用它
+  if (user?.capacity !== undefined && user?.capacity !== null) return Number(user.capacity) || 0;
+  const groupId = user?.groupId ? Number(user.groupId) : null;
+  const group = groupId ? (state.groups || []).find(item => Number(item.id) === groupId) : null;
+  // 0 = 还没拿到规则，调用方只显示占用、不做拦截
+  return Number(group?.assignment?.maxActive) || Number(state.assignment?.maxActive) || 0;
+}
+
+function renderTeamSummary() {
+  const el = $("#teamSummary");
+  if (!el) return;
+  const members = state.teamUsers || [];
+  const agents = members.filter(user => user.active && ["agent", "admin"].includes(user.role));
+  const busy = agents.reduce((sum, user) => sum + Number(user.activeConversationCount || 0), 0);
+  const caps = agents.map(userCapacity);
+  const cap = caps.every(Boolean) ? caps.reduce((sum, item) => sum + item, 0) : 0;
+  const idle = agents.filter((user, index) => !caps[index] || Number(user.activeConversationCount || 0) < caps[index]).length;
+  const unassigned = state.counts?.unassigned ?? 0;
+  el.textContent = agents.length
+    ? `可接待 ${agents.length} 人 · 接待中 ${cap ? `${busy}/${cap}` : busy}${cap ? "" : "（不限）"} · 空闲 ${idle} 人 · 未分配会话 ${unassigned}`
+    : `还没有可接待的客服 · 未分配会话 ${unassigned}`;
+}
+
 function renderTeamUsers() {
   const list = $("#teamList");
   list.replaceChildren();
+  renderTeamSummary();
 
   for (const user of state.teamUsers) {
     const row = document.createElement("div");
@@ -5467,6 +5923,17 @@ function renderTeamUsers() {
     const username = document.createElement("span");
     username.textContent = "@" + user.username + " · " + roleLabel(user.role) + (user.active ? "" : " · 已停用");
     info.append(name, username);
+    if (user.active && ["agent", "admin"].includes(user.role)) {
+      const cap = userCapacity(user);
+      const load = Number(user.activeConversationCount || 0);
+      const full = cap > 0 && load >= cap;
+      const badge = document.createElement("span");
+      badge.className = "team-load" + (full ? " full" : load ? "" : " idle");
+      badge.textContent = full
+        ? `已满 ${load}/${cap}`
+        : `${load ? "接待中" : "空闲"} ${load}${cap > 0 ? `/${cap}` : " · 不限"}`;
+      info.append(badge);
+    }
 
     const controls = document.createElement("div");
     controls.className = "team-controls";
@@ -6418,6 +6885,7 @@ async function loadLeaderChannels() {
     leaderChannelPollTimer = null;
     if (document.hidden) return;
     if (!accounts.some(account => account.status?.loginInProgress)) return;
+    if (accounts.some(account => account.status?.passwordRequired)) return;
     leaderChannelPollTimer = setTimeout(() => {
       loadLeaderChannels().catch(() => {});
     }, 3000);
@@ -6432,6 +6900,8 @@ function scheduleAdminChannelPoll() {
   if (document.hidden) return;
   const accounts = state.admin.diagnostics?.accounts || [];
   if (!accounts.some(account => account.status?.loginInProgress)) return;
+  // 等用户输入两步验证密码时不要再轮询，否则输入框会被重渲染清空
+  if (accounts.some(account => account.status?.passwordRequired)) return;
   adminChannelPollTimer = setTimeout(() => {
     loadAdminChannels().catch(() => {});
   }, 3000);
@@ -6451,6 +6921,9 @@ function accountStatusLabel(account) {
   if (account.channel === "facebook" && status.loginRequired) return "未上传登录状态";
   return account.channel === "telegram_bot" ? "未启动" : "未登录";
 }
+
+// 两步验证密码输入框会被轮询重渲染冲掉，先记住用户已经敲进去的内容
+const pendingAccountPasswords = new Map();
 
 function renderAccountCards(container, accounts, overview, emptyText) {
   if (!container) return;
@@ -6507,6 +6980,12 @@ function renderAccountCards(container, accounts, overview, emptyText) {
         <input type="password" name="password" autocomplete="current-password" required></label>
         <div class="channel-actions"><button class="primary" type="submit">提交密码</button></div>`;
       row.appendChild(form);
+      const input = form.querySelector('input[name="password"]');
+      const saved = pendingAccountPasswords.get(String(account.id));
+      if (saved) input.value = saved;
+      input.addEventListener("input", () => {
+        pendingAccountPasswords.set(String(account.id), input.value);
+      });
     }
     if (account.channel === "facebook" && account.available) {
       const upload = document.createElement("label");
@@ -6558,7 +7037,8 @@ function channelSummaryCards(accounts) {
   const groups = [
     { key: "telegram_bot", label: "Telegram Bot" },
     { key: "telegram_user", label: "飞机号" },
-    { key: "whatsapp_web", label: "WhatsApp 个人号" }
+    { key: "whatsapp_web", label: "WhatsApp 个人号" },
+    { key: "facebook", label: "Facebook 号" }
   ];
   return groups.map(group => {
     const list = accounts.filter(account => account.channel === group.key);
@@ -6778,7 +7258,10 @@ async function adminUploadChannelSession(accountId, file) {
 
 function openPasteSession(accountId, channelLabel) {
   state.pasteSessionAccount = accountId;
-  $("#pasteSessionHint").textContent = `在你自己电脑的 Chrome 里登录 ${channelLabel} 网页版，用 Cookie-Editor 导出 JSON 后粘贴到这里。`;
+  $("#pasteSessionHint").textContent =
+    `在你自己电脑的 Chrome 里登录 ${channelLabel} 网页版，用 Cookie-Editor 导出 JSON 后粘贴到这里。` +
+    "导出后别再点退出登录，也别在别的设备上重复登录同一个号（会把这边踢下线）；" +
+    "服务器在新加坡，导出时用香港/新加坡的线路最稳，国内直连的 cookie 容易触发异地验证。";
   $("#pasteSessionText").value = "";
   $("#pasteSessionError").hidden = true;
   $("#pasteSessionModal").hidden = false;
@@ -6821,6 +7304,7 @@ async function submitPastedSession() {
 async function adminSubmitAccountPassword(accountId, password) {
   try {
     await api(`/api/accounts/${accountId}/password`, { method: "POST", body: { password } });
+    pendingAccountPasswords.delete(String(accountId));
     showToast("两步验证密码已提交", "success");
     await loadAdminChannels();
   } catch (error) {
@@ -7028,6 +7512,25 @@ function statusLabel(status) {
   return { open: "待处理", pending: "跟进中", closed: "已关闭" }[status] || status;
 }
 
+async function retryMessage(messageId, element) {
+  if (!messageId || element?.dataset.busy === "1") return;
+  if (element) {
+    element.dataset.busy = "1";
+    element.textContent = "…";
+  }
+  try {
+    const data = await api(`/api/messages/${messageId}/retry`, { method: "POST" });
+    upsertMessage(data.message);
+    if (state.activeId) renderMessages();
+    showToast("已重发", "success");
+  } catch (error) {
+    if (element) element.textContent = "!";
+    showToast(error.message, "error");
+  } finally {
+    if (element) delete element.dataset.busy;
+  }
+}
+
 function deliveryStatusLabel(status) {
   return {
     sending: "发送中",
@@ -7213,7 +7716,34 @@ function bindEvents() {
     updateConversation({ assigneeId: next });
   });
 
+  $("#assigneeQuickBtn").addEventListener("click", () => {
+    if (!state.active) return;
+    const conversationGroup = state.active.groupId ? Number(state.active.groupId) : null;
+    const candidates = (state.users || [])
+      .filter(user => user.active !== false)
+      .filter(user => !["viewer", "super_admin"].includes(user.role))
+      .filter(user => (user.groupId ? Number(user.groupId) : null) === conversationGroup)
+      .filter(user => !userCapacity(user) || Number(user.activeConversationCount || 0) < userCapacity(user))
+      .sort((a, b) => Number(a.activeConversationCount || 0) - Number(b.activeConversationCount || 0));
+    if (!candidates.length) {
+      showToast("本组客服都满了，先关闭一些会话再派", "error");
+      return;
+    }
+    updateConversation({ assigneeId: candidates[0].id });
+    showToast(`已派给 ${candidates[0].displayName}`, "success");
+  });
+
   $("#loadMoreBtn").addEventListener("click", loadMoreMessages);
+  // 用户滚上去看历史就别再自动贴底了
+  $("#messageList").addEventListener("scroll", () => {
+    const list = $("#messageList");
+    // 自己贴底触发的 scroll 不算用户上滚，否则内容一长高就会被误判成"用户在看历史"
+    if (Math.abs(list.scrollTop - lastPinnedTop) <= 8) return;
+    chatPinnedToBottom = isNearBottom();
+    syncJumpLatest();
+  }, { passive: true });
+  window.addEventListener("resize", () => keepChatPinned());
+  $("#jumpLatestBtn").addEventListener("click", () => pinChatToBottom());
   $("#messageList").addEventListener("click", event => {
     const button = event.target.closest("[data-message-action='delete']");
     if (!button) return;
@@ -7222,11 +7752,6 @@ function bindEvents() {
 
   $("#markUnreadBtn").addEventListener("click", markConversationUnread);
   $("#deleteConversationBtn").addEventListener("click", deleteActiveConversation);
-  $("#customerBtn").addEventListener("click", () => {
-    const panel = $("#customerPanel");
-    panel.hidden = !panel.hidden;
-    if (!panel.hidden) renderCustomerPanel();
-  });
   $("#customerClose").addEventListener("click", () => { $("#customerPanel").hidden = true; });
   $("#tagForm").addEventListener("submit", event => {
     event.preventDefault();
@@ -7261,6 +7786,7 @@ function bindEvents() {
   input.addEventListener("input", () => {
     updateCharCount();
     autoResize(input);
+    scheduleDraftSave();
   });
   input.addEventListener("compositionstart", () => { state.composing = true; });
   input.addEventListener("compositionend", () => { state.composing = false; });

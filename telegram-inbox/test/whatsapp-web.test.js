@@ -315,6 +315,11 @@ test("WhatsApp Web media upload is stored and served", async () => {
       "SELECT * FROM conversations WHERE telegram_chat_id = ?"
     ).get("waweb:8613800000000@s.whatsapp.net");
 
+    // 会话归谁谁才能回话：先分配给管理员自己
+    ctx.db.prepare(
+      "UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'admin') WHERE id = ?"
+    ).run(conversation.id);
+
     const app = createApp({
       db: ctx.db,
       config: {

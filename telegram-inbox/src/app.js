@@ -105,7 +105,7 @@ const { getGroupPlan, agentLimitFor, viewerLimitFor, describePlan } = require(".
 const { duplicateReport } = require("./duplicates");
 const { createSiteService } = require("./site");
 
-const VERSION = "0.1.0";
+const VERSION = require("../package.json").version;
 
 function isGroupAdminUser(user) {
   return Boolean(user) && user.role === "admin";
@@ -455,6 +455,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return conversation;
     }
     return null;
+  }
+
+  // 会话归谁谁才能回话：组长、超管都不例外，要回话先分配给自己或对应客服
+  function replyBlockedReason(conversation, user) {
+    if (!conversation) return "会话不存在";
+    if (conversation.assignee_id === user?.id) return null;
+    if (!conversation.assignee_id) return "该会话还没有分配给客服，请先分配再回复";
+    const who = conversation.assignee_display_name || conversation.assignee_username || "其他客服";
+    return `该会话已分配给 ${who}，只有对方可以回复`;
   }
 
   function channelServiceFor(conversation) {
@@ -871,7 +880,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 400, "分组 ID 不合法");
     if (!groupAccessible(req, id)) return jsonError(res, 403, "只能查看本组的分配规则");
-    res.json({ assignment: readGroupAssignment(db, id) });
+    res.json({ assignment: readGroupAssignment(db, id, config) });
   });
 
   app.put("/api/groups/:id/assignment", requireAdmin, (req, res) => {
@@ -943,7 +952,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
        ${where.length ? "WHERE " + where.join(" AND ") : ""}
        ORDER BY u.active DESC, u.role DESC, u.display_name ASC`
     ).all(...params);
-    res.json({ users: rows.map(toPublicUser) });
+    // capacity：这个客服按当前规则还能同时接待几个，前端派单下拉用它判断"已满"
+    res.json({
+      users: rows.map(row => ({ ...toPublicUser(row), capacity: capacityLimitFor(db, config, row) }))
+    });
   });
 
   app.post("/api/users", requireAdmin, (req, res) => {
@@ -1196,7 +1208,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const settings = saveSettings(db, {
       enabled: Boolean(body.enabled),
       strategy: String(body.strategy || "least_active"),
-      maxActive: Number(body.maxActive) || 0
+      maxActive: body.maxActive === undefined || body.maxActive === "" ? 1 : Number(body.maxActive)
     });
     audit(db, req.user.id, "assignment.settings_updated", "settings", "assignment", JSON.stringify(settings));
     res.json({ assignment: settings });
@@ -2124,6 +2136,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const conversation = accessibleConversation(req, id);
     if (!conversation) return jsonError(res, 404, "会话不存在");
+    const blocked = replyBlockedReason(conversation, req.user);
+    if (blocked) return jsonError(res, 403, blocked);
 
     const text = String(req.body?.text || "").trim();
     if (!text) return jsonError(res, 400, "消息不能为空");
@@ -2143,12 +2157,45 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       res.status(201).json(result);
     } catch (error) {
       logger?.warn(`发送 ${channel} 消息失败`, error.message);
+      // Facebook 掉线/页面没加载出来：先把消息存下来，账号恢复后自动补发，别让客服白打
+      const queueable = channel === "facebook" && conversation.account_id
+        && ["NOT_CONFIGURED", "SEND_FAILED", "INVALID_INPUT"].includes(error.code || "");
+      if (queueable) {
+        try {
+          const queued = await accounts.queueOutbound(conversation, text, req.user, { targetLanguage }, error.message);
+          return res.status(202).json({ ...queued, queued: true, error: error.message });
+        } catch (queueError) {
+          logger?.warn("保存待发消息失败", queueError.message);
+        }
+      }
       const status = error.code === "NOT_CONFIGURED" ? 503
         : error.code === "TRANSLATION_NOT_CONFIGURED" ? 400
           : error.code === "INVALID_LANGUAGE" ? 400
             : error.code === "INVALID_INPUT" ? 400
               : 502;
       return jsonError(res, status, error.message || "发送消息失败");
+    }
+  }));
+
+  app.post("/api/messages/:id/retry", requireAuth, asyncRoute(async (req, res) => {
+    const messageId = parseId(req.params.id);
+    const message = messageId ? getMessageById(db, messageId) : null;
+    if (!message) return jsonError(res, 404, "消息不存在");
+    const conversation = accessibleConversation(req, message.conversation_id);
+    if (!conversation) return jsonError(res, 404, "消息不存在");
+    if (message.deleted_at) return jsonError(res, 409, "消息已经删除");
+    if (message.delivery_status === "sent") return res.json({ message: toPublicMessage(message) });
+    const blocked = replyBlockedReason(conversation, req.user);
+    if (blocked) return jsonError(res, 403, blocked);
+    try {
+      const result = conversation.account_id
+        ? await accounts.retryOutbound(conversation, messageId)
+        : await sendConversationReply(conversation, message.body, req.user, {});
+      res.json(result);
+    } catch (error) {
+      logger?.warn("重发消息失败", error.message);
+      const status = error.code === "NOT_CONFIGURED" ? 503 : error.code === "INVALID_INPUT" ? 400 : 502;
+      return jsonError(res, status, error.message || "重发失败");
     }
   }));
 
@@ -2230,6 +2277,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const conversation = accessibleConversation(req, id);
     if (!conversation) return jsonError(res, 404, "会话不存在");
+    const blocked = replyBlockedReason(conversation, req.user);
+    if (blocked) return jsonError(res, 403, blocked);
 
     const channel = conversation.channel || "telegram";
     if (!conversation.account_id && !["telegram", "telegram_user", "whatsapp_web"].includes(channel)) {
@@ -2327,7 +2376,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
         }
         const capacityLimit = capacityLimitFor(db, config, assignee);
-        if (agentCapacity(db, assignee.id, [id]) >= capacityLimit) {
+        if (capacityLimit > 0 && agentCapacity(db, assignee.id, [id]) >= capacityLimit) {
           return capacityError(res, assignee, capacityLimit);
         }
         // 组内安排归组长：客服只能接本组的会话，指派不再顺带改会话归属组。
@@ -2682,6 +2731,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       nowIso(),
       id
     );
+    // 提前在浏览器里打开这个会话，真正回复时不用再等整页加载
+    accounts.warm?.(conversation);
     broadcaster?.broadcast({
       type: "conversation.read",
       conversationId: id,
@@ -2829,7 +2880,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const version = String(Math.round(fs.statSync(path.join(config.root, "public", "app.js")).mtimeMs));
     const styleVersion = String(Math.round(fs.statSync(stylePath).mtimeMs));
     const screenStyleVersion = String(Math.round(fs.statSync(screenStylePath).mtimeMs));
-    const cacheKey = `${version}:${styleVersion}:${screenStyleVersion}`;
+    const shellVersion = String(Math.round(fs.statSync(appShellPath).mtimeMs));
+    const cacheKey = `${version}:${styleVersion}:${screenStyleVersion}:${shellVersion}`;
     if (appShellCache?.key === cacheKey) return appShellCache.html;
     // 样式内联进 HTML：跨境链路偶发丢单个静态请求，样式表掉了整页就没有排版
     const css = fs.readFileSync(stylePath, "utf8");
