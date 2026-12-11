@@ -5832,6 +5832,9 @@ async function copyInviteCode(code) {
 function openHelpModal() {
   $("#helpLeader").hidden = !isAdminUser();
   $("#helpSuper").hidden = !isSuperAdminUser();
+  $("#helpAgent").open = !isAdminUser();
+  $("#helpLeader").open = isAdminUser() && !isSuperAdminUser();
+  $("#helpSuper").open = isSuperAdminUser();
   $("#helpModal").hidden = false;
   $("#helpModal").scrollTop = 0;
 }
@@ -6213,7 +6216,9 @@ function buildAdminFold(panelKey, node, index) {
   body.className = "admin-fold-body";
 
   const h4 = node.querySelector("h4");
-  const p = h4?.nextElementSibling?.tagName === "P" ? h4.nextElementSibling : null;
+  // 只把纯文字说明收进折叠头；带 <code>/<a>/按钮的段落留在正文里，否则里面的元素会一起丢掉
+  const descNode = h4?.nextElementSibling;
+  const p = descNode?.tagName === "P" && !descNode.children.length ? descNode : null;
   title.textContent = h4?.textContent.trim() || node.textContent.trim().slice(0, 24) || "更多";
   if (p) desc.textContent = p.textContent.trim();
   h4?.remove();

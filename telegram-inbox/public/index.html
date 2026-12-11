@@ -1632,8 +1632,9 @@
 
           <div class="admin-block">
             <h4>管理员 IP 白名单</h4>
-            <p class="channel-note">留空表示不限制。支持 IPv4、IPv6 和 CIDR，每行一个或用逗号分隔。当前 IP：<code id="adminCurrentIp">—</code></p>
+            <p class="channel-note">留空表示不限制。支持 IPv4、IPv6 和 CIDR，每行一个或用逗号分隔。</p>
             <textarea id="adminIpAllowlist" rows="4" placeholder="例如：&#10;127.0.0.1&#10;10.0.0.0/8"></textarea>
+            <p class="channel-note">当前 IP：<code id="adminCurrentIp">—</code></p>
             <div class="admin-actions">
               <button id="adminIpSave" class="primary" type="button">保存白名单</button>
             </div>
@@ -1684,8 +1685,9 @@
         <button id="helpClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <section id="helpAgent" class="help-section">
-        <h4>客服说明</h4>
+      <details id="helpAgent" class="help-section">
+        <summary class="help-section-head">客服说明</summary>
+        <div class="help-section-body">
         <ul>
           <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
           <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
@@ -1695,10 +1697,12 @@
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
         </ul>
         <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
-      </section>
+      </div>
+      </details>
 
-      <section id="helpLeader" class="help-section" hidden>
-        <h4>管理员说明</h4>
+      <details id="helpLeader" class="help-section" hidden>
+        <summary class="help-section-head">管理员说明</summary>
+        <div class="help-section-body">
         <ul>
           <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
           <li><b>顶栏「团队」</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
@@ -1707,10 +1711,12 @@
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
         <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时把状态改成「已关闭」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
-      </section>
+      </div>
+      </details>
 
-      <section id="helpSuper" class="help-section" hidden>
-        <h4>超级管理员说明</h4>
+      <details id="helpSuper" class="help-section" hidden>
+        <summary class="help-section-head">超级管理员说明</summary>
+        <div class="help-section-body">
         <ul>
           <li><b>上号</b>（顶栏）：由各小组组长负责，组长只能上本组的号；超级管理员一般不需要上号，必要时可兜底并调整归属分组。</li>
           <li><b>渠道配置</b>：在「管理 → 账号与渠道 → 渠道配置」里填 WhatsApp Cloud API、翻译、AI 等密钥。</li>
@@ -1719,7 +1725,8 @@
           <li><b>管理</b>：左侧六项——运行概览、账号与渠道、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证），外加「平台信息」。</li>
           <li><b>组内安排</b>：谁接哪个客户、自动分配规则、每人上限都归组长，你这边只读。有分组的会话里「客服」只显示当前是谁，改不了（后端也会拒绝）；没有分组的会话由你兜底安排。</li>
         </ul>
-      </section>
+      </div>
+      </details>
     </div>
   </div>
 

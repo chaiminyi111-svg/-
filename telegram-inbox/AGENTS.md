@@ -471,3 +471,15 @@ if (state === "ok") return true;                                          // 明
 每个分组是一张 `.group-card`：头部是分组名 + 状态 + 套餐徽标，下面一行 `group-card-meta` 汇总管理员/成员/客服/接单号数量，再往下是 5 个 `<details class="group-section" data-section="...">`：plan / leader / accounts / assignment / invite，默认收起，标题右侧 `group-section-badge` 直接显示该段现状（如「4 客服 · 5 统计员 · 剩 114 天」「还没绑号」）。
 展开状态在重新渲染时按 `分组id:段落名` 还原；生成邀请码会把 invite 段顶开（`state.openInviteGroups`）。顶部有「全部展开/全部收起」，新建分组表单也收进了 `#createGroupBox`。
 `handleGroupAction()` 用 `card.querySelector()` 读字段，折叠着也能读到值，不用先展开。
+
+### 管理弹窗折叠头（admin-fold）与复选框行（2026-12-19）
+
+`initAdminFolds()` 把每个 `.admin-panel` 顶层的 `.admin-toolbar` / `.admin-block` / `FORM>h4` 收进 `<details class="admin-fold">`，`buildAdminFold()` 会把 `h4` 和紧跟的那个 `<p>` 提成折叠头标题 + 说明，并从正文里删掉。
+**只有纯文字段落才会被提走**（`!descNode.children.length`）：段落里带 `<code>`/`<a>`/按钮时必须另起一段，否则里面的元素连同 id 一起消失。安全页的「当前 IP」就踩过这个坑——`#adminCurrentIp` 被删掉，`renderAdminSecurity()` 每次 `textContent` 都抛 `Cannot set properties of null`，界面只剩一条红色 toast。
+折叠头箭头在左侧（`.admin-fold-chevron { order: -1 }`），与 `channel-section` / `group-section` 一致。
+
+`.checkline`（复选框 + 说明文字）统一用 flex 单行布局，和 `.group-checkline` 共用一条规则。`.channel-form` 是 grid 容器，没有这条规则时复选框会被拉伸成整行宽、文字变成独立一行。
+
+### 使用说明（helpModal）
+
+三段改成 `<details class="help-section">`：helpAgent / helpLeader / helpSuper，标题在 `summary.help-section-head`。`renderHelp()` 仍按角色设 `hidden`，同时把当前角色那一段 `open = true`，其余收起。

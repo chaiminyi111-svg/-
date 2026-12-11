@@ -61,3 +61,29 @@ test("分组与套餐按段落折叠，字段和按钮都还在", () => {
   assert.match(html, /id="groupsExpandAll"/);
   assert.match(html, /id="groupsCollapseAll"/);
 });
+
+test("使用说明按角色折叠，默认只展开当前角色那一段", () => {
+  const sections = [...html.matchAll(/<details id="(help[A-Za-z]+)" class="help-section"/g)].map(m => m[1]);
+  assert.deepEqual(sections, ["helpAgent", "helpLeader", "helpSuper"]);
+  for (const id of sections) {
+    const start = html.indexOf(`<details id="${id}"`);
+    const body = html.slice(start, html.indexOf("</details>", start));
+    assert.ok(body.includes('class="help-section-head"'), `${id} 缺少折叠标题`);
+    assert.ok(!body.includes("<h4>"), `${id} 里残留 h4，标题已经挪到 summary`);
+  }
+  assert.match(app, /\$\("#helpSuper"\)\.open = isSuperAdminUser\(\);/);
+});
+
+test("管理弹窗折叠头只吃纯文字说明，带元素的段落留在正文", () => {
+  assert.match(app, /const p = descNode\?\.tagName === "P" && !descNode\.children\.length \? descNode : null;/);
+  // 当前 IP 必须独立成段，否则会被折叠头当说明吃掉，安全页每次都报 null
+  const ipBlock = html.slice(html.indexOf('id="adminIpAllowlist"'), html.indexOf('id="adminIpSave"'));
+  assert.ok(ipBlock.includes('id="adminCurrentIp"'), "当前 IP 应排在白名单输入框之后");
+  assert.match(app, /\$\("#adminCurrentIp"\)\.textContent = security\.currentIp/);
+});
+
+test("复选框行用统一布局，不会被拉满整行", () => {
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+  assert.match(css, /\.checkline,\s*\n\.group-checkline \{/);
+  assert.match(css, /\.checkline input\[type="checkbox"\],\s*\n\.group-checkline input \{/);
+});
