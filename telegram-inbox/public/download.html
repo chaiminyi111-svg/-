@@ -226,7 +226,13 @@
       .window-body { grid-template-columns: 120px 1fr; }
       .install { padding: 20px; }
     }
-  </style>
+  
+  .split-hint { margin-top: 14px; font-size: 13px; color: var(--muted, #7a6a5f); }
+  .split-hint summary { cursor: pointer; color: #c2410c; }
+  .split-hint p { margin: 8px 0 0; line-height: 1.7; }
+  .split-links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .split-links a { color: #c2410c; text-decoration: none; border-bottom: 1px dashed currentColor; }
+</style>
 </head>
 <body>
   <header class="wrap">
@@ -258,6 +264,16 @@
           <span id="sizeText">安装包读取中</span>
           <span>解压即用 · 免安装</span>
         </div>
+        <details class="split-hint">
+          <summary>下载老是中断？用分卷下载</summary>
+          <p>大文件走国际线路容易断，可以分成 3 个约 50 MB 的分卷下载，下完放进同一个文件夹，双击 <b>merge-and-unzip.bat</b> 会自动合并、校验并解压。</p>
+          <p class="split-links">
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part1">分卷 1</a>
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part2">分卷 2</a>
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part3">分卷 3</a>
+            <a href="/downloads/parts/merge-and-unzip.bat">合并解压脚本</a>
+          </p>
+        </details>
       </div>
 
       <div class="preview" aria-hidden="true">

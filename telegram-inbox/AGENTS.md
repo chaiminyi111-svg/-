@@ -450,3 +450,8 @@ if (state === "ok") return true;                                          // 明
 ### CSP 与下载页脚本（2026-12-11）
 
 `src/app.js` 下发的 CSP 是 `script-src 'self'`，**页面里不能写内联 `<script>`**，会被浏览器直接拦掉、且不报错到页面上（表现为下载页一直停在"正在读取安装包信息…"）。下载页取版本号的逻辑因此移到 `public/download.js`，`test/csp.test.js` 会扫描 `public/*.html` 防止再写回去。
+
+### 安装包下载链路（2026-12-11）
+
+线上 nginx（`/etc/nginx/sites-available/telegram-inbox`）有 `location ^~ /downloads/`，直接 `root /opt/-/telegram-inbox/public` 发文件，`send_timeout 3600s`、`sendfile on`，并开了 HTTP/2。不要删这段：走 node 转发时默认 60s `send_timeout` 会把慢速国际线路的下载掐断（曾出现 Chrome 只收到 2.4 MB 就断）。
+分卷兜底：`build-win.sh` 每次发版会重新生成 `public/downloads/parts/`（3 个约 50 MB 的分卷 + `merge-and-unzip.bat`，脚本里带 sha256 校验后自动解压）。下载页折叠区「下载老是中断？用分卷下载」指向它们。
