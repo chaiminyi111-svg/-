@@ -1891,11 +1891,26 @@ function renderChatHeader() {
   markUnreadBtn.disabled = unread > 0;
   markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
   $("#deleteConversationBtn").hidden = !isSuperAdminUser();
-  $("#statusSelect").value = conversation.status;
+  renderConversationStatus(conversation);
   renderAssigneeOptions(conversation);
   renderReplyLanguageOptions(conversation);
   renderTelegramState();
   renderCustomerPanel();
+}
+
+function renderConversationStatus(conversation) {
+  const closed = conversation.status === "closed";
+  const pending = conversation.status === "pending";
+  const button = $("#conversationStatusBtn");
+  button.classList.toggle("is-active", closed);
+  button.textContent = closed ? "重新打开" : "关闭会话";
+  button.title = closed
+    ? "重新打开后回到待处理，会重新占用接单名额"
+    : "关闭后不占接单名额，统计里记为已解决；客户再来消息不会自动打开";
+  const badge = $("#chatStatusState");
+  badge.hidden = !(closed || pending);
+  badge.className = "chat-status-state " + (closed ? "closed" : "pending");
+  badge.textContent = closed ? "已关闭" : "跟进中";
 }
 
 function renderReplyLanguageOptions(conversation) {
@@ -2084,12 +2099,12 @@ function renderTelegramState() {
     hint.textContent = lock
       ? "只有被指定的客服可以回复"
       : canAttach
-        ? "Enter 发送 · Shift + Enter 换行 · 可直接粘贴图片"
+        ? "Enter 发送 · Shift + Enter 换行 · 可粘贴或拖入文件"
         : "Enter 发送 · Shift + Enter 换行";
   }
 }
 
-async function updateConversation(payload) {
+async function updateConversation(payload, successMessage = "会话已更新") {
   if (!state.active) return;
   try {
     const data = await api(`/api/conversations/${state.active.id}`, {
@@ -2103,7 +2118,7 @@ async function updateConversation(payload) {
     scheduleSidebarStats();
     scheduleRefresh();
     scheduleUsersRefresh();
-    showToast("会话已更新", "success");
+    showToast(successMessage, "success");
   } catch (error) {
     showToast(error.message, "error");
     renderChatHeader();
@@ -7601,19 +7616,27 @@ function autoResize(element) {
   element.style.height = Math.min(element.scrollHeight, 150) + "px";
 }
 
-function clipboardImageFile(event) {
+function clipboardFile(event) {
   const data = event.clipboardData;
   if (!data) return null;
   for (const item of Array.from(data.items || [])) {
-    if (item.kind !== "file" || !String(item.type || "").startsWith("image/")) continue;
+    if (item.kind !== "file") continue;
     const file = item.getAsFile();
     if (file) return file;
   }
-  return Array.from(data.files || []).find(file => String(file.type || "").startsWith("image/")) || null;
+  return Array.from(data.files || [])[0] || null;
 }
 
-function handlePastedImage(event) {
-  const file = clipboardImageFile(event);
+function pastedFileName(file) {
+  if (file.name) return file.name;
+  const mimeType = String(file.type || "");
+  const ext = (mimeType.split("/")[1] || "bin").replace("jpeg", "jpg").replace(/\+.*$/, "");
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  return `${mimeType.startsWith("image/") ? "粘贴图片" : "粘贴文件"}-${stamp}.${ext}`;
+}
+
+function handlePastedFile(event) {
+  const file = clipboardFile(event);
   if (!file) return;
   const target = event.target;
   if (target instanceof HTMLElement) {
@@ -7621,13 +7644,61 @@ function handlePastedImage(event) {
     if (target.closest("input, textarea") && target.id !== "messageInput") return;
   }
   if (!state.active) {
-    showToast("请先打开一个会话，再粘贴图片", "error");
+    showToast("请先打开一个会话，再粘贴文件", "error");
     return;
   }
   event.preventDefault();
-  const ext = String(file.type.split("/")[1] || "png").replace("jpeg", "jpg");
-  const name = file.name || `粘贴图片-${Date.now()}.${ext}`;
-  void uploadAttachment(new File([file], name, { type: file.type || "image/png" }));
+  void uploadAttachment(new File([file], pastedFileName(file), {
+    type: file.type || "application/octet-stream"
+  }));
+}
+
+function bindChatFileDrop() {
+  const panel = $("#chatPanel");
+  if (!panel) return;
+  let depth = 0;
+  const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+  const clear = () => {
+    depth = 0;
+    panel.classList.remove("drag-over");
+  };
+  panel.addEventListener("dragenter", event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    depth += 1;
+    panel.classList.add("drag-over");
+  });
+  panel.addEventListener("dragover", event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  panel.addEventListener("dragleave", event => {
+    if (!hasFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) panel.classList.remove("drag-over");
+  });
+  panel.addEventListener("drop", event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    clear();
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length) void sendDroppedFiles(files);
+  });
+}
+
+async function sendDroppedFiles(files) {
+  for (const file of files) {
+    // 一次只发一个：等上一个传完再发下一个，避免并发覆盖 state.uploading
+    for (let waited = 0; state.uploading || state.sending; waited += 100) {
+      if (waited > 120000) {
+        showToast("上一个文件还在发送，稍后再拖一次", "error");
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    await uploadAttachment(file);
+  }
 }
 
 /* ---------- Events ---------- */
@@ -7747,8 +7818,13 @@ function bindEvents() {
     });
   });
 
-  $("#statusSelect").addEventListener("change", event => {
-    updateConversation({ status: event.target.value });
+  $("#conversationStatusBtn").addEventListener("click", () => {
+    if (!state.active) return;
+    const closed = state.active.status === "closed";
+    updateConversation(
+      { status: closed ? "open" : "closed" },
+      closed ? "会话已重新打开" : "会话已关闭"
+    );
   });
 
   $("#assigneeSelect").addEventListener("change", event => {
@@ -7836,7 +7912,8 @@ function bindEvents() {
   });
   input.addEventListener("compositionstart", () => { state.composing = true; });
   input.addEventListener("compositionend", () => { state.composing = false; });
-  window.addEventListener("paste", handlePastedImage, true);
+  window.addEventListener("paste", handlePastedFile, true);
+  bindChatFileDrop();
   input.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !state.composing && !event.isComposing) {
       event.preventDefault();

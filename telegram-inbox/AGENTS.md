@@ -483,3 +483,10 @@ if (state === "ok") return true;                                          // 明
 ### 使用说明（helpModal）
 
 三段改成 `<details class="help-section">`：helpAgent / helpLeader / helpSuper，标题在 `summary.help-section-head`。`renderHelp()` 仍按角色设 `hidden`，同时把当前角色那一段 `open = true`，其余收起。
+
+### 出站附件：任意格式（2026-12-19）
+
+`#fileInput` 不再写 `accept` 白名单，选文件时任何格式都能挑；服务端 `/api/conversations/:id/media` 也不校验 MIME，按 `attachmentMessageType()` 分成 photo / video / audio / document 四类：Telegram Bot 只有 jpeg/png/webp 走 `sendPhoto`，其余一律 `sendDocument`，所以 PDF、zip、apk、mp4 都能发。单文件上限 50MB（`express.raw` 也是 50mb），前端先拦一次再让服务端兜底。
+三个入口共用 `uploadAttachment()`：点「附件」、把文件拖进 `#chatPanel`（`bindChatFileDrop()`，拖入时给面板加 `.drag-over` 显示虚线遮罩）、Ctrl+V 粘贴（`handlePastedFile()`，任意文件类型，不再只认图片）。
+一次拖多个文件时 `sendDroppedFiles()` 串行发送：必须等 `state.uploading` / `state.sending` 落回 false 再发下一个，否则后一个会覆盖前一个的上传状态。
+`test/modals.test.js` 会校验文件选择器没有 accept 白名单、拖拽和粘贴入口都还在；服务端文档发送由 `test/app.test.js` 里的 PDF 用例覆盖。

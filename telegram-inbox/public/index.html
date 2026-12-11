@@ -231,20 +231,14 @@
                 <div class="chat-badges">
                   <span id="chatLanguage" class="chat-language" hidden></span>
                   <span id="chatAiState" class="chat-ai-state" hidden></span>
+                  <span id="chatStatusState" class="chat-status-state" hidden></span>
                   <span id="chatReadState" class="chat-read-state" hidden></span>
                 </div>
               </div>
             </div>
             <div class="chat-actions">
               <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
-              <label class="select-label">
-                <span>状态</span>
-                <select id="statusSelect">
-                  <option value="open">待处理</option>
-                  <option value="pending">跟进中</option>
-                  <option value="closed">已关闭</option>
-                </select>
-              </label>
+              <button id="conversationStatusBtn" class="ghost" type="button">关闭会话</button>
               <label class="select-label" id="assigneeLabel">
                 <span>客服</span>
                 <select id="assigneeSelect"></select>
@@ -320,9 +314,9 @@
               <button id="sendBtn" class="primary" type="submit">发送</button>
             </div>
             <div id="translateHint" class="composer-hint" hidden>Google 翻译未配置，管理员可在「管理 → 账号与渠道 → 渠道配置」里启用后自动识别语言并翻译。</div>
-            <input id="fileInput" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.apk,.apks,.xapk" hidden>
+            <input id="fileInput" type="file" hidden>
           </form>
-          <div id="composerHint" class="composer-hint">Enter 发送 · Shift + Enter 换行</div>
+          <div id="composerHint" class="composer-hint">Enter 发送 · Shift + Enter 换行 · 可粘贴或拖入文件</div>
         </section>
       </main>
     </div>
@@ -1691,9 +1685,10 @@
         <ul>
           <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
           <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
-          <li><b>回复</b>：Enter 发送，Shift + Enter 换行；支持附件、快捷回复；管理员开启翻译后会自动识别语言。</li>
+          <li><b>回复</b>：Enter 发送，Shift + Enter 换行；管理员开启翻译后会自动识别语言。</li>
+          <li><b>发文件</b>：点「附件」选文件，或直接把文件拖进聊天区、Ctrl+V 粘贴，单个最大 50MB，任意格式都行（图片直接显示，其余发成文件卡片）。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
-          <li><b>状态流转</b>：待处理 → 跟进中 → 已关闭；关闭后不再占用接单名额。</li>
+          <li><b>关闭会话</b>：聊完点顶栏「关闭会话」归档，客户再来消息点「重新打开」接着聊。关闭后不再占用接单名额，也不会自动打开。</li>
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
         </ul>
         <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
@@ -1710,7 +1705,7 @@
           <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
-        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时把状态改成「已关闭」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
+        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时点「关闭会话」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
       </div>
       </details>
 

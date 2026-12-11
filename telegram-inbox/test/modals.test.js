@@ -87,3 +87,21 @@ test("复选框行用统一布局，不会被拉满整行", () => {
   assert.match(css, /\.checkline,\s*\n\.group-checkline \{/);
   assert.match(css, /\.checkline input\[type="checkbox"\],\s*\n\.group-checkline input \{/);
 });
+
+test("顶栏不再有状态下拉，改成关闭会话 / 重新打开按钮", () => {
+  assert.ok(!html.includes('id="statusSelect"'), "状态下拉应已移除");
+  assert.ok(html.includes('id="conversationStatusBtn"'), "关闭会话按钮不见了");
+  assert.ok(html.includes('id="chatStatusState"'), "已关闭角标不见了");
+  assert.match(app, /\{ status: closed \? "open" : "closed" \}/);
+  assert.match(app, /function renderConversationStatus\(conversation\)/);
+  assert.ok(!/statusSelect/.test(app), "app.js 里还留着 statusSelect");
+});
+
+test("附件不限格式，支持拖拽和粘贴文件", () => {
+  const input = html.match(/<input id="fileInput"[^>]*>/)[0];
+  assert.ok(!input.includes("accept="), "文件选择器不要再限制格式");
+  assert.match(app, /function handlePastedFile\(event\)/);
+  assert.match(app, /window\.addEventListener\("paste", handlePastedFile, true\)/);
+  assert.match(app, /function bindChatFileDrop\(\)/);
+  assert.match(app, /void sendDroppedFiles\(files\)/);
+});
