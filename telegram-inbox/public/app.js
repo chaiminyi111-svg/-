@@ -119,6 +119,7 @@ const state = {
   accountStatus: new Map(),
   messageCache: new Map(),
   generatedInvites: new Map(),
+  openInviteGroups: new Set(),
   poolAccounts: [],
   filters: { scope: "all", status: "open", q: "", duplicates: false },
   mode: "shared",
@@ -5396,7 +5397,7 @@ async function openGroupsModal() {
   if (!isAdminUser()) return;
   $("#groupsModal").hidden = false;
   $("#createGroupError").hidden = true;
-  $("#createGroupForm").hidden = !isSuperAdminUser();
+  $("#createGroupBox").hidden = !isSuperAdminUser();
   state.generatedInvites.clear();
   renderBuildStamp();
   if (isSuperAdminUser() && !(state.admin?.users || []).length) await loadAdminUsers();
@@ -5470,7 +5471,6 @@ function groupAccountsHtml(group, canUnbind = false) {
     : `<div class="channel-note">还没有任何接单号。先去顶栏「上号」扫码挂一个飞机号。</div>`;
 
   return `<div class="group-accounts">
-      <div class="group-accounts-title">本组接单号（客户从这里进来，自动派给本组客服）</div>
       ${rows}
       ${picker}
     </div>`;
@@ -5542,6 +5542,12 @@ function renderGroups() {
     return;
   }
   const canManage = isSuperAdminUser();
+  const openSections = new Set();
+  for (const section of list.querySelectorAll("details.group-section[open]")) {
+    openSections.add(`${section.closest(".group-card")?.dataset.groupId}:${section.dataset.section}`);
+  }
+  const openAttr = (groupId, name) => (openSections.has(`${groupId}:${name}`) ? " open" : "");
+
   list.innerHTML = groups.map(group => {
     const generatedInvite = state.generatedInvites.get(group.id) || null;
     const assignment = group.assignment || {};
@@ -5549,11 +5555,16 @@ function renderGroups() {
     const planTierOptions = PLAN_TIER_CHOICES.map(tier =>
       `<option value="${tier}"${Number(plan.tier) === tier ? " selected" : ""}>${tier} 客服 + 5 统计员</option>`
     ).join("");
+    const boundCount = state.poolAccounts.filter(account => Number(account.groupId) === Number(group.id)).length;
+    const strategyText = assignment.strategy === "round_robin" ? "轮询" : "当前接待最少";
     const planBadge = plan.tier
       ? (plan.expired
         ? `<span class="group-tag warn">已到期 ${escapeHtml(String(plan.expiresAt || "").slice(0, 10))}</span>`
         : `<span class="group-tag ok">剩 ${plan.daysLeft} 天</span>`)
       : `<span class="group-tag warn">未开通</span>`;
+    const planSummary = plan.tier
+      ? `${plan.agentLimit} 客服 · ${plan.viewerLimit} 统计员 · ${plan.expired ? "已到期" : `剩 ${plan.daysLeft} 天`}`
+      : "未开通（按默认 5 个客服）";
     const planNote = plan.tier
       ? `本组可建 ${plan.agentLimit} 个客服 + ${plan.viewerLimit} 个统计员（管理员占 1 席），${escapeHtml(String(plan.expiresAt || "").slice(0, 10))} 到期。`
       : "未开通套餐时按旧上限（默认 5 个客服）执行。";
@@ -5567,6 +5578,7 @@ function renderGroups() {
           <div class="group-card-title">
             <strong>${escapeHtml(group.name)}</strong>
             <span class="group-tag ${group.active ? "ok" : "warn"}">${group.active ? "启用" : "已停用"}</span>
+            ${planBadge}
           </div>
           ${canManage ? `
           <div class="group-card-actions">
@@ -5574,86 +5586,112 @@ function renderGroups() {
             <button class="ghost danger" type="button" data-group-action="delete">删除分组</button>
           </div>` : ""}
         </header>
-        <p class="group-card-meta">管理员 ${leaderText} · 成员 ${group.memberCount} · 客服 ${group.agentCount}</p>
+        <p class="group-card-meta">管理员 ${leaderText} · 成员 ${group.memberCount} · 客服 ${group.agentCount} · 接单号 ${boundCount}</p>
 
-        <section class="group-section">
-          <h4 class="group-section-title">套餐与期限 ${planBadge}</h4>
-          <p class="group-hint">${planNote}</p>
-          ${canManage ? `
-          <div class="group-field-row">
-            <label class="group-field">档位
-              <select data-group-plan-tier>
-                <option value="">未开通</option>
-                ${planTierOptions}
-              </select>
-            </label>
-            <label class="group-field">到期
-              <input type="date" data-group-plan-date value="${plan.expiresAt ? escapeHtml(String(plan.expiresAt).slice(0, 10)) : ""}">
-            </label>
-            <div class="group-field-actions">
-              <button class="ghost" type="button" data-group-action="save-plan">保存套餐</button>
-              <button class="ghost" type="button" data-group-action="renew-plan">续 1 个月</button>
-            </div>
-          </div>` : ""}
-        </section>
+        <details class="group-section" data-section="plan"${openAttr(group.id, "plan")}>
+          <summary class="group-section-head">
+            <span class="group-section-title">套餐与期限</span>
+            <span class="group-section-badge">${planSummary}</span>
+          </summary>
+          <div class="group-section-body">
+            ${canManage ? `
+            <div class="group-field-row">
+              <label class="group-field">档位
+                <select data-group-plan-tier>
+                  <option value="">未开通</option>
+                  ${planTierOptions}
+                </select>
+              </label>
+              <label class="group-field">到期日期
+                <input type="date" data-group-plan-date value="${plan.expiresAt ? escapeHtml(String(plan.expiresAt).slice(0, 10)) : ""}">
+              </label>
+              <div class="group-field-actions">
+                <button class="primary" type="button" data-group-action="save-plan">保存套餐</button>
+                <button class="ghost" type="button" data-group-action="renew-plan">续 1 个月</button>
+              </div>
+            </div>` : ""}
+            <p class="group-hint">${planNote}</p>
+          </div>
+        </details>
 
         ${canManage ? `
-        <section class="group-section">
-          <h4 class="group-section-title">管理员</h4>
-          <div class="group-field-row">
-            <label class="group-field grow">指定管理员
-              <select data-group-leader>
-                <option value="">（不设管理员）</option>
-                ${leaderOptions(group)}
-              </select>
-            </label>
-            <div class="group-field-actions">
-              <button class="ghost" type="button" data-group-action="set-leader">设为管理员</button>
+        <details class="group-section" data-section="leader"${openAttr(group.id, "leader")}>
+          <summary class="group-section-head">
+            <span class="group-section-title">管理员</span>
+            <span class="group-section-badge">${leaderText}</span>
+          </summary>
+          <div class="group-section-body">
+            <div class="group-field-row">
+              <label class="group-field grow">指定管理员
+                <select data-group-leader>
+                  <option value="">（不设管理员）</option>
+                  ${leaderOptions(group)}
+                </select>
+              </label>
+              <div class="group-field-actions">
+                <button class="ghost" type="button" data-group-action="set-leader">设为管理员</button>
+              </div>
             </div>
+            <p class="group-hint">直接把人提成管理员，不用发邀请码；原管理员自动降为客服。</p>
           </div>
-          <p class="group-hint">直接把人提成管理员，不用发邀请码；原管理员自动降为客服。</p>
-        </section>` : ""}
+        </details>` : ""}
 
         ${canManage || isAdminUser() ? `
-        <section class="group-section">
-          <h4 class="group-section-title">本组接单号</h4>
-          ${groupAccountsHtml(group, canManage)}
-        </section>` : ""}
-
-        <section class="group-section">
-          <h4 class="group-section-title">接待规则</h4>
-          <label class="checkline group-checkline">
-            <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}${canManage ? " disabled" : ""}>
-            <span>新客户会话自动分配给本组客服</span>
-          </label>
-          <div class="group-field-row">
-            <label class="group-field">分配策略
-              <select data-group-field="strategy"${canManage ? " disabled" : ""}>
-                <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
-                <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
-              </select>
-            </label>
-            <label class="group-field narrow">每人上限
-              <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}"${canManage ? " disabled" : ""}>
-            </label>
-            ${canManage ? "" : `<div class="group-field-actions">
-              <button class="ghost" type="button" data-group-action="save-assignment">保存规则</button>
-            </div>`}
+        <details class="group-section" data-section="accounts"${openAttr(group.id, "accounts")}>
+          <summary class="group-section-head">
+            <span class="group-section-title">本组接单号</span>
+            <span class="group-section-badge">${boundCount ? `${boundCount} 个号` : "还没绑号"}</span>
+          </summary>
+          <div class="group-section-body">
+            <p class="group-hint">客户从这里进来，自动派给本组客服。</p>
+            ${groupAccountsHtml(group, canManage)}
           </div>
-          <p class="group-hint">${assignHint}</p>
-        </section>
+        </details>` : ""}
+
+        <details class="group-section" data-section="assignment"${openAttr(group.id, "assignment")}>
+          <summary class="group-section-head">
+            <span class="group-section-title">接待规则</span>
+            <span class="group-section-badge">${assignment.enabled ? `${strategyText} · 每人 ${Number(assignment.maxActive) || 1} 个` : "未开启自动分配"}</span>
+          </summary>
+          <div class="group-section-body">
+            <label class="checkline group-checkline">
+              <input type="checkbox" data-group-field="enabled" ${assignment.enabled ? "checked" : ""}${canManage ? " disabled" : ""}>
+              <span>新客户会话自动分配给本组客服</span>
+            </label>
+            <div class="group-field-row">
+              <label class="group-field">分配策略
+                <select data-group-field="strategy"${canManage ? " disabled" : ""}>
+                  <option value="least_active" ${assignment.strategy === "least_active" ? "selected" : ""}>当前接待最少</option>
+                  <option value="round_robin" ${assignment.strategy === "round_robin" ? "selected" : ""}>轮询</option>
+                </select>
+              </label>
+              <label class="group-field narrow">每人上限
+                <input type="number" min="1" max="50" step="1" data-group-field="maxActive" value="${Number(assignment.maxActive) || 1}"${canManage ? " disabled" : ""}>
+              </label>
+              ${canManage ? "" : `<div class="group-field-actions">
+                <button class="ghost" type="button" data-group-action="save-assignment">保存规则</button>
+              </div>`}
+            </div>
+            <p class="group-hint">${assignHint}</p>
+          </div>
+        </details>
 
         ${canManage ? `
-        <section class="group-section">
-          <h4 class="group-section-title">邀请码</h4>
-          <div class="group-field-row">
-            <div class="group-field-actions">
-              <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
-              <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
+        <details class="group-section" data-section="invite"${openAttr(group.id, "invite") || (state.openInviteGroups.has(group.id) ? " open" : "")}>
+          <summary class="group-section-head">
+            <span class="group-section-title">邀请码</span>
+            <span class="group-section-badge">${generatedInvite ? "已生成，待使用" : "未生成"}</span>
+          </summary>
+          <div class="group-section-body">
+            <div class="group-field-row">
+              <div class="group-field-actions">
+                <button class="ghost" type="button" data-group-action="invite">生成管理员邀请码</button>
+                <button class="ghost" type="button" data-group-action="replace-leader">换管理员 / 重新发码</button>
+              </div>
             </div>
+            <div class="group-invite"${generatedInvite ? "" : " hidden"}>${generatedInvite ? inviteBoxHtml(generatedInvite) : ""}</div>
           </div>
-          <div class="group-invite"${generatedInvite ? "" : " hidden"}>${generatedInvite ? inviteBoxHtml(generatedInvite) : ""}</div>
-        </section>` : ""}
+        </details>` : ""}
       </article>`;
   }).join("");
 }
@@ -5676,6 +5714,7 @@ async function handleGroupAction(button) {
       }
       const data = await api(`/api/groups/${groupId}/invites`, { method: "POST", body: { asLeader } });
       state.generatedInvites.set(groupId, data.invite);
+      state.openInviteGroups.add(groupId);
       showToast(asLeader ? "换管理员邀请码已生成" : "邀请码已生成", "success");
       await loadGroups();
       return;
@@ -7902,6 +7941,13 @@ function bindEvents() {
   });
 
   $("#groupsClose").addEventListener("click", () => { $("#groupsModal").hidden = true; });
+  $("#groupsExpandAll").addEventListener("click", () => {
+    for (const section of document.querySelectorAll("#groupList details.group-section")) section.open = true;
+  });
+  $("#groupsCollapseAll").addEventListener("click", () => {
+    for (const section of document.querySelectorAll("#groupList details.group-section")) section.open = false;
+    state.openInviteGroups.clear();
+  });
   $("#groupList").addEventListener("click", event => {
     const copyBtn = event.target.closest("[data-copy-code]");
     if (copyBtn) {

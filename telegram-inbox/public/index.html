@@ -1352,7 +1352,7 @@
   </div>
 
   <div id="groupsModal" class="modal" hidden>
-    <div class="modal-card team-card" role="dialog" aria-modal="true" aria-labelledby="groupsTitle">
+    <div class="modal-card team-card groups-card" role="dialog" aria-modal="true" aria-labelledby="groupsTitle">
       <header class="modal-head">
         <div>
           <h3 id="groupsTitle">分组与管理员</h3>
@@ -1362,15 +1362,25 @@
         <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <form id="createGroupForm" class="team-create" hidden>
-        <div class="section-label">新建分组</div>
-        <label>
-          分组名称
-          <input id="newGroupName" maxlength="40" placeholder="例如 华东一组" required>
-        </label>
-        <button class="primary" type="submit">创建分组</button>
-        <div id="createGroupError" class="form-error" hidden></div>
-      </form>
+      <div class="group-toolbar">
+        <span class="group-toolbar-hint">点分组里的标题展开或收起；套餐、管理员、接单号、接待规则各占一段。</span>
+        <div class="group-toolbar-actions">
+          <button id="groupsExpandAll" class="ghost" type="button">全部展开</button>
+          <button id="groupsCollapseAll" class="ghost" type="button">全部收起</button>
+        </div>
+      </div>
+
+      <details id="createGroupBox" class="group-create" hidden>
+        <summary class="group-create-head">新建分组</summary>
+        <form id="createGroupForm" class="group-create-body">
+          <label>
+            分组名称
+            <input id="newGroupName" maxlength="40" placeholder="例如 华东一组" required>
+          </label>
+          <button class="primary" type="submit">创建分组</button>
+          <div id="createGroupError" class="form-error" hidden></div>
+        </form>
+      </details>
 
       <div class="section-label">分组列表</div>
       <div id="groupList" class="group-list"></div>

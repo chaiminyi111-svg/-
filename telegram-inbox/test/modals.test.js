@@ -40,3 +40,24 @@ test("渠道设置按段落折叠，段落结构完整", () => {
     assert.ok(html.includes(`id="${id}"`), `${id} 被改丢了`);
   }
 });
+
+test("分组与套餐按段落折叠，字段和按钮都还在", () => {
+  assert.match(app, /<details class="group-section" data-section="plan"/);
+  for (const section of ["plan", "leader", "accounts", "assignment", "invite"]) {
+    assert.match(app, new RegExp(`data-section="${section}"`), `分组缺少 ${section} 段`);
+  }
+  for (const hook of [
+    "data-group-plan-tier",
+    "data-group-plan-date",
+    'data-group-action="save-plan"',
+    'data-group-action="renew-plan"',
+    'data-group-action="set-leader"',
+    'data-group-action="invite"',
+    'data-group-action="save-assignment"',
+    "data-group-field=\"maxActive\"",
+  ]) {
+    assert.ok(app.includes(hook), `分组操作 ${hook} 被改丢了`);
+  }
+  assert.match(html, /id="groupsExpandAll"/);
+  assert.match(html, /id="groupsCollapseAll"/);
+});

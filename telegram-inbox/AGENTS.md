@@ -465,3 +465,9 @@ if (state === "ok") return true;                                          // 明
 ### 管理员渠道设置（channelsModal）
 
 内容按 8 个 `<details class="channel-section" data-section="...">` 折叠：appearance / customer-page / jump-image / share-card / telegram / whatsapp / translate / ai。新增配置项请放进对应段落，别再加平铺的 `channel-status` 块。段内的小卡片（`.channel-status`、`.support-image-editor`、`.share-card-panel`、`.channel-help`）会被 CSS 拍平成无边框，避免卡片套卡片。
+
+### 分组与套餐（groupsModal）
+
+每个分组是一张 `.group-card`：头部是分组名 + 状态 + 套餐徽标，下面一行 `group-card-meta` 汇总管理员/成员/客服/接单号数量，再往下是 5 个 `<details class="group-section" data-section="...">`：plan / leader / accounts / assignment / invite，默认收起，标题右侧 `group-section-badge` 直接显示该段现状（如「4 客服 · 5 统计员 · 剩 114 天」「还没绑号」）。
+展开状态在重新渲染时按 `分组id:段落名` 还原；生成邀请码会把 invite 段顶开（`state.openInviteGroups`）。顶部有「全部展开/全部收起」，新建分组表单也收进了 `#createGroupBox`。
+`handleGroupAction()` 用 `card.querySelector()` 读字段，折叠着也能读到值，不用先展开。
