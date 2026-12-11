@@ -455,3 +455,13 @@ if (state === "ok") return true;                                          // 明
 
 线上 nginx（`/etc/nginx/sites-available/telegram-inbox`）有 `location ^~ /downloads/`，直接 `root /opt/-/telegram-inbox/public` 发文件，`send_timeout 3600s`、`sendfile on`，并开了 HTTP/2。不要删这段：走 node 转发时默认 60s `send_timeout` 会把慢速国际线路的下载掐断（曾出现 Chrome 只收到 2.4 MB 就断）。
 分卷兜底：`build-win.sh` 每次发版会重新生成 `public/downloads/parts/`（3 个约 50 MB 的分卷 + `merge-and-unzip.bat`，脚本里带 sha256 校验后自动解压）。下载页折叠区「下载老是中断？用分卷下载」指向它们。
+
+### 弹层关闭（2026-12-11）
+
+所有 `<div id="xxxModal" class="modal">` 的关闭统一走 `bindEvents()` 里的 `closeModalElement()`：点遮罩（`event.target === modal`，即点在 `.modal-card` 外面）或按 Esc 关掉最上面那层，并且是点它的 `.modal-close`，所以各弹层原有的收尾逻辑（停轮询等）照旧执行。
+`topVisibleModal()` 按 computed z-index 再按 DOM 顺序取最上层，新增堆叠弹层时给外层加 `modal-stacked`（z-index 60），Esc 才不会关错。
+`test/modals.test.js` 会校验每个弹层都有 `.modal-close`、通用关闭逻辑还在、渠道设置 8 个折叠段没被改丢。
+
+### 管理员渠道设置（channelsModal）
+
+内容按 8 个 `<details class="channel-section" data-section="...">` 折叠：appearance / customer-page / jump-image / share-card / telegram / whatsapp / translate / ai。新增配置项请放进对应段落，别再加平铺的 `channel-status` 块。段内的小卡片（`.channel-status`、`.support-image-editor`、`.share-card-panel`、`.channel-help`）会被 CSS 拍平成无边框，避免卡片套卡片。

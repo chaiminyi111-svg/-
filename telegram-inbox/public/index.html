@@ -716,384 +716,432 @@
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <div class="channel-status appearance-entry">
-        <span class="channel-dot on" aria-hidden="true"></span>
-        <div>
-          <strong>界面风格</strong>
-          <span id="appearanceSummary">夕阳橙 · 落日暖橙</span>
-        </div>
-        <button class="ghost" type="button" id="channelsAppearanceBtn">选择主题</button>
-      </div>
-
-      <div class="channel-status" id="supportLinksStatus">
-        <span class="channel-dot on" aria-hidden="true"></span>
-        <div>
-          <strong>客户页跳转</strong>
-          <span id="supportLinksStatusText">客户打开 /go 时使用的 WhatsApp 和 Telegram 账号</span>
-        </div>
-        <button class="ghost" type="button" id="supportLinksPreviewBtn">预览客户页</button>
-      </div>
-
-      <form id="supportLinksForm" class="channel-form">
-        <label>
-          WhatsApp 号码
-          <input
-            id="supportWhatsappInput"
-            type="text"
-            inputmode="tel"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="国际格式，只填数字，例如 8617350578910"
-            maxlength="30"
-          >
-        </label>
-        <label>
-          Telegram 用户名
-          <input
-            id="supportTelegramInput"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="例如 Ricky0099887bot，不需要 @"
-            maxlength="40"
-          >
-        </label>
-        <p class="channel-note">保存后立即生效，不需要重启服务。这里修改的是客户页按钮的跳转账号；留空则隐藏对应按钮。</p>
-        <div class="channel-note" id="supportLinksPreview">正在读取当前账号…</div>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="supportLinksSaveBtn">保存客户页账号</button>
-        </div>
-        <div id="supportLinksError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-status" id="supportImageStatus">
-        <span class="channel-dot" id="supportImageDot" aria-hidden="true"></span>
-        <div>
-          <strong>客户跳转图片</strong>
-          <span id="supportImageStatusText">生成一张图片，客户点击图片中的区域即可跳转</span>
-        </div>
-      </div>
-      <div class="support-image-editor">
-        <div class="support-image-actions">
-          <button class="ghost" type="button" id="supportImageGenerateBtn">生成默认跳转图</button>
-          <button class="ghost" type="button" id="supportImageUploadBtn">上传自己的图片</button>
-          <button class="ghost" type="button" id="supportImageDownloadBtn" disabled>下载图片</button>
-          <button class="ghost danger" type="button" id="supportImageClearBtn">清除图片</button>
-          <input id="supportImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-        </div>
-        <p class="channel-note" id="supportImageHint">可以先生成默认图，也可以上传自己的海报，然后在图片上框选 WhatsApp 和 Telegram 的点击区域。</p>
-        <p class="channel-note">客户页通过 /go 展示图片并让热区可点击；单纯把下载的图片发到聊天软件里，图片本身不会带多个跳转链接。</p>
-        <div class="support-image-stage" id="supportImageStage" hidden>
-          <img id="supportImagePreview" alt="客户跳转图预览">
-          <div class="support-image-hotspots" id="supportImageHotspots"></div>
-        </div>
-        <div class="support-image-hotspot-tools">
-          <button class="ghost" type="button" data-hotspot-channel="whatsapp">框选 WhatsApp 区域</button>
-          <button class="ghost" type="button" data-hotspot-channel="telegram">框选 Telegram 区域</button>
-          <span id="supportImageHotspotHint">未设置热区</span>
-        </div>
-        <div class="channel-actions">
-          <button class="primary" type="button" id="supportImageSaveBtn" disabled>保存跳转图</button>
-          <button class="ghost" type="button" id="supportImagePreviewBtn">预览图片客户页</button>
-        </div>
-        <div id="supportImageError" class="form-error" hidden></div>
-      </div>
-
-      <div class="share-card-panel">
-        <div class="channel-status">
-          <span class="channel-dot on" aria-hidden="true"></span>
-          <div>
-            <strong>分享卡 / 分享码</strong>
-            <span>每个渠道生成一张分享卡和分享码；客户点击聊天软件里的卡片预览，直达对应聊天工具</span>
+      <details class="channel-section" data-section="appearance" open>
+        <summary class="channel-section-head">
+          <span class="channel-section-title">外观风格</span>
+          <span class="channel-section-desc">选择界面主题，保存后立即生效</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status appearance-entry">
+            <span class="channel-dot on" aria-hidden="true"></span>
+            <div>
+              <strong>界面风格</strong>
+              <span id="appearanceSummary">夕阳橙 · 落日暖橙</span>
+            </div>
+            <button class="ghost" type="button" id="channelsAppearanceBtn">选择主题</button>
           </div>
         </div>
-        <p class="channel-note">分享卡按当前保存的账号生成。复制分享链接发给客户即可；下载图片本身不会带跳转。换号后请删除旧卡并重新生成。</p>
-        <div class="channel-actions">
-          <button class="ghost" type="button" id="shareCardWhatsappBtn">生成 WhatsApp 分享卡</button>
-          <button class="ghost" type="button" id="shareCardTelegramBtn">生成 Telegram 分享卡</button>
+      </details>
+      <details class="channel-section" data-section="customer-page">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">客户页跳转</span>
+          <span class="channel-section-desc">客户打开 /go 时跳到哪个 WhatsApp 号和 Telegram 号</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="supportLinksStatus">
+            <span class="channel-dot on" aria-hidden="true"></span>
+            <div>
+              <strong>客户页跳转</strong>
+              <span id="supportLinksStatusText">客户打开 /go 时使用的 WhatsApp 和 Telegram 账号</span>
+            </div>
+            <button class="ghost" type="button" id="supportLinksPreviewBtn">预览客户页</button>
+          </div>
+
+          <form id="supportLinksForm" class="channel-form">
+            <label>
+              WhatsApp 号码
+              <input
+                id="supportWhatsappInput"
+                type="text"
+                inputmode="tel"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="国际格式，只填数字，例如 8617350578910"
+                maxlength="30"
+              >
+            </label>
+            <label>
+              Telegram 用户名
+              <input
+                id="supportTelegramInput"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="例如 Ricky0099887bot，不需要 @"
+                maxlength="40"
+              >
+            </label>
+            <p class="channel-note">保存后立即生效，不需要重启服务。这里修改的是客户页按钮的跳转账号；留空则隐藏对应按钮。</p>
+            <div class="channel-note" id="supportLinksPreview">正在读取当前账号…</div>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="supportLinksSaveBtn">保存客户页账号</button>
+            </div>
+            <div id="supportLinksError" class="form-error" hidden></div>
+          </form>
         </div>
-        <div id="shareCardError" class="form-error" hidden></div>
-        <div id="shareCardList" class="share-card-list"></div>
-      </div>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="channelStatus" hidden>
-        <span class="channel-dot" id="channelDot" aria-hidden="true"></span>
-        <div>
-          <strong>Telegram Bot</strong>
-          <span id="channelStatusText">正在检查配置…</span>
+      </details>
+      <details class="channel-section" data-section="jump-image">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">客户跳转图片</span>
+          <span class="channel-section-desc">生成或上传一张带热区的跳转图</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="supportImageStatus">
+            <span class="channel-dot" id="supportImageDot" aria-hidden="true"></span>
+            <div>
+              <strong>客户跳转图片</strong>
+              <span id="supportImageStatusText">生成一张图片，客户点击图片中的区域即可跳转</span>
+            </div>
+          </div>
+          <div class="support-image-editor">
+            <div class="support-image-actions">
+              <button class="ghost" type="button" id="supportImageGenerateBtn">生成默认跳转图</button>
+              <button class="ghost" type="button" id="supportImageUploadBtn">上传自己的图片</button>
+              <button class="ghost" type="button" id="supportImageDownloadBtn" disabled>下载图片</button>
+              <button class="ghost danger" type="button" id="supportImageClearBtn">清除图片</button>
+              <input id="supportImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+            </div>
+            <p class="channel-note" id="supportImageHint">可以先生成默认图，也可以上传自己的海报，然后在图片上框选 WhatsApp 和 Telegram 的点击区域。</p>
+            <p class="channel-note">客户页通过 /go 展示图片并让热区可点击；单纯把下载的图片发到聊天软件里，图片本身不会带多个跳转链接。</p>
+            <div class="support-image-stage" id="supportImageStage" hidden>
+              <img id="supportImagePreview" alt="客户跳转图预览">
+              <div class="support-image-hotspots" id="supportImageHotspots"></div>
+            </div>
+            <div class="support-image-hotspot-tools">
+              <button class="ghost" type="button" data-hotspot-channel="whatsapp">框选 WhatsApp 区域</button>
+              <button class="ghost" type="button" data-hotspot-channel="telegram">框选 Telegram 区域</button>
+              <span id="supportImageHotspotHint">未设置热区</span>
+            </div>
+            <div class="channel-actions">
+              <button class="primary" type="button" id="supportImageSaveBtn" disabled>保存跳转图</button>
+              <button class="ghost" type="button" id="supportImagePreviewBtn">预览图片客户页</button>
+            </div>
+            <div id="supportImageError" class="form-error" hidden></div>
+          </div>
         </div>
-      </div>
-
-      <form id="telegramForm" class="channel-form" hidden>
-        <label>
-          Bot Token
-          <input
-            id="telegramTokenInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="从 @BotFather 获取，例如 123456:ABC..."
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">保存前会调用 Telegram getMe 验证。Token 只保存在服务器数据库，不会回显到页面。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="telegramSaveBtn">保存并连接</button>
-          <button class="ghost" type="button" id="telegramClearBtn" hidden>清除 Token</button>
+      </details>
+      <details class="channel-section" data-section="share-card">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">分享卡 / 分享码</span>
+          <span class="channel-section-desc">给每个渠道生成分享卡和分享码</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="share-card-panel">
+            <div class="channel-status">
+              <span class="channel-dot on" aria-hidden="true"></span>
+              <div>
+                <strong>分享卡 / 分享码</strong>
+                <span>每个渠道生成一张分享卡和分享码；客户点击聊天软件里的卡片预览，直达对应聊天工具</span>
+              </div>
+            </div>
+            <p class="channel-note">分享卡按当前保存的账号生成。复制分享链接发给客户即可；下载图片本身不会带跳转。换号后请删除旧卡并重新生成。</p>
+            <div class="channel-actions">
+              <button class="ghost" type="button" id="shareCardWhatsappBtn">生成 WhatsApp 分享卡</button>
+              <button class="ghost" type="button" id="shareCardTelegramBtn">生成 Telegram 分享卡</button>
+            </div>
+            <div id="shareCardError" class="form-error" hidden></div>
+            <div id="shareCardList" class="share-card-list"></div>
+          </div>
         </div>
-        <div id="channelError" class="form-error" hidden></div>
-      </form>
+      </details>
+      <details class="channel-section" data-section="telegram">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">Telegram Bot</span>
+          <span class="channel-section-desc">填 Bot Token，保存后立即连接</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="channelStatus" hidden>
+            <span class="channel-dot" id="channelDot" aria-hidden="true"></span>
+            <div>
+              <strong>Telegram Bot</strong>
+              <span id="channelStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <div class="channel-help" hidden>
-        <strong>怎么获取 Token？</strong>
-        <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
-      </div>
+          <form id="telegramForm" class="channel-form" hidden>
+            <label>
+              Bot Token
+              <input
+                id="telegramTokenInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="从 @BotFather 获取，例如 123456:ABC..."
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">保存前会调用 Telegram getMe 验证。Token 只保存在服务器数据库，不会回显到页面。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="telegramSaveBtn">保存并连接</button>
+              <button class="ghost" type="button" id="telegramClearBtn" hidden>清除 Token</button>
+            </div>
+            <div id="channelError" class="form-error" hidden></div>
+          </form>
 
-      <p class="channel-note">Bot 统一在顶栏「上号」里添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
+          <div class="channel-help" hidden>
+            <strong>怎么获取 Token？</strong>
+            <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
+          </div>
 
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="whatsappStatus">
-        <span class="channel-dot" id="whatsappDot" aria-hidden="true"></span>
-        <div>
-          <strong>WhatsApp Cloud API</strong>
-          <span id="whatsappStatusText">正在检查配置…</span>
+          <p class="channel-note">Bot 统一在顶栏「上号」里添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
         </div>
-      </div>
+      </details>
+      <details class="channel-section" data-section="whatsapp">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">WhatsApp</span>
+          <span class="channel-section-desc">Cloud API 与个人号扫码登录</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="whatsappStatus">
+            <span class="channel-dot" id="whatsappDot" aria-hidden="true"></span>
+            <div>
+              <strong>WhatsApp Cloud API</strong>
+              <span id="whatsappStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <form id="whatsappForm" class="channel-form">
-        <label>
-          WhatsApp 访问 Token
-          <input
-            id="whatsappTokenInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Meta 永久访问 Token"
-            maxlength="1000"
-          >
-        </label>
-        <label>
-          Phone Number ID
-          <input
-            id="whatsappPhoneInput"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Meta 后台的 Phone Number ID"
-            maxlength="100"
-          >
-        </label>
-        <label>
-          Webhook Verify Token
-          <input
-            id="whatsappVerifyInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="自定义校验串，与 Meta 后台填写一致"
-            maxlength="200"
-          >
-        </label>
-        <label>
-          App Secret
-          <input
-            id="whatsappSecretInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="用于校验 X-Hub-Signature-256"
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">保存前会调用 Graph API 校验 Token 和 Phone Number ID。留空的密钥字段保持原值，页面不会回显密钥。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="whatsappSaveBtn">保存 WhatsApp 配置</button>
-          <button class="ghost" type="button" id="whatsappClearBtn" hidden>清除 WhatsApp 配置</button>
+          <form id="whatsappForm" class="channel-form">
+            <label>
+              WhatsApp 访问 Token
+              <input
+                id="whatsappTokenInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Meta 永久访问 Token"
+                maxlength="1000"
+              >
+            </label>
+            <label>
+              Phone Number ID
+              <input
+                id="whatsappPhoneInput"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Meta 后台的 Phone Number ID"
+                maxlength="100"
+              >
+            </label>
+            <label>
+              Webhook Verify Token
+              <input
+                id="whatsappVerifyInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="自定义校验串，与 Meta 后台填写一致"
+                maxlength="200"
+              >
+            </label>
+            <label>
+              App Secret
+              <input
+                id="whatsappSecretInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="用于校验 X-Hub-Signature-256"
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">保存前会调用 Graph API 校验 Token 和 Phone Number ID。留空的密钥字段保持原值，页面不会回显密钥。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="whatsappSaveBtn">保存 WhatsApp 配置</button>
+              <button class="ghost" type="button" id="whatsappClearBtn" hidden>清除 WhatsApp 配置</button>
+            </div>
+            <div id="whatsappError" class="form-error" hidden></div>
+          </form>
+
+          <div class="channel-help">
+            <strong>Webhook 地址</strong>
+            <p><code id="whatsappWebhookUrl">/webhook/whatsapp</code></p>
+            <p>在 Meta 后台把回调地址填成上面的完整 HTTPS 地址，并填写相同的 Verify Token。App Secret 用于校验消息签名。</p>
+          </div>
+
+
+          <div class="channel-status" id="whatsappWebStatus" hidden>
+            <span class="channel-dot" id="whatsappWebDot" aria-hidden="true"></span>
+            <div>
+              <strong>WhatsApp 个人号（Web 扫码）</strong>
+              <span id="whatsappWebStatusText">正在检查配置…</span>
+            </div>
+          </div>
+
+          <div class="channel-help" hidden>
+            <strong>扫码登录个人号</strong>
+            <p>需要在服务器设置 <code>WHATSAPP_WEB_ENABLED=true</code>。点击按钮后，用手机 WhatsApp「已关联的设备」扫描二维码。</p>
+            <p>二维码只显示在当前管理员页面，不会写入日志。个人号属于非官方接入，存在封号风险，建议使用测试号。</p>
+            <div class="channel-actions">
+              <button class="primary" type="button" id="whatsappWebLoginBtn">生成登录二维码</button>
+              <button class="ghost" type="button" id="whatsappWebLogoutBtn" hidden>退出登录</button>
+            </div>
+            <div id="whatsappWebQrWrap" class="qr-wrap" hidden>
+              <img id="whatsappWebQr" alt="WhatsApp 登录二维码" width="320" height="320">
+              <p>手机 WhatsApp → 设置 → 已关联的设备 → 关联设备，扫描上方二维码。</p>
+            </div>
+            <div id="whatsappWebError" class="form-error" hidden></div>
+          </div>
+
+          <p class="channel-note">WhatsApp 个人号统一在顶栏「上号」里添加、扫码和管理，可以挂多个账号。</p>
         </div>
-        <div id="whatsappError" class="form-error" hidden></div>
-      </form>
+      </details>
+      <details class="channel-section" data-section="translate">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">翻译</span>
+          <span class="channel-section-desc">把客户消息自动翻译成中文</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="translateStatus">
+            <span class="channel-dot" id="translateDot" aria-hidden="true"></span>
+            <div>
+              <strong>翻译服务</strong>
+              <span id="translateStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <div class="channel-help">
-        <strong>Webhook 地址</strong>
-        <p><code id="whatsappWebhookUrl">/webhook/whatsapp</code></p>
-        <p>在 Meta 后台把回调地址填成上面的完整 HTTPS 地址，并填写相同的 Verify Token。App Secret 用于校验消息签名。</p>
-      </div>
+          <form id="translateForm" class="channel-form">
+            <label>
+              翻译通道
+              <select id="translateProvider">
+                <option value="google">Google Cloud Translation API（官方，需要 Key）</option>
+                <option value="google-web">Google 网页翻译 · translate.googleapis.com（无需 Key）</option>
+                <option value="google-web-main">Google 网页翻译 · translate.google.com（无需 Key）</option>
+                <option value="google-chrome">Google Chrome 翻译接口（无需 Key）</option>
+                <option value="mymemory">MyMemory 免费翻译（无需 Key，有额度限制）</option>
+              </select>
+            </label>
+            <label id="translateKeyLabel">
+              Google Cloud Translation API Key
+              <input
+                id="translateKeyInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="AIza...（需要启用 Cloud Translation API）"
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">官方 API 需要 Key，保存前会验证。其余通道均无需 Key：Google 网页翻译、Chrome 翻译接口、MyMemory。它们都不是 Google 官方 API，可能限流或失效；当前通道失败时会自动尝试其他免费通道。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="translateSaveBtn">验证并保存</button>
+              <button class="ghost" type="button" id="translateClearBtn" hidden>清除 Key</button>
+            </div>
+            <div id="translateError" class="form-error" hidden></div>
+          </form>
 
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="whatsappWebStatus" hidden>
-        <span class="channel-dot" id="whatsappWebDot" aria-hidden="true"></span>
-        <div>
-          <strong>WhatsApp 个人号（Web 扫码）</strong>
-          <span id="whatsappWebStatusText">正在检查配置…</span>
+          <div class="channel-help" id="translateKeyHelp">
+            <strong>怎么获取 Key？</strong>
+            <p>在 Google Cloud Console 启用 Cloud Translation API，创建 API Key 后填入这里。Key 仅用于服务端调用，不会发送到浏览器。没有 Key 时可在上方切换任意一个免费备用通道。</p>
+          </div>
         </div>
-      </div>
+      </details>
+      <details class="channel-section" data-section="ai">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">AI 自动回复</span>
+          <span class="channel-section-desc">配置模型、回复模式和回复时段</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="aiStatus">
+            <span class="channel-dot" id="aiDot" aria-hidden="true"></span>
+            <div>
+              <strong>AI 自动回复</strong>
+              <span id="aiStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <div class="channel-help" hidden>
-        <strong>扫码登录个人号</strong>
-        <p>需要在服务器设置 <code>WHATSAPP_WEB_ENABLED=true</code>。点击按钮后，用手机 WhatsApp「已关联的设备」扫描二维码。</p>
-        <p>二维码只显示在当前管理员页面，不会写入日志。个人号属于非官方接入，存在封号风险，建议使用测试号。</p>
-        <div class="channel-actions">
-          <button class="primary" type="button" id="whatsappWebLoginBtn">生成登录二维码</button>
-          <button class="ghost" type="button" id="whatsappWebLogoutBtn" hidden>退出登录</button>
+          <form id="aiForm" class="channel-form">
+            <label class="checkline">
+              <input id="aiEnabled" type="checkbox">
+              启用 AI 自动回复（总开关）
+            </label>
+
+            <label>
+              服务商预设
+              <select id="aiPreset">
+                <option value="custom">自定义 OpenAI 兼容接口</option>
+                <option value="pollinations">Pollinations 免费接口（无需 Key）</option>
+                <option value="ollama">本地 Ollama（无需 Key）</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="qwen">通义千问（DashScope 兼容模式）</option>
+                <option value="zhipu">智谱 GLM</option>
+              </select>
+              <span class="channel-note preset-hint" id="aiPresetHint" hidden></span>
+            </label>
+
+            <label>
+              API 地址
+              <input id="aiBaseUrl" type="url" spellcheck="false" maxlength="300" placeholder="https://api.openai.com/v1">
+            </label>
+
+            <label id="aiKeyLabel">
+              API Key <span class="channel-note">（免费/本地接口可留空）</span>
+              <input id="aiApiKey" type="password" autocomplete="off" spellcheck="false" maxlength="500" placeholder="sk-...">
+            </label>
+
+            <label>
+              模型
+              <input id="aiModel" type="text" spellcheck="false" maxlength="100" placeholder="gpt-4o-mini">
+            </label>
+
+            <label>
+              默认回复模式
+              <select id="aiDefaultMode">
+                <option value="suggest">只生成建议</option>
+                <option value="auto">自动回复</option>
+                <option value="first">仅首次接待</option>
+                <option value="after_hours">非工作时间</option>
+                <option value="off">关闭</option>
+              </select>
+            </label>
+
+            <label>
+              系统提示词
+              <textarea id="aiSystemPrompt" rows="5" maxlength="4000" placeholder="定义 AI 的身份、语气和业务边界"></textarea>
+            </label>
+
+            <div class="ai-form-grid">
+              <label>
+                工作时间开始
+                <input id="aiWorkStart" type="time" value="09:00">
+              </label>
+              <label>
+                工作时间结束
+                <input id="aiWorkEnd" type="time" value="18:00">
+              </label>
+              <label>
+                时区
+                <input id="aiWorkTimezone" type="text" maxlength="60" value="Asia/Shanghai">
+              </label>
+            </div>
+
+            <label>
+              回复延迟（毫秒）
+              <input id="aiDelayMs" type="number" min="0" max="60000" step="100" value="1500">
+            </label>
+
+            <label class="checkline">
+              <input id="aiIncludeGroups" type="checkbox">
+              群聊也启用 AI 自动回复
+            </label>
+
+            <p class="channel-note">支持 OpenAI、DeepSeek、通义千问、智谱等 OpenAI 兼容接口。Key 只保存在服务器数据库，不会回显到页面。AI 只处理已分配给客服的会话，并受员工权限和员工自己的 AI 开关控制。</p>
+
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="aiSaveBtn">保存 AI 配置</button>
+              <button class="ghost" type="button" id="aiTestBtn">测试连接</button>
+              <button class="ghost" type="button" id="aiClearBtn" hidden>清除 Key</button>
+            </div>
+            <div id="aiError" class="form-error" hidden></div>
+          </form>
+
+          <div class="channel-help">
+            <strong>回复模式说明</strong>
+            <p><b>只生成建议</b>：AI 生成草稿，客服确认后发送。<b>自动回复</b>：每条新客户消息自动回复。<b>仅首次接待</b>：只在还没有人工回复时自动回复一次。<b>非工作时间</b>：只在设置的工作时间之外自动回复。</p>
+          </div>
         </div>
-        <div id="whatsappWebQrWrap" class="qr-wrap" hidden>
-          <img id="whatsappWebQr" alt="WhatsApp 登录二维码" width="320" height="320">
-          <p>手机 WhatsApp → 设置 → 已关联的设备 → 关联设备，扫描上方二维码。</p>
-        </div>
-        <div id="whatsappWebError" class="form-error" hidden></div>
-      </div>
-
-      <p class="channel-note">WhatsApp 个人号统一在顶栏「上号」里添加、扫码和管理，可以挂多个账号。</p>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="translateStatus">
-        <span class="channel-dot" id="translateDot" aria-hidden="true"></span>
-        <div>
-          <strong>翻译服务</strong>
-          <span id="translateStatusText">正在检查配置…</span>
-        </div>
-      </div>
-
-      <form id="translateForm" class="channel-form">
-        <label>
-          翻译通道
-          <select id="translateProvider">
-            <option value="google">Google Cloud Translation API（官方，需要 Key）</option>
-            <option value="google-web">Google 网页翻译 · translate.googleapis.com（无需 Key）</option>
-            <option value="google-web-main">Google 网页翻译 · translate.google.com（无需 Key）</option>
-            <option value="google-chrome">Google Chrome 翻译接口（无需 Key）</option>
-            <option value="mymemory">MyMemory 免费翻译（无需 Key，有额度限制）</option>
-          </select>
-        </label>
-        <label id="translateKeyLabel">
-          Google Cloud Translation API Key
-          <input
-            id="translateKeyInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="AIza...（需要启用 Cloud Translation API）"
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">官方 API 需要 Key，保存前会验证。其余通道均无需 Key：Google 网页翻译、Chrome 翻译接口、MyMemory。它们都不是 Google 官方 API，可能限流或失效；当前通道失败时会自动尝试其他免费通道。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="translateSaveBtn">验证并保存</button>
-          <button class="ghost" type="button" id="translateClearBtn" hidden>清除 Key</button>
-        </div>
-        <div id="translateError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-help" id="translateKeyHelp">
-        <strong>怎么获取 Key？</strong>
-        <p>在 Google Cloud Console 启用 Cloud Translation API，创建 API Key 后填入这里。Key 仅用于服务端调用，不会发送到浏览器。没有 Key 时可在上方切换任意一个免费备用通道。</p>
-      </div>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="aiStatus">
-        <span class="channel-dot" id="aiDot" aria-hidden="true"></span>
-        <div>
-          <strong>AI 自动回复</strong>
-          <span id="aiStatusText">正在检查配置…</span>
-        </div>
-      </div>
-
-      <form id="aiForm" class="channel-form">
-        <label class="checkline">
-          <input id="aiEnabled" type="checkbox">
-          启用 AI 自动回复（总开关）
-        </label>
-
-        <label>
-          服务商预设
-          <select id="aiPreset">
-            <option value="custom">自定义 OpenAI 兼容接口</option>
-            <option value="pollinations">Pollinations 免费接口（无需 Key）</option>
-            <option value="ollama">本地 Ollama（无需 Key）</option>
-            <option value="openai">OpenAI</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="qwen">通义千问（DashScope 兼容模式）</option>
-            <option value="zhipu">智谱 GLM</option>
-          </select>
-          <span class="channel-note preset-hint" id="aiPresetHint" hidden></span>
-        </label>
-
-        <label>
-          API 地址
-          <input id="aiBaseUrl" type="url" spellcheck="false" maxlength="300" placeholder="https://api.openai.com/v1">
-        </label>
-
-        <label id="aiKeyLabel">
-          API Key <span class="channel-note">（免费/本地接口可留空）</span>
-          <input id="aiApiKey" type="password" autocomplete="off" spellcheck="false" maxlength="500" placeholder="sk-...">
-        </label>
-
-        <label>
-          模型
-          <input id="aiModel" type="text" spellcheck="false" maxlength="100" placeholder="gpt-4o-mini">
-        </label>
-
-        <label>
-          默认回复模式
-          <select id="aiDefaultMode">
-            <option value="suggest">只生成建议</option>
-            <option value="auto">自动回复</option>
-            <option value="first">仅首次接待</option>
-            <option value="after_hours">非工作时间</option>
-            <option value="off">关闭</option>
-          </select>
-        </label>
-
-        <label>
-          系统提示词
-          <textarea id="aiSystemPrompt" rows="5" maxlength="4000" placeholder="定义 AI 的身份、语气和业务边界"></textarea>
-        </label>
-
-        <div class="ai-form-grid">
-          <label>
-            工作时间开始
-            <input id="aiWorkStart" type="time" value="09:00">
-          </label>
-          <label>
-            工作时间结束
-            <input id="aiWorkEnd" type="time" value="18:00">
-          </label>
-          <label>
-            时区
-            <input id="aiWorkTimezone" type="text" maxlength="60" value="Asia/Shanghai">
-          </label>
-        </div>
-
-        <label>
-          回复延迟（毫秒）
-          <input id="aiDelayMs" type="number" min="0" max="60000" step="100" value="1500">
-        </label>
-
-        <label class="checkline">
-          <input id="aiIncludeGroups" type="checkbox">
-          群聊也启用 AI 自动回复
-        </label>
-
-        <p class="channel-note">支持 OpenAI、DeepSeek、通义千问、智谱等 OpenAI 兼容接口。Key 只保存在服务器数据库，不会回显到页面。AI 只处理已分配给客服的会话，并受员工权限和员工自己的 AI 开关控制。</p>
-
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="aiSaveBtn">保存 AI 配置</button>
-          <button class="ghost" type="button" id="aiTestBtn">测试连接</button>
-          <button class="ghost" type="button" id="aiClearBtn" hidden>清除 Key</button>
-        </div>
-        <div id="aiError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-help">
-        <strong>回复模式说明</strong>
-        <p><b>只生成建议</b>：AI 生成草稿，客服确认后发送。<b>自动回复</b>：每条新客户消息自动回复。<b>仅首次接待</b>：只在还没有人工回复时自动回复一次。<b>非工作时间</b>：只在设置的工作时间之外自动回复。</p>
-      </div>
+      </details>
     </div>
   </div>
 

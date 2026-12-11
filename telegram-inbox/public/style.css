@@ -1310,6 +1310,70 @@ textarea {
 
 .channels-card { width: min(620px, 100%); }
 
+.channel-section {
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 11px;
+  margin: 8px 0;
+  background: var(--ui-modal-soft, #f8fbfd);
+}
+
+.channel-section-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 11px 13px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.channel-section-head::-webkit-details-marker { display: none; }
+
+.channel-section-head::before {
+  content: "▸";
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 11px;
+  transition: transform .15s ease;
+}
+
+.channel-section[open] .channel-section-head::before { transform: rotate(90deg); }
+.channel-section[open] .channel-section-head { border-bottom: 1px solid var(--ui-modal-line, var(--line)); }
+
+.channel-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ui-modal-ink, var(--ink));
+}
+
+.channel-section-desc {
+  color: var(--ui-modal-muted, var(--muted));
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.channel-section-body { padding: 10px 13px 12px; }
+.channel-section-body > :first-child { margin-top: 0; }
+
+/* 段落里的小卡片不再单独描边，避免卡片套卡片 */
+.channel-section-body .channel-status,
+.channel-section-body .support-image-editor,
+.channel-section-body .share-card-panel,
+.channel-section-body .channel-help {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:root[data-theme] .channel-section-body .channel-status,
+:root[data-theme] .channel-section-body .support-image-editor,
+:root[data-theme] .channel-section-body .share-card-panel,
+:root[data-theme] .channel-section-body .channel-help {
+  background: transparent;
+  border-color: transparent;
+}
+
 .channel-divider {
   height: 1px;
   margin: 22px 0;

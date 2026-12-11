@@ -4899,6 +4899,8 @@ async function handleShareCardAction(event) {
 async function openChannelsModal() {
   if (!isAdminUser()) return;
   stopWhatsAppWebPolling();
+  // 从「管理 → 账号与渠道」打开时下面还压着管理弹层，抬一层保证看得见
+  $("#channelsModal").classList.add("modal-stacked");
   $("#channelsModal").hidden = false;
   $("#telegramTokenInput").value = "";
   $("#whatsappTokenInput").value = "";
@@ -7835,6 +7837,7 @@ function bindEvents() {
   $("#channelsClose").addEventListener("click", () => {
     stopWhatsAppWebPolling();
     $("#channelsModal").hidden = true;
+    $("#channelsModal").classList.remove("modal-stacked");
   });
   $("#aiForm").addEventListener("submit", saveAiSettings);
   $("#aiPreset").addEventListener("change", applyAiPreset);
@@ -8200,18 +8203,37 @@ function bindEvents() {
     if (event.target === $("#imageViewer")) closeImageViewer();
   });
 
+  // 弹层统一关闭：点遮罩（卡片外面）或按 Esc 关掉最上面那层，走各自的关闭按钮，保留原有收尾逻辑
+  function topVisibleModal() {
+    // 按 z-index 再按 DOM 顺序取最上面那层，堆叠弹层才不会关错
+    const open = Array.from(document.querySelectorAll(".modal"))
+      .filter(modal => !modal.hidden)
+      .map((modal, index) => ({ modal, index, z: Number(getComputedStyle(modal).zIndex) || 0 }));
+    if (!open.length) return null;
+    open.sort((a, b) => (a.z - b.z) || (a.index - b.index));
+    return open[open.length - 1].modal;
+  }
+
+  function closeModalElement(modal) {
+    const close = modal?.querySelector(".modal-close");
+    if (close) close.click();
+    else if (modal) modal.hidden = true;
+  }
+
+  document.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) return;
+    const modal = event.target.closest(".modal");
+    if (!modal || modal.hidden || event.target !== modal) return;
+    closeModalElement(modal);
+  });
+
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      closeImageViewer();
-      $("#channelsModal").hidden = true;
-      $("#teamModal").hidden = true;
-      $("#adminModal").hidden = true;
-      $("#aiModal").hidden = true;
-      $("#passwordModal").hidden = true;
-      $("#cannedModal").hidden = true;
-      $("#statsModal").hidden = true;
-      $("#appearanceModal").hidden = true;
-      $("#soundModal").hidden = true;
+    if (event.key !== "Escape") return;
+    closeImageViewer();
+    const modal = topVisibleModal();
+    if (modal) {
+      closeModalElement(modal);
+      event.preventDefault();
     }
   });
 
