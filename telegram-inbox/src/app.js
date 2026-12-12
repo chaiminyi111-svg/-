@@ -2400,7 +2400,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     let nextStatus = null;
     if (hasStatus) {
       nextStatus = String(body.status);
-      if (!["open", "pending", "closed"].includes(nextStatus)) {
+      if (!["open", "closed"].includes(nextStatus)) {
         return jsonError(res, 400, "会话状态不合法");
       }
       sets.push("status = ?");

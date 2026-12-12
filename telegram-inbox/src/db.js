@@ -228,6 +228,8 @@ function openDatabase(dbPath) {
     SET assigned_at = COALESCE(last_message_at, created_at, updated_at)
     WHERE assignee_id IS NOT NULL AND assigned_at IS NULL
   `);
+  // 「跟进中」已从界面下线，历史 pending 会话回到待处理，否则列表里会出现操作不了的状态
+  db.exec("UPDATE conversations SET status = 'open', resolved_at = NULL WHERE status = 'pending'");
   return db;
 }
 

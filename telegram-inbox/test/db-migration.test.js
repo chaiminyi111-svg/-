@@ -53,3 +53,30 @@ test("重建 channel_accounts 时不会因为触发器引用而失败", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("历史 pending 会话在启动时归到待处理", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dbpending-"));
+  const file = path.join(dir, "inbox.db");
+  const now = new Date().toISOString();
+  const first = openDatabase(file);
+  first.prepare(
+    `INSERT INTO conversations (telegram_chat_id, title, status, resolved_at, created_at, updated_at)
+     VALUES ('chat-pending', '老会话', 'pending', ?, ?, ?)`
+  ).run(now, now, now);
+  first.prepare(
+    `INSERT INTO conversations (telegram_chat_id, title, status, created_at, updated_at)
+     VALUES ('chat-open', '正常会话', 'open', ?, ?)`
+  ).run(now, now);
+  first.close();
+
+  const db = openDatabase(file);
+  try {
+    const pending = db.prepare("SELECT status, resolved_at FROM conversations WHERE telegram_chat_id = 'chat-pending'").get();
+    assert.equal(pending.status, "open");
+    assert.equal(pending.resolved_at, null);
+    assert.equal(db.prepare("SELECT status FROM conversations WHERE telegram_chat_id = 'chat-open'").get().status, "open");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE status = 'pending'").get().c, 0);
+  } finally {
+    db.close();
+  }
+});

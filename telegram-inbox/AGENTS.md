@@ -496,3 +496,9 @@ if (state === "ok") return true;                                          // 明
 侧栏原来的两行筛选只留一行：`待处理 / 跟进中 / 已关闭 / 全部 / 重复` 整行删掉了，因为现在状态只有 `open` / `closed` 两态，「已关闭」的会话直接留在列表里、行内 `.status-chip` 标出状态即可，不需要再筛。`重复` 入口一并删掉，重复客户仍在行内显示「重复 ×N」角标，统计弹窗里的重复面板（`loadDuplicatePanel()`）照旧，服务端 `?duplicates=1` 接口也保留。
 默认筛选改成 `status: "all"`，注意有两处：`state.filters` 初始值（第 124 行附近）和 `logout()` 里的 `state.filters = {...}` 重置（第 539 行附近）。只改一处的话登录后仍会回到 `status: "open"`，关闭的会话就又看不见了。
 `我的 / 未分配 / 全部` 这行保留：客服靠「我的」只看自己的，管理员靠「未分配」找漏派的会话，删了客服会看到全组会话。
+
+### 「跟进中」状态彻底下线（2026-12-19）
+
+界面只留 `open` / `closed`。`src/db.js` 的 `openDatabase()` 末尾加了一句 `UPDATE conversations SET status = 'open', resolved_at = NULL WHERE status = 'pending'`，每次启动都会跑（幂等），把历史 pending 会话归到待处理；线上那 2 个已归位。
+`PATCH /api/conversations/:id` 的状态白名单同步收窄成 `["open", "closed"]`，再传 `pending` 直接 400。注意表结构的 CHECK 约束和 `store.js` 的统计查询里仍保留 `pending` 字样：改 CHECK 要重建整张表，收益不大，留着当只读兼容。
+`test/db-migration.test.js` 有用例覆盖「pending 会话重新打开库后变成 open」。
