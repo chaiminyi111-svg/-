@@ -158,14 +158,6 @@
           <button class="scope-tab active" type="button" data-scope="all">全部 <span id="countAll">0</span></button>
         </div>
 
-        <div class="status-tabs" role="tablist" aria-label="会话状态">
-          <button class="status-tab active" type="button" data-status="open">待处理</button>
-          <button class="status-tab" type="button" data-status="pending">跟进中</button>
-          <button class="status-tab" type="button" data-status="closed">已关闭</button>
-          <button class="status-tab" type="button" data-status="all">全部</button>
-          <button class="status-tab duplicate-tab" type="button" data-duplicates="1" hidden title="同一客户在本组多个号上出现">重复 <span id="duplicateTabCount">0</span></button>
-        </div>
-
         <details class="sidebar-stats-details" id="sidebarStatsDetails">
           <summary class="sidebar-stats-summary">
             <span id="sidebarStatsSummaryLabel">今日统计</span>
@@ -1684,7 +1676,7 @@
         <div class="help-section-body">
         <ul>
           <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
-          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，顶部按「待处理 / 跟进中 / 已关闭」筛选。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
+          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，列表按最后一条消息排序，关闭过的会话也留在列表里（带「已关闭」标记）。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
           <li><b>回复</b>：Enter 发送，Shift + Enter 换行；管理员开启翻译后会自动识别语言。</li>
           <li><b>发文件</b>：点「附件」选文件，或直接把文件拖进聊天区、Ctrl+V 粘贴，单个最大 50MB，任意格式都行（图片直接显示，其余发成文件卡片）。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>

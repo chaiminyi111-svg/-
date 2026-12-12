@@ -490,3 +490,9 @@ if (state === "ok") return true;                                          // 明
 三个入口共用 `uploadAttachment()`：点「附件」、把文件拖进 `#chatPanel`（`bindChatFileDrop()`，拖入时给面板加 `.drag-over` 显示虚线遮罩）、Ctrl+V 粘贴（`handlePastedFile()`，任意文件类型，不再只认图片）。
 一次拖多个文件时 `sendDroppedFiles()` 串行发送：必须等 `state.uploading` / `state.sending` 落回 false 再发下一个，否则后一个会覆盖前一个的上传状态。
 `test/modals.test.js` 会校验文件选择器没有 accept 白名单、拖拽和粘贴入口都还在；服务端文档发送由 `test/app.test.js` 里的 PDF 用例覆盖。
+
+### 会话列表去掉状态筛选行（2026-12-19）
+
+侧栏原来的两行筛选只留一行：`待处理 / 跟进中 / 已关闭 / 全部 / 重复` 整行删掉了，因为现在状态只有 `open` / `closed` 两态，「已关闭」的会话直接留在列表里、行内 `.status-chip` 标出状态即可，不需要再筛。`重复` 入口一并删掉，重复客户仍在行内显示「重复 ×N」角标，统计弹窗里的重复面板（`loadDuplicatePanel()`）照旧，服务端 `?duplicates=1` 接口也保留。
+默认筛选改成 `status: "all"`，注意有两处：`state.filters` 初始值（第 124 行附近）和 `logout()` 里的 `state.filters = {...}` 重置（第 539 行附近）。只改一处的话登录后仍会回到 `status: "open"`，关闭的会话就又看不见了。
+`我的 / 未分配 / 全部` 这行保留：客服靠「我的」只看自己的，管理员靠「未分配」找漏派的会话，删了客服会看到全组会话。

@@ -105,3 +105,13 @@ test("附件不限格式，支持拖拽和粘贴文件", () => {
   assert.match(app, /function bindChatFileDrop\(\)/);
   assert.match(app, /void sendDroppedFiles\(files\)/);
 });
+
+test("会话列表不再有状态下拉式筛选，关闭的会话直接留在列表里", () => {
+  assert.ok(!html.includes('class="status-tabs"'), "状态筛选行应已移除");
+  assert.ok(!html.includes('data-status="open"'), "状态筛选按钮应已移除");
+  assert.ok(!html.includes('data-duplicates="1"'), "重复筛选入口应已移除");
+  assert.match(app, /filters: \{ scope: "all", status: "all", q: "" \}/);
+  assert.ok(!/renderDuplicateTab/.test(app), "renderDuplicateTab 应已删除");
+  // 列表行仍要标出已关闭，否则关掉的会话混在列表里看不出来
+  assert.match(app, /status\.className = "status-chip " \+ conversation\.status/);
+});

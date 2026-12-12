@@ -121,7 +121,7 @@ const state = {
   generatedInvites: new Map(),
   openInviteGroups: new Set(),
   poolAccounts: [],
-  filters: { scope: "all", status: "open", q: "", duplicates: false },
+  filters: { scope: "all", status: "all", q: "" },
   mode: "shared",
   cannedReplies: [],
   editingCannedId: null,
@@ -536,7 +536,7 @@ function showLogin() {
   state.messageCache.clear();
   state.conversations = [];
   state.counts = {};
-  state.filters = { scope: "all", status: "open", q: "" };
+  state.filters = { scope: "all", status: "all", q: "" };
   state.aiSuggestion = null;
   state.aiPrefs = null;
   updateTaskbarBadge(0);
@@ -623,7 +623,6 @@ async function loadConversations(options = {}) {
     limit: "50"
   });
   if (state.filters.q) params.set("q", state.filters.q);
-  if (state.filters.duplicates) params.set("duplicates", "1");
 
   try {
     const data = await api(`/api/conversations?${params.toString()}`);
@@ -631,7 +630,6 @@ async function loadConversations(options = {}) {
     state.counts = data.counts || {};
     renderConversationList();
     renderCounts();
-    renderDuplicateTab();
     scheduleSidebarStats();
 
     if (state.activeId) {
@@ -655,18 +653,6 @@ async function loadConversations(options = {}) {
   } catch (error) {
     if (!options.silent && error.status !== 401) showToast(error.message, "error");
   }
-}
-
-function renderDuplicateTab() {
-  const tab = document.querySelector("[data-duplicates]");
-  const count = Number(state.counts?.duplicateContacts || 0);
-  if (tab) {
-    tab.hidden = false;
-    tab.classList.toggle("active", Boolean(state.filters.duplicates));
-    tab.classList.toggle("has-dup", count > 0);
-  }
-  const label = document.getElementById("duplicateTabCount");
-  if (label) label.textContent = String(count);
 }
 
 function renderCounts() {
@@ -786,7 +772,7 @@ function buildConversationItem(conversation) {
     const dup = document.createElement("span");
     dup.className = "duplicate-chip";
     dup.textContent = `重复 ×${conversation.duplicateAccounts || conversation.duplicateCount || 2}`;
-    dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话，点「重复」筛选可集中查看`;
+    dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话`;
     meta.appendChild(dup);
   }
   const status = document.createElement("span");
@@ -7794,26 +7780,6 @@ function bindEvents() {
     tab.addEventListener("click", () => {
       $$(".scope-tab").forEach(item => item.classList.toggle("active", item === tab));
       state.filters.scope = tab.dataset.scope;
-      loadConversations();
-    });
-  });
-
-  $$(".status-tab").forEach(tab => {
-    tab.addEventListener("click", () => {
-      if (tab.dataset.duplicates) {
-        state.filters.duplicates = !state.filters.duplicates;
-        if (state.filters.duplicates) state.filters.status = "all";
-        $$(".status-tab").forEach(item => item.classList.toggle("active", item === tab && state.filters.duplicates));
-        if (!state.filters.duplicates) {
-          const all = document.querySelector('.status-tab[data-status="all"]');
-          if (all) all.classList.add("active");
-        }
-        loadConversations();
-        return;
-      }
-      state.filters.duplicates = false;
-      $$(".status-tab").forEach(item => item.classList.toggle("active", item === tab));
-      state.filters.status = tab.dataset.status;
       loadConversations();
     });
   });

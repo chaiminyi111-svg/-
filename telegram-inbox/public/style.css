@@ -523,30 +523,6 @@ textarea {
   box-shadow: 0 2px 8px rgba(23, 48, 73, .09);
 }
 
-.status-tabs {
-  display: flex;
-  gap: 6px;
-  padding: 0 16px 10px;
-  overflow-x: auto;
-}
-
-.status-tab {
-  border: 1px solid transparent;
-  background: transparent;
-  border-radius: 999px;
-  padding: 4px 10px;
-  color: #70849a;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.status-tab.active {
-  border-color: #cfe4f2;
-  background: #eaf6fd;
-  color: var(--tg-dark);
-  font-weight: 700;
-}
-
 .sidebar-stats-details {
   margin: 0 16px 10px;
 }
@@ -3206,12 +3182,6 @@ input:focus, select:focus, textarea:focus {
   color: var(--ui-sidebar-ink);
   box-shadow: 0 2px 8px rgba(0, 0, 0, .10);
 }
-.status-tab { color: var(--ui-sidebar-muted); }
-.status-tab.active {
-  border-color: var(--ui-sidebar-active-border);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent-2);
-}
 .sidebar-stats {
   border-color: var(--ui-sidebar-border);
   background: var(--ui-sidebar-soft-2);
@@ -3781,15 +3751,6 @@ input:focus, select:focus, textarea:focus {
 .team-daily .team-count { display: inline-block; min-width: 16px; font-weight: 800; }
 .team-daily .team-count.dup { color: #b3261e; }
 .team-daily .team-zero { color: #a5b2c0; font-weight: 400; }
-.duplicate-tab {
-  color: #b3261e;
-}
-
-.duplicate-tab.has-dup {
-  border-color: rgba(179, 38, 30, 0.45);
-  font-weight: 600;
-}
-
 .duplicate-chip {
   display: inline-flex;
   align-items: center;
