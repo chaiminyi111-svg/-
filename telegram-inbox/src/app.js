@@ -82,6 +82,7 @@ const {
 } = require("./util");
 const {
   agentCapacity,
+  assignMany,
   capacityLimitFor,
   readSettings,
   saveSettings
@@ -2455,6 +2456,45 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       broadcaster?.broadcastToAgents?.({ type: "conversation.removed", conversationId: id }, summary.assigneeId);
     }
     res.json({ conversation: summary });
+  });
+
+  // 一键派单：把本组未派单的待处理会话按规则分给客服
+  app.post("/api/conversations/bulk-assign", requireAuth, (req, res) => {
+    if (!["super_admin", "admin", "agent"].includes(req.user.role)) {
+      return jsonError(res, 403, "只有组长可以一键派单");
+    }
+    const strategy = ["least_active", "round_robin"].includes(req.body?.strategy)
+      ? req.body.strategy
+      : "least_active";
+    const superAdmin = isSuperAdmin(req.user);
+    const groupId = req.user.groupId ? Number(req.user.groupId) : null;
+    if (!superAdmin && !groupId) return jsonError(res, 400, "你还没有加入分组，无法派单");
+
+    const where = ["status = 'open'", "assignee_id IS NULL"];
+    const params = [];
+    if (superAdmin) {
+      // 组内派单归组长，超管只兜底没有分组归属的会话
+      where.push("group_id IS NULL");
+    } else {
+      where.push("group_id = ?");
+      params.push(groupId);
+    }
+    const ids = db.prepare(
+      `SELECT id FROM conversations WHERE ${where.join(" AND ")} ORDER BY COALESCE(last_message_at, created_at) ASC`
+    ).all(...params).map(row => Number(row.id));
+
+    const { assigned, skipped } = assignMany(db, ids, config, { ignoreEnabled: true, strategy, strictGroup: true });
+    for (const item of assigned) {
+      audit(db, req.user.id, "conversation.assigned", "conversation", item.conversationId, JSON.stringify({
+        assigneeId: item.agentId,
+        bulk: strategy
+      }));
+      broadcaster?.broadcast({
+        type: "conversation.updated",
+        conversation: toConversationSummary(getConversationById(db, item.conversationId))
+      });
+    }
+    res.json({ strategy, candidates: ids.length, assigned, skipped });
   });
 
   const statsScope = req => {

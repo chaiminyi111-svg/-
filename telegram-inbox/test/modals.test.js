@@ -115,3 +115,12 @@ test("会话列表不再有状态下拉式筛选，关闭的会话直接留在�
   // 列表行仍要标出已关闭，否则关掉的会话混在列表里看不出来
   assert.match(app, /status\.className = "status-chip " \+ conversation\.status/);
 });
+
+test("侧栏提供一键派单入口", () => {
+  assert.match(html, /<button id="bulkAssignBtn"[^>]*>一键派单/);
+  assert.match(html, /id="bulkAssignLoads"/);
+  assert.match(app, /function openBulkAssignMenu\(/);
+  assert.match(app, /api\("\/api\/conversations\/bulk-assign", \{/);
+  assert.match(app, /strategy: "round_robin"/);
+  assert.match(app, /strategy: "least_active"/);
+});

@@ -71,15 +71,18 @@ function saveSettings(db, settings) {
   return next;
 }
 
-function autoAssignConversation(db, conversationId, config = {}) {
+function autoAssignConversation(db, conversationId, config = {}, options = {}) {
   const conversation = db.prepare("SELECT id, group_id FROM conversations WHERE id = ?").get(conversationId);
   if (!conversation) return null;
   const groupId = conversation.group_id || null;
   const settings = groupId ? readSettings(db, config, groupId) : readSettings(db, config);
-  if (!settings.enabled) return null;
+  // 手动一键派单不看「自动派单」开关，只看策略和每人上限
+  if (!settings.enabled && !options.ignoreEnabled) return null;
 
-  const order = settings.strategy === "round_robin" ? "u.id ASC" : "active ASC, u.id ASC";
-  const groupFilter = groupId ? "AND u.group_id = ?" : "";
+  const strategy = options.strategy || settings.strategy;
+  const order = strategy === "round_robin" ? "u.id ASC" : "active ASC, u.id ASC";
+  // strictGroup：没有分组归属的会话只派给同样没有分组的客服，和单条派单的规则保持一致
+  const groupFilter = groupId ? "AND u.group_id = ?" : options.strictGroup ? "AND u.group_id IS NULL" : "";
   const agents = db.prepare(
     `SELECT u.id, u.display_name,
             (SELECT COUNT(*) FROM conversations c
@@ -94,7 +97,7 @@ function autoAssignConversation(db, conversationId, config = {}) {
   if (!agents.length) return null;
 
   let chosen;
-  if (settings.strategy === "round_robin") {
+  if (strategy === "round_robin") {
     const cursorKey = groupId ? `auto_assign_cursor_group_${groupId}` : "auto_assign_cursor";
     const cursor = Number(getSetting(db, cursorKey, "0")) || 0;
     chosen = agents[cursor % agents.length];
@@ -112,6 +115,28 @@ function autoAssignConversation(db, conversationId, config = {}) {
 
   if (!Number(result.changes)) return null;
   return { id: chosen.id, displayName: chosen.display_name };
+}
+
+function assignMany(db, conversationIds, config = {}, options = {}) {
+  const assigned = [];
+  const skipped = [];
+  // 只派「待处理且没人接」的会话：已派单的不重派，已关闭的不动
+  const eligible = db.prepare(
+    "SELECT 1 AS ok FROM conversations WHERE id = ? AND status = 'open' AND assignee_id IS NULL"
+  );
+  for (const id of conversationIds) {
+    if (!eligible.get(Number(id))) {
+      skipped.push(Number(id));
+      continue;
+    }
+    const agent = autoAssignConversation(db, id, config, options);
+    if (agent) {
+      assigned.push({ conversationId: Number(id), agentId: agent.id, agentName: agent.displayName });
+    } else {
+      skipped.push(Number(id));
+    }
+  }
+  return { assigned, skipped };
 }
 
 function agentCapacity(db, agentId, excludeIds = []) {
@@ -132,6 +157,7 @@ function capacityLimitFor(db, config = {}, agent) {
 
 module.exports = {
   agentCapacity,
+  assignMany,
   capacityLimitFor,
   normalizeMaxActive,
   readSettings,

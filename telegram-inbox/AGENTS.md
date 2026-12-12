@@ -502,3 +502,13 @@ if (state === "ok") return true;                                          // 明
 界面只留 `open` / `closed`。`src/db.js` 的 `openDatabase()` 末尾加了一句 `UPDATE conversations SET status = 'open', resolved_at = NULL WHERE status = 'pending'`，每次启动都会跑（幂等），把历史 pending 会话归到待处理；线上那 2 个已归位。
 `PATCH /api/conversations/:id` 的状态白名单同步收窄成 `["open", "closed"]`，再传 `pending` 直接 400。注意表结构的 CHECK 约束和 `store.js` 的统计查询里仍保留 `pending` 字样：改 CHECK 要重建整张表，收益不大，留着当只读兼容。
 `test/db-migration.test.js` 有用例覆盖「pending 会话重新打开库后变成 open」。
+
+### 一键派单（2026-12-19）
+
+侧栏「我的/未分配/全部」下面多了一条 `#bulkAssignBar`：按钮 `一键派单 N` + 一行 `1号 1 · 2号 2 · 3号 3` 的当前接待数（取 `state.users` 里 `activeConversationCount`，按 `state.me.groupId` 过滤 `role === "agent"`）。点开是 `.assign-menu` 弹层，列出每人手上几个，再选「轮流派」或「手上最少优先」。
+
+接口 `POST /api/conversations/bulk-assign`，body `{ strategy: "round_robin" | "least_active" }`，返回 `{ strategy, candidates, assigned: [{conversationId, agentId, agentName}], skipped: [id] }`。权限和单条派单一致：组长只派本组、超管只兜底 `group_id IS NULL` 的会话、`viewer` 拒绝。会话按 `last_message_at` 从旧到新派，先派等得久的。
+
+复用 `src/assignment.js`：`autoAssignConversation(db, id, config, options)` 新增 `options.ignoreEnabled`（手动派单不看「自动派单」开关）和 `options.strategy`（覆盖存库策略）、`options.strictGroup`（无分组会话只派给无分组客服，和 PATCH 单条派单的组规则对齐）；新增 `assignMany()` 只处理 `status='open' AND assignee_id IS NULL`，已派单和已关闭的一律跳过并计入 `skipped`。
+注意 `autoAssignConversation` 内部只按 `assignee_id IS NULL` 更新，不校验状态，所以「不能派已关闭会话」这条约束放在 `assignMany` 的前置检查里，别只依赖它。
+每人上限走 `readSettings().maxActive`（0 = 不限）。超管登录不会触发 `loadUsers()`（`isGroupLeaderUser()` 不含 super_admin），所以超管视角那条负载行会显示「暂无可派客服」，这是预期行为。

@@ -1,0 +1,215 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { openDatabase } = require("../src/db");
+const { assignMany, saveSettings } = require("../src/assignment");
+
+function seed() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bulkassign-"));
+  const db = openDatabase(path.join(dir, "inbox.db"));
+  const now = new Date().toISOString();
+  const groupId = Number(db.prepare(
+    "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES ('一组', 1, '', ?, ?)"
+  ).run(now, now).lastInsertRowid);
+  const agents = ["甲", "乙", "丙"].map(name => Number(db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+     VALUES (?, ?, 'x', 'agent', 1, ?, ?, ?)`
+  ).run(name, name, groupId, now, now).lastInsertRowid));
+  const conversations = [];
+  for (let i = 0; i < 4; i += 1) {
+    conversations.push(Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, title, status, group_id, created_at, updated_at)
+       VALUES (?, ?, 'open', ?, ?, ?)`
+    ).run(`chat-${i}`, `客户${i}`, groupId, now, now).lastInsertRowid));
+  }
+  return { db, groupId, agents, conversations };
+}
+
+function assigneeOf(db, id) {
+  return db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(id).assignee_id;
+}
+
+test("一键派单按「手上最少」把会话摊开，不管自动派单开关", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0 });
+    const { assigned, skipped } = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
+    assert.equal(assigned.length, 4);
+    assert.equal(skipped.length, 0);
+    const counts = agents.map(id => db.prepare(
+      "SELECT COUNT(*) c FROM conversations WHERE assignee_id = ? AND status != 'closed'"
+    ).get(id).c);
+    assert.deepEqual(counts.map(Number), [2, 1, 1], "4 个会话应尽量摊平");
+  } finally {
+    db.close();
+  }
+});
+
+test("一键派单按「轮流」按顺序轮着分", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0 });
+    const { assigned } = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "round_robin" });
+    assert.deepEqual(
+      assigned.map(item => item.agentId),
+      [agents[0], agents[1], agents[2], agents[0]]
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test("一键派单遵守每人接待上限，满了就跳过", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 1 });
+    const { assigned, skipped } = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
+    assert.equal(assigned.length, 3);
+    assert.deepEqual(skipped, [conversations[3]]);
+    assert.equal(assigneeOf(db, conversations[3]), null);
+    for (const id of agents) {
+      assert.equal(db.prepare(
+        "SELECT COUNT(*) c FROM conversations WHERE assignee_id = ? AND status != 'closed'"
+      ).get(id).c, 1);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test("已派单或已关闭的会话不会被一键派单改动", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0 });
+    db.prepare("UPDATE conversations SET assignee_id = ? WHERE id = ?").run(agents[2], conversations[0]);
+    db.prepare("UPDATE conversations SET status = 'closed' WHERE id = ?").run(conversations[1]);
+    const { assigned, skipped } = assignMany(db, [conversations[0], conversations[1]], {}, {
+      ignoreEnabled: true,
+      strategy: "least_active"
+    });
+    assert.equal(assigned.length, 0, "已派单 / 已关闭都不应被重新分配");
+    assert.deepEqual(skipped, [conversations[0], conversations[1]]);
+    assert.equal(assigneeOf(db, conversations[0]), agents[2]);
+    assert.equal(assigneeOf(db, conversations[1]), null);
+  } finally {
+    db.close();
+  }
+});
+
+const { bootstrapAdmin } = require("../src/db");
+const { hashPassword } = require("../src/auth");
+const { createApp } = require("../src/app");
+const { createLogger } = require("../src/util");
+const { createAccountsService } = require("../src/accounts");
+
+async function startApi() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bulkapi-"));
+  const config = {
+    root: path.resolve(__dirname, ".."),
+    dataDir: dir,
+    dbPath: path.join(dir, "test.db"),
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "root",
+    adminPassword: "root-pass-123",
+    adminDisplayName: "超级管理员",
+    sessionDays: 7,
+    trustProxy: false,
+    cookieSecure: false,
+    publicOrigin: "",
+    personalAccountsEnabled: true,
+    logLevel: "error"
+  };
+  const db = openDatabase(config.dbPath);
+  bootstrapAdmin(db, config);
+  const logger = createLogger("error");
+  const accounts = createAccountsService({ db, config, logger });
+  const app = createApp({ db, config, logger, accounts });
+  const server = await new Promise(resolve => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+  return {
+    db,
+    config,
+    base: `http://127.0.0.1:${server.address().port}`,
+    async close() {
+      await new Promise(resolve => server.close(resolve));
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+async function apiLogin(base, username, password) {
+  const response = await fetch(`${base}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username, password })
+  });
+  assert.equal(response.status, 200);
+  return response.headers.getSetCookie()[0].split(";")[0];
+}
+
+test("一键派单接口：组长只能派本组未派单会话，超管只兜底无分组会话", async t => {
+  const ctx = await startApi();
+  t.after(() => ctx.close());
+  const now = new Date().toISOString();
+  const db = ctx.db;
+
+  const groupId = Number(db.prepare(
+    "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES ('一组', 1, '{\"enabled\":false,\"strategy\":\"least_active\",\"maxActive\":0}', ?, ?)"
+  ).run(now, now).lastInsertRowid);
+
+  const makeUser = (username, role, group) => Number(db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 1, ?, ?, ?)`
+  ).run(username, username, hashPassword("pass-1234"), role, group, now, now).lastInsertRowid);
+  makeUser("leader1", "admin", groupId);
+  makeUser("agent1", "agent", groupId);
+  makeUser("agent2", "agent", groupId);
+  makeUser("agent0", "agent", null);
+
+  const insertConversation = (chatId, group, status = "open", assignee = null) => Number(db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, title, status, group_id, assignee_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(chatId, chatId, status, group, assignee, now, now).lastInsertRowid);
+
+  const g1 = insertConversation("g-1", groupId);
+  const g2 = insertConversation("g-2", groupId);
+  const g3 = insertConversation("g-3", groupId);
+  const closed = insertConversation("g-closed", groupId, "closed");
+  const loose = insertConversation("loose-1", null);
+
+  const leaderCookie = await apiLogin(ctx.base, "leader1", "pass-1234");
+  const leaderCall = await fetch(`${ctx.base}/api/conversations/bulk-assign`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: leaderCookie },
+    body: JSON.stringify({ strategy: "round_robin" })
+  });
+  assert.equal(leaderCall.status, 200);
+  const leaderResult = await leaderCall.json();
+  assert.equal(leaderResult.candidates, 3, "只派本组待处理且未派单的 3 个");
+  assert.equal(leaderResult.assigned.length, 3);
+  assert.equal(leaderResult.skipped.length, 0);
+  const assignees = new Set(leaderResult.assigned.map(item => item.agentId));
+  assert.equal(assignees.size, 2, "两个客服轮流接单");
+  for (const id of [g1, g2, g3]) {
+    assert.notEqual(db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(id).assignee_id, null);
+  }
+  assert.equal(db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(closed).assignee_id, null);
+  assert.equal(db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(loose).assignee_id, null, "别组的会话不该被组长派出去");
+
+  const rootCookie = await apiLogin(ctx.base, "root", "root-pass-123");
+  const rootCall = await fetch(`${ctx.base}/api/conversations/bulk-assign`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: rootCookie },
+    body: JSON.stringify({ strategy: "least_active" })
+  });
+  assert.equal(rootCall.status, 200);
+  const rootResult = await rootCall.json();
+  assert.deepEqual(rootResult.assigned.map(item => item.conversationId), [loose], "超管只兜底没有分组归属的会话");
+});

@@ -578,7 +578,119 @@ function showLogin() {
 async function loadUsers() {
   const data = await api(`/api/users${isAdminUser() ? "?includeInactive=1" : ""}`);
   state.users = data.users.filter(user => user.active);
+  renderBulkAssignBar();
   if (state.active) renderChatHeader();
+}
+
+function canBulkAssign() {
+  return ["super_admin", "admin", "agent"].includes(state.me?.role);
+}
+
+function bulkAssignAgents() {
+  const myGroup = state.me?.role === "super_admin" ? null : Number(state.me?.groupId || 0) || null;
+  return (state.users || [])
+    .filter(user => user.active !== false && user.role === "agent")
+    .filter(user => (user.groupId ? Number(user.groupId) : null) === myGroup);
+}
+
+function renderBulkAssignBar() {
+  const bar = $("#bulkAssignBar");
+  if (!bar) return;
+  if (!canBulkAssign()) {
+    bar.hidden = true;
+    return;
+  }
+  const count = Number(state.counts?.unassigned || 0);
+  const agents = bulkAssignAgents();
+  bar.hidden = false;
+  $("#bulkAssignCount").textContent = String(count);
+  $("#bulkAssignBtn").disabled = count === 0 || !agents.length;
+  $("#bulkAssignBtn").title = !agents.length
+    ? "本组还没有可派单的客服"
+    : count
+      ? `把 ${count} 个未派单的会话按规则分给客服`
+      : "现在没有未派单的会话";
+  $("#bulkAssignLoads").textContent = agents.length
+    ? `${agents.slice(0, 5).map(user => `${user.displayName} ${Number(user.activeConversationCount || 0)}`).join(" · ")}${agents.length > 5 ? " …" : ""}`
+    : "暂无可派客服";
+}
+
+function openBulkAssignMenu(anchorEl) {
+  closeAssignMenu();
+  const count = Number(state.counts?.unassigned || 0);
+  const agents = bulkAssignAgents();
+
+  const menu = document.createElement("div");
+  menu.className = "assign-menu";
+  menu.setAttribute("role", "menu");
+
+  const title = document.createElement("div");
+  title.className = "assign-menu-title";
+  title.textContent = `把 ${count} 个未派单会话派出去`;
+  menu.appendChild(title);
+
+  for (const user of agents) {
+    const cap = userCapacity(user);
+    const row = document.createElement("div");
+    row.className = "assign-menu-load-line";
+    row.textContent = `${user.displayName} 手上 ${Number(user.activeConversationCount || 0)}${cap ? `/${cap}` : ""}`;
+    menu.appendChild(row);
+  }
+
+  const rules = [
+    { strategy: "round_robin", label: "轮流派", hint: "一个接一个轮着给，最公平" },
+    { strategy: "least_active", label: "手上最少优先", hint: "谁手上未结束的会话最少给谁" }
+  ];
+  for (const rule of rules) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "assign-menu-item";
+    button.disabled = !agents.length || count === 0;
+    const name = document.createElement("span");
+    name.textContent = rule.label;
+    const hint = document.createElement("span");
+    hint.className = "assign-menu-load";
+    hint.textContent = rule.hint;
+    button.append(name, hint);
+    button.addEventListener("click", () => {
+      closeAssignMenu();
+      void bulkAssign(rule.strategy);
+    });
+    menu.appendChild(button);
+  }
+
+  document.body.appendChild(menu);
+  positionAssignMenu(menu, anchorEl);
+}
+
+async function bulkAssign(strategy) {
+  const count = Number(state.counts?.unassigned || 0);
+  try {
+    const data = await api("/api/conversations/bulk-assign", {
+      method: "POST",
+      body: { strategy }
+    });
+    const assigned = data.assigned || [];
+    const skipped = data.skipped || [];
+    if (!assigned.length) {
+      showToast(skipped.length
+        ? `${skipped.length} 个会话没派出去：本组客服都满员了`
+        : "现在没有未派单的会话", "error");
+      return;
+    }
+    const tally = new Map();
+    for (const item of assigned) {
+      tally.set(item.agentName, (tally.get(item.agentName) || 0) + 1);
+    }
+    const summary = [...tally.entries()].map(([name, n]) => `${name} ${n}`).join("、");
+    const tail = skipped.length ? `，${skipped.length} 个没派出去（客服满员）` : "";
+    showToast(`已派 ${assigned.length}/${count} 个：${summary}${tail}`);
+    await loadConversations({ silent: true });
+    scheduleUsersRefresh();
+    scheduleSidebarStats();
+  } catch (error) {
+    showToast(error.message || "派单失败", "error");
+  }
 }
 
 async function loadAiPreferences() {
@@ -659,6 +771,8 @@ function renderCounts() {
   $("#countMine").textContent = state.counts.mine ?? 0;
   $("#countUnassigned").textContent = state.counts.unassigned ?? 0;
   $("#countAll").textContent = state.counts.all ?? 0;
+
+  renderBulkAssignBar();
 
   const total = state.counts.all ?? 0;
   const open = state.counts.open ?? 0;
@@ -895,6 +1009,10 @@ function openAssignMenu(conversation, anchorEl) {
   }
 
   document.body.appendChild(menu);
+  positionAssignMenu(menu, anchorEl);
+}
+
+function positionAssignMenu(menu, anchorEl) {
   const rect = anchorEl.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
   const below = rect.bottom + 6;
@@ -7782,6 +7900,10 @@ function bindEvents() {
       state.filters.scope = tab.dataset.scope;
       loadConversations();
     });
+  });
+
+  $("#bulkAssignBtn").addEventListener("click", event => {
+    openBulkAssignMenu(event.currentTarget);
   });
 
   $("#conversationStatusBtn").addEventListener("click", () => {
