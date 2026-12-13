@@ -647,3 +647,14 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 
 - `.bat` 由 nginx 以 `application/octet-stream` 下发（`mime.types` 里没有 bat），浏览器可能提示"不常见的下载内容"，页面已写明点「保留」。
 - 页面 `/download` 的按钮是普通 `<a href>`，`download.js` 只负责把版本号和大小填进去，JS 挂了也能点。
+
+## 品牌与发版（2026-12 第二十批）
+
+产品对外名称统一为 **ailis**（小写，logo 是渐变圆角块里的小写 `a` + 一个黄点）。改名时这几处要一起动，漏一处就会看到旧名：
+`public/index.html`（title / apple-mobile-web-app-title / 登录页与顶栏 brand / 大屏 h1）、`public/app.js`（三处 `document.title`）、`public/manifest.webmanifest`（name / short_name / description）、`public/download.html`、`src/ops.js` 与 `src/watchdog.js` 的 Telegram 告警文案、`src/security.js` 与 `src/app.js` 的 TOTP issuer、`desktop/main.js` 的窗口与托盘标题。
+
+图标不要手改 PNG：`/workspace/tools/make_icons.py` 用 Playwright 渲染同一份 SVG，一次生成 192 / 512 / maskable-512 / apple-touch / `agent-icon.png`；Windows 的 `desktop/assets/icon.ico` 由 512 PNG 用 Pillow 转（`Image.save(..., sizes=[...])`）。
+
+首页广告区在 `#loginView` 里：`.landing` 是两列网格（左广告右登录卡），1080px 以下改成单列且登录卡排前面，颜色全走 `--ui-*` 变量所以五套主题都自动适配。「咨询定制」按钮 `#landingContactBtn` 和 `#loginContactBtn` 一样由 `renderContactEntries()` 控制显隐。
+
+发版：`desktop/build-win.sh` 一条命令完成 打包 → zip → `latest.json` → 三个分卷 → `install.bat` / `merge-and-unzip.bat`，版本号只认 `desktop/package.json`。Linux 上 `electron-packager --icon` 能直接写 Windows 图标（本机没有 wine 也成功）。157 MB 的 zip 和分卷不要提交进 git（`.gitignore` 只放行 `install.bat`、`latest.json`、`merge-and-unzip.bat`），上传用 `tools/put.py` 逐个推，分卷可并发。

@@ -367,7 +367,7 @@ function showViewer() {
   $("#viewerView").hidden = false;
   $("#viewerUser").textContent = `${state.me.displayName} · 统计员`;
   $("#viewerRange").value = String(state.viewerDays || 1);
-  document.title = "客服统计 · 只读看板";
+  document.title = "ailis · 只读看板";
   // 统计员只看大屏：登录后直接铺满，页面上不给别的入口
   document.body.classList.add("viewer-only");
   $("#screenLogout").hidden = false;
