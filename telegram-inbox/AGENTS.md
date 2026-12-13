@@ -672,5 +672,7 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 接口：`PATCH /api/accounts/:id` body `{ proxyUrl }`（`null` = 清除，改了会自动 `stop()` + `start()` 重连）、`POST /api/accounts/:id/proxy-test`。列表里只回打码地址（`account.proxy.masked`），明文只在库里。
 - 后台「账号池」每张号卡下面有代理输入框 + 「保存代理 / 测出口 / 清除」，出口 IP 和地区直接显示在卡片上。
 - 看门狗每 30 分钟调 `accounts.checkProxyEgress()`，出口 IP 和上次不一样就发 Telegram 告警——代理被限流换节点时 IP 会悄悄漂移，这是最容易忽略的封号原因。
-- 服务器要多装两个包：`socks-proxy-agent`、`https-proxy-agent`（已在 `package.json`）。部署时用 `npm install --omit=dev --no-audit --no-fund socks-proxy-agent@8 https-proxy-agent@7`，**不要**裸跑 `npm install`，会把用 `--no-save` 装的 playwright 当多余包删掉。
+- 服务器要多装两个包：`socks-proxy-agent`、`https-proxy-agent`（已在 `package.json`）。
+- **生产装包会连带删掉 playwright**：`/opt/-/telegram-inbox/node_modules` 里的 `playwright` / `playwright-core` 是用 `--no-save` 装的（extraneous），任何 `npm install`（带不带包名都一样）都会按 package.json 重排依赖树，把它们当多余包清掉，FB 渠道随即起不来。装包前先 `tar czf /root/nm-backup-$(date +%s).tgz node_modules`，装完确认 `node -e 'require("playwright/package.json").version'`，没了就从备份里挑出来放回：
+  `tar xzf /root/nm-backup-*.tgz -C /tmp/nmr node_modules/playwright node_modules/playwright-core && cp -a /tmp/nmr/node_modules/playwright* node_modules/ && rm -rf /tmp/nmr`
 - 测试：`test/proxy.test.js` 用自带的极简 socks5 服务端跑真握手；`test/telegram-proxy.test.js`、`whatsapp-web.test.js` 里的代理用例靠"本地监听端口有没有被打"证明没走直连。
