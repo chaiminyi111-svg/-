@@ -1968,18 +1968,36 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
-  app.patch("/api/accounts/:id", requireLeaderOrAdmin, (req, res) => {
+  app.patch("/api/accounts/:id", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
-      const account = accounts.setGroup(req.user, id, req.body?.groupId);
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, "proxyUrl")) {
+        const account = await accounts.setProxy(req.user, id, req.body.proxyUrl);
+        audit(db, req.user.id, "account.proxy", "channel_account", id, account.proxy?.configured ? "set" : "cleared");
+        return res.json({ account });
+      }
+      const account = await accounts.setGroup(req.user, id, req.body?.groupId);
       audit(db, req.user.id, "account.group", "channel_account", id, String(account.groupId || ""));
       res.json({ account });
     } catch (error) {
       return accountErrorResponse(res, error);
     }
-  });
+  }));
+
+  // 测这个号的代理能不能用、出口落在哪
+  app.post("/api/accounts/:id/proxy-test", requireLeaderOrAdmin, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
+    try {
+      const result = await accounts.testProxy(req.user, id, req.body?.proxyUrl);
+      res.json(result);
+    } catch (error) {
+      return accountErrorResponse(res, error);
+    }
+  }));
 
   app.post("/api/accounts/:id/login", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");

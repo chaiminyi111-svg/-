@@ -6,6 +6,7 @@ const { createTelegramUserService, sessionExists } = require("./telegram-user");
 const { createTelegramService, TelegramClient } = require("./telegram");
 const { createFacebookService } = require("./facebook");
 const { nowIso } = require("./util");
+const proxySupport = require("./proxy");
 
 const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot", "facebook"]);
 
@@ -218,6 +219,24 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     ).run(nextLabel, externalId || null, displayName || null, nowIso(), row.id);
   }
 
+  function proxyInfo(row) {
+    const raw = String(row?.proxy_url || "").trim();
+    if (!raw) return { configured: false, masked: "", ip: "", country: "", checkedAt: "" };
+    let masked = "";
+    try {
+      masked = proxySupport.maskProxyUrl(raw);
+    } catch {
+      masked = "（格式异常，请重新填写）";
+    }
+    return {
+      configured: true,
+      masked,
+      ip: row.egress_ip || "",
+      country: row.egress_country || "",
+      checkedAt: row.egress_checked_at || ""
+    };
+  }
+
   function serialize(row, withStatus = true) {
     const service = services.get(row.id);
     const status = withStatus
@@ -236,6 +255,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       externalId: row.external_id || "",
       displayName: row.display_name || "",
       available: channelAvailable(row.channel),
+      proxy: proxyInfo(row),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       status
@@ -575,6 +595,102 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(rowById(id));
   }
 
+  // 给号绑代理：香港登的号走香港 IP，别让所有号共用服务器那个机房 IP
+  async function setProxy(user, id, proxyUrl) {
+    assertLeader(user);
+    assertNotSuperAdmin(user);
+    const row = rowById(id);
+    assertCanManage(user, row);
+    if (row.channel === "telegram_bot") {
+      throw new AccountError("Bot 号不用挂代理（Bot 由 Telegram 官方通道收发，不存在登录环境问题）", "NOT_SUPPORTED");
+    }
+    const raw = String(proxyUrl ?? "").trim();
+    let parsed = null;
+    if (raw) {
+      try {
+        parsed = proxySupport.parseProxyUrl(raw);
+      } catch (error) {
+        throw new AccountError(error.message, "INVALID_INPUT");
+      }
+      if (!parsed) throw new AccountError("代理地址不能为空", "INVALID_INPUT");
+    }
+    const host = parsed?.host.includes(":") ? `[${parsed.host}]` : parsed?.host;
+    const auth = parsed?.auth
+      ? `${encodeURIComponent(parsed.username)}:${encodeURIComponent(parsed.password)}@`
+      : "";
+    const next = parsed ? `${parsed.protocol}://${auth}${host}:${parsed.port}` : null;
+    if ((row.proxy_url || null) === next) return serialize(rowById(id));
+    db.prepare(
+      "UPDATE channel_accounts SET proxy_url = ?, egress_ip = NULL, egress_country = NULL, egress_checked_at = NULL, updated_at = ? WHERE id = ?"
+    ).run(next, nowIso(), id);
+    // 正在跑的号得断开重连才走新出口，不然用户会以为代理没生效
+    const service = services.get(id);
+    if (service && channelAvailable(row.channel)) {
+      service.stop()
+        .then(() => service.start())
+        .catch(error => logger?.warn?.(`渠道账号 ${id} 切换代理后重连失败`, error?.message || String(error)));
+    }
+    return serialize(rowById(id));
+  }
+
+  // 测代理并记下出口 IP：后台「测出口」和看门狗漂移告警都用它
+  async function testProxy(user, id, proxyUrl) {
+    assertLeader(user);
+    assertNotSuperAdmin(user);
+    const row = rowById(id);
+    assertCanManage(user, row);
+    const raw = String(proxyUrl ?? "").trim() || String(row.proxy_url || "").trim();
+    if (!raw) throw new AccountError("这个号还没有配置代理", "INVALID_INPUT");
+    let parsed;
+    try {
+      parsed = proxySupport.parseProxyUrl(raw);
+    } catch (error) {
+      throw new AccountError(error.message, "INVALID_INPUT");
+    }
+    const result = await proxySupport.testProxy(parsed);
+    if (result.ok) {
+      db.prepare(
+        "UPDATE channel_accounts SET egress_ip = ?, egress_country = ?, egress_checked_at = ?, updated_at = ? WHERE id = ?"
+      ).run(result.ip, result.country || null, nowIso(), nowIso(), id);
+    }
+    return { ...result, proxy: proxyInfo(rowById(id)) };
+  }
+
+  // 看门狗用：绑了代理的号定期查一次真实出口 IP。
+  // 代理被限流/换出口时 IP 会悄悄漂移，而同一个号 IP 跳变是最常见的封号触发点。
+  async function checkProxyEgress() {
+    const rows = db.prepare(
+      "SELECT * FROM channel_accounts WHERE proxy_url IS NOT NULL AND proxy_url <> ''"
+    ).all();
+    const changed = [];
+    for (const row of rows) {
+      let parsed;
+      try {
+        parsed = proxySupport.parseProxyUrl(row.proxy_url);
+      } catch {
+        continue;
+      }
+      if (!parsed) continue;
+      const result = await proxySupport.testProxy(parsed, { timeoutMs: 8000 });
+      if (!result.ok) continue;
+      const previous = String(row.egress_ip || "");
+      db.prepare(
+        "UPDATE channel_accounts SET egress_ip = ?, egress_country = ?, egress_checked_at = ? WHERE id = ?"
+      ).run(result.ip, result.country || null, nowIso(), row.id);
+      if (previous && previous !== result.ip) {
+        changed.push({
+          id: row.id,
+          label: row.label || `${channelLabel(row.channel)} #${row.id}`,
+          channel: row.channel,
+          from: previous,
+          to: result.ip,
+          country: result.country || ""
+        });
+      }
+    }
+    return changed;
+  }
+
   async function getMedia(conversation, message) {
     const row = conversation?.account_id ? rowById(conversation.account_id) : null;
     if (!row) throw new AccountError("渠道账号不存在", "NOT_CONFIGURED");
@@ -600,6 +716,9 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     list,
     listForGroup,
     setGroup,
+    setProxy,
+    testProxy,
+    checkProxyEgress,
     get,
     createAccount,
     ensureAccount: createAccount,

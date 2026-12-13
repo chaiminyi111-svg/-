@@ -7,6 +7,7 @@ const { autoAssignConversation } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 const { normalizeStorageState } = require("./session-state");
 const { availableMemoryMb } = require("./system");
+const proxySupport = require("./proxy");
 
 const MEDIA_EXTENSION_BY_MIME = {
   "image/jpeg": ".jpg",
@@ -175,7 +176,7 @@ function threadIdFromHref(href) {
   return match ? match[1] : "";
 }
 
-function createPlaywrightBrowser({ sessionPath, config, logger }) {
+function createPlaywrightBrowser({ sessionPath, config, logger, account = null }) {
   const selectors = parseSelectors(config?.facebookSelectors);
   const headless = config?.facebookHeadless !== false;
   const executablePath = config?.facebookBrowserExecutable || undefined;
@@ -188,6 +189,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   let encryptedReported = false;
   let restoreWarned = false;
   let workPage = null;
+  let proxyBridge = null;
   let workQueue = Promise.resolve();
   let listReady = false;
   let lastScrollAt = 0;
@@ -239,27 +241,48 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
       browser = null;
       const normalized = normalizeSessionState(state);
-      context = await chromium.launchPersistentContext(profileDir, {
-        headless,
-        executablePath,
-        viewport: { width: 900, height: 620 },
-        args: [
-          "--no-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-gpu",
-          "--disable-extensions",
-          "--disable-sync",
-          "--no-first-run",
-          "--disable-default-apps",
-          "--mute-audio",
-          "--disable-background-networking",
-          "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
-          "--enable-low-end-device-mode",
-          "--force-device-scale-factor=1",
-          "--disable-blink-features=AutomationControlled",
-          "--js-flags=--max-old-space-size=320"
-        ]
-      });
+      // 这个号绑了代理就走代理，否则和以前一样直接用服务器出口 IP
+      const proxyRaw = String(account?.proxy_url || config?.facebookProxyUrl || "").trim();
+      let browserProxy;
+      try {
+        const built = await proxySupport.browserProxyFor(proxyRaw);
+        browserProxy = built.proxy;
+        proxyBridge = built.bridge;
+        if (browserProxy) {
+          logger?.info?.(`[fb] 账号 ${account?.id || "-"} 走代理 ${proxySupport.maskProxyUrl(proxyRaw)}`);
+        }
+      } catch (error) {
+        throw new FacebookError(`代理不可用：${error.message}`, "NOT_CONFIGURED");
+      }
+      try {
+        context = await chromium.launchPersistentContext(profileDir, {
+          headless,
+          executablePath,
+          proxy: browserProxy,
+          viewport: { width: 900, height: 620 },
+          args: [
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-sync",
+            "--no-first-run",
+            "--disable-default-apps",
+            "--mute-audio",
+            "--disable-background-networking",
+            "--disable-features=IsolateOrigins,site-per-process,Translate,BackForwardCache,MediaRouter",
+            "--enable-low-end-device-mode",
+            "--force-device-scale-factor=1",
+            "--disable-blink-features=AutomationControlled",
+            "--js-flags=--max-old-space-size=320"
+          ]
+        });
+      } catch (error) {
+        const bridge = proxyBridge;
+        proxyBridge = null;
+        if (bridge) await bridge.close().catch(() => {});
+        throw error;
+      }
       // launchPersistentContext 不认 storageState，登录 cookie 得手动塞进去。
       // 先清空 profile 里的旧 cookie：每次重新导入后旧的 xs/c_user 还留在 profile 里，
       // 和新的一混，FB 会看到互相矛盾的会话，几分钟就把号踢下线（今天反复掉线的主因之一）
@@ -1058,6 +1081,13 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
       browser = null;
       try {
         await current.close();
+      } catch {}
+    }
+    const bridge = proxyBridge;
+    proxyBridge = null;
+    if (bridge) {
+      try {
+        await bridge.close();
       } catch {}
     }
   }

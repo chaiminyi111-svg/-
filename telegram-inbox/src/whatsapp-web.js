@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
+const proxySupport = require("./proxy");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const {
@@ -434,12 +435,24 @@ function createWhatsAppWebService({
         socket = await clientFactory({ state, saveCreds: saveCredentials, sessionPath });
       } else {
         const baileys = await loadBaileys();
+        // 号绑了代理就整条 WebSocket 走代理，没绑就走服务器出口
+        let agents = null;
+        const proxyRaw = String(account?.proxy_url || "").trim();
+        if (proxyRaw) {
+          try {
+            agents = proxySupport.loadAgents(proxySupport.parseProxyUrl(proxyRaw));
+          } catch (error) {
+            throw new WhatsAppWebError(`代理不可用：${error.message}`, "NOT_CONFIGURED");
+          }
+          logger?.info?.(`WhatsApp 个人号走代理 ${proxySupport.maskProxyUrl(proxyRaw)}`);
+        }
         socket = baileys.makeWASocket({
           auth: state,
           logger: silentLogger(),
           printQRInTerminal: false,
           markOnlineOnConnect: false,
-          syncFullHistory: false
+          syncFullHistory: false,
+          ...(agents ? { agent: agents.agent, fetchAgent: agents.fetchAgent } : {})
         });
       }
 

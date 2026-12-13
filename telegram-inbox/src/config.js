@@ -50,6 +50,8 @@ const config = {
   facebookBrowserExecutable: (process.env.FACEBOOK_BROWSER_EXECUTABLE || "").trim(),
   facebookCdpUrl: (process.env.FACEBOOK_CDP_URL || "").trim(),
   facebookHeadless: readBool("FACEBOOK_HEADLESS", true),
+  // 服务器级兜底出口：某个 FB 号没单独配代理时才用它
+  facebookProxyUrl: (process.env.FACEBOOK_PROXY_URL || "").trim(),
   facebookPollIntervalMs: Math.max(readInt("FACEBOOK_POLL_MS", 8000), 800),
   facebookSelectors: (process.env.FACEBOOK_SELECTORS || "").trim(),
   facebookDebug: readBool("FACEBOOK_DEBUG", false),

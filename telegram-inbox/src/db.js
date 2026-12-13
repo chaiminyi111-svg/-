@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS channel_accounts (
   credentials_json TEXT,
   external_id TEXT,
   display_name TEXT,
+  proxy_url TEXT,
+  egress_ip TEXT,
+  egress_country TEXT,
+  egress_checked_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -218,6 +222,11 @@ function openDatabase(dbPath) {
   ensureColumn(db, "messages", "ai_error", "TEXT");
   ensureColumn(db, "messages", "ai_reply_message_id", "INTEGER");
   ensureColumn(db, "messages", "ai_updated_at", "TEXT");
+  // 每个号自己的出口代理：香港登的号走香港 IP，别全挤在服务器那一个机房 IP 上
+  ensureColumn(db, "channel_accounts", "proxy_url", "TEXT");
+  ensureColumn(db, "channel_accounts", "egress_ip", "TEXT");
+  ensureColumn(db, "channel_accounts", "egress_country", "TEXT");
+  ensureColumn(db, "channel_accounts", "egress_checked_at", "TEXT");
   migrateLeads(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_account ON conversations(account_id)");
   db.exec("UPDATE users SET ai_allowed = 1 WHERE role IN ('admin', 'super_admin')");
@@ -465,6 +474,10 @@ function migrateChannelAccounts(db) {
         credentials_json TEXT,
         external_id TEXT,
         display_name TEXT,
+        proxy_url TEXT,
+        egress_ip TEXT,
+        egress_country TEXT,
+        egress_checked_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         group_id INTEGER

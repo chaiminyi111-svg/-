@@ -812,3 +812,88 @@ test("group leaders can only attach and see their own group's accounts", async t
   const superVisible = accounts.list(ctx.admin).map(account => account.id);
   assert.ok(superVisible.includes(foreign.id), "超管仍能看到全部号");
 });
+
+test("每个号可以绑自己的出口代理：保存、打码、清除", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const account = await accounts.createAccount(ctx.leader, "telegram_user", "香港号");
+  const saved = await accounts.setProxy(ctx.leader, account.id, "socks5://alice:s3cret@1.2.3.4:1080");
+  assert.equal(saved.proxy.configured, true);
+  assert.equal(saved.proxy.masked, "socks5://alice:***@1.2.3.4:1080", "接口里只给打码后的地址");
+  const row = ctx.db.prepare("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(account.id);
+  assert.equal(row.proxy_url, "socks5://alice:s3cret@1.2.3.4:1080", "库里存完整地址，重连时要用");
+
+  const cleared = await accounts.setProxy(ctx.leader, account.id, null);
+  assert.equal(cleared.proxy.configured, false);
+  assert.equal(
+    ctx.db.prepare("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(account.id).proxy_url,
+    null
+  );
+});
+
+test("代理地址写错直接报错，不会存进库", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const account = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 号");
+  await assert.rejects(
+    () => accounts.setProxy(ctx.leader, account.id, "ftp://1.2.3.4:21"),
+    /不支持的代理协议/
+  );
+  await assert.rejects(
+    () => accounts.setProxy(ctx.leader, account.id, "socks5://1.2.3.4:99999"),
+    /代理端口不对|代理地址格式不对/
+  );
+  assert.equal(
+    ctx.db.prepare("SELECT proxy_url FROM channel_accounts WHERE id = ?").get(account.id).proxy_url,
+    null,
+    "校验失败不能落库"
+  );
+  await assert.rejects(() => accounts.testProxy(ctx.leader, account.id, ""), /还没有配置代理/);
+});
+
+test("代理权限跟分组权限一致：别组的号动不了，自己的号能改", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const foreign = await accounts.createAccount(ctx.leader, "telegram_user", "组里的号");
+  await assert.rejects(
+    () => accounts.setProxy(ctx.alice, foreign.id, "socks5://1.2.3.4:1080"),
+    /这个号不在你的分组/,
+    "不能给别组的号换出口"
+  );
+
+  const own = await accounts.createAccount(ctx.leader, "telegram_user", "本组的号");
+  assert.equal(
+    (await accounts.setProxy(ctx.leader, own.id, "socks5://1.2.3.4:1080")).proxy.configured,
+    true,
+    "本组的号可以绑代理"
+  );
+});
+
+test("看门狗查出口：代理连不上时静默跳过，不抛错", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const account = await accounts.createAccount(ctx.leader, "telegram_user", "挂掉的代理");
+  await accounts.setProxy(ctx.leader, account.id, "socks5://127.0.0.1:9");
+  const changed = await accounts.checkProxyEgress();
+  assert.deepEqual(changed, [], "代理不通不该产生告警，也不该让看门狗崩");
+});

@@ -658,3 +658,19 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 首页广告区在 `#loginView` 里：`.landing` 是两列网格（左广告右登录卡），1080px 以下改成单列且登录卡排前面，颜色全走 `--ui-*` 变量所以五套主题都自动适配。「咨询定制」按钮 `#landingContactBtn` 和 `#loginContactBtn` 一样由 `renderContactEntries()` 控制显隐。
 
 发版：`desktop/build-win.sh` 一条命令完成 打包 → zip → `latest.json` → 三个分卷 → `install.bat` / `merge-and-unzip.bat`，版本号只认 `desktop/package.json`。Linux 上 `electron-packager --icon` 能直接写 Windows 图标（本机没有 wine 也成功）。157 MB 的 zip 和分卷不要提交进 git（`.gitignore` 只放行 `install.bat`、`latest.json`、`merge-and-unzip.bat`），上传用 `tools/put.py` 逐个推，分卷可并发。
+
+## 出口 IP 与按号代理（2026-12 第二十二批）
+
+问题：三个渠道的号以前都从服务器出口（Vultr 新加坡 `139.180.128.136`）出去。香港登的 FB 号挂到后台后突然变新加坡机房 IP 登录，是封号高发点。
+
+做法：`channel_accounts` 加 `proxy_url`（完整地址，含账号密码）+ `egress_ip` / `egress_country` / `egress_checked_at`（最近一次实测出口）。没配代理的号行为完全不变，还是走服务器出口。
+
+- `src/proxy.js`（新）：解析 `socks5/socks4/http/https`，`maskProxyUrl` 打码，`toPlaywrightProxy` / `toTelegramProxy` 做字段映射，`loadAgents` 给 baileys，`testProxy` 用 `https://ipinfo.io/json`（失败退 `api.ipify.org`）实测出口。
+- 三渠道接入点：`facebook.js` `launchPersistentContext({ proxy })`、`whatsapp-web.js` `makeWASocket({ agent, fetchAgent })`、`telegram-user.js` `new TelegramClient(..., { proxy })`。三者都从 `account.proxy_url` 读，所以换代理只要改库。
+- **Chromium 不支持带账号密码的 SOCKS5**（Playwright 直接报 `Browser does not support socks5 proxy authentication`）。所以 `browserProxyFor()` 遇到带认证的 socks 会在 `127.0.0.1` 起一个不需要认证的 HTTP CONNECT 小桥（`createBridge`，用 `socks` 包连上游），浏览器连本地桥；关浏览器时 `close()` 一起关桥。http(s) 代理直接交给 Playwright。
+- Telegram 个人号只支持 socks：填 http 代理会直接报「只支持 socks5 / socks4」；Bot 号不让配代理（`NOT_SUPPORTED`），因为 Bot 没有登录环境问题。
+- 接口：`PATCH /api/accounts/:id` body `{ proxyUrl }`（`null` = 清除，改了会自动 `stop()` + `start()` 重连）、`POST /api/accounts/:id/proxy-test`。列表里只回打码地址（`account.proxy.masked`），明文只在库里。
+- 后台「账号池」每张号卡下面有代理输入框 + 「保存代理 / 测出口 / 清除」，出口 IP 和地区直接显示在卡片上。
+- 看门狗每 30 分钟调 `accounts.checkProxyEgress()`，出口 IP 和上次不一样就发 Telegram 告警——代理被限流换节点时 IP 会悄悄漂移，这是最容易忽略的封号原因。
+- 服务器要多装两个包：`socks-proxy-agent`、`https-proxy-agent`（已在 `package.json`）。部署时用 `npm install --omit=dev --no-audit --no-fund socks-proxy-agent@8 https-proxy-agent@7`，**不要**裸跑 `npm install`，会把用 `--no-save` 装的 playwright 当多余包删掉。
+- 测试：`test/proxy.test.js` 用自带的极简 socks5 服务端跑真握手；`test/telegram-proxy.test.js`、`whatsapp-web.test.js` 里的代理用例靠"本地监听端口有没有被打"证明没走直连。

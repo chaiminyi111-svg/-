@@ -6,6 +6,7 @@ const { Api, TelegramClient } = require("teleproto");
 const { StoreSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
+const proxySupport = require("./proxy");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const {
@@ -136,13 +137,16 @@ function createTelegramUserService({
 
   function makeClient() {
     if (clientFactory) return clientFactory({ apiId, apiHash, sessionPath });
+    // 号绑了代理就让 MTProto 长连接走代理
+    const proxy = proxySupport.toTelegramProxy(proxySupport.parseProxyUrl(account?.proxy_url || ""));
     fs.mkdirSync(path.dirname(sessionPath), { recursive: true, mode: 0o700 });
     const session = sessionFactory
       ? sessionFactory({ sessionPath })
       : new StoreSession(sessionPath);
     return new TelegramClient(session, apiId, apiHash, {
       connectionRetries: 5,
-      autoReconnect: true
+      autoReconnect: true,
+      ...(proxy ? { proxy } : {})
     });
   }
 

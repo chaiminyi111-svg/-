@@ -7191,6 +7191,47 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       groupLabel.appendChild(select);
       row.appendChild(groupLabel);
     }
+    if (account.proxy) {
+      const proxy = account.proxy;
+      const proxyRow = document.createElement("div");
+      proxyRow.className = "account-proxy-row";
+      const proxyInput = document.createElement("input");
+      proxyInput.type = "text";
+      proxyInput.className = "account-proxy-input";
+      proxyInput.dataset.accountProxy = String(account.id);
+      proxyInput.autocomplete = "off";
+      proxyInput.spellcheck = false;
+      proxyInput.placeholder = proxy.configured
+        ? `${proxy.masked}（留空保存表示不改）`
+        : "代理地址，如 socks5://用户名:密码@1.2.3.4:1080";
+      const proxySave = document.createElement("button");
+      proxySave.type = "button";
+      proxySave.className = "mini-button";
+      proxySave.textContent = "保存代理";
+      proxySave.dataset.accountProxySave = String(account.id);
+      const proxyTest = document.createElement("button");
+      proxyTest.type = "button";
+      proxyTest.className = "mini-button";
+      proxyTest.textContent = "测出口";
+      proxyTest.dataset.accountProxyTest = String(account.id);
+      proxyRow.append(proxyInput, proxySave, proxyTest);
+      if (proxy.configured) {
+        const proxyClear = document.createElement("button");
+        proxyClear.type = "button";
+        proxyClear.className = "mini-button danger";
+        proxyClear.textContent = "清除";
+        proxyClear.dataset.accountProxyClear = String(account.id);
+        proxyRow.appendChild(proxyClear);
+      }
+      const proxyHint = document.createElement("span");
+      proxyHint.className = "account-proxy-hint";
+      proxyHint.dataset.accountProxyHint = String(account.id);
+      proxyHint.textContent = proxy.configured
+        ? `出口 ${proxy.ip || "未检测"}${proxy.country ? " · " + proxy.country : ""}`
+        : "未设置代理 · 走服务器 IP";
+      proxyRow.appendChild(proxyHint);
+      row.appendChild(proxyRow);
+    }
     if (account.status?.qr) {
       const qr = document.createElement("div");
       qr.className = "qr-wrap";
@@ -7437,6 +7478,74 @@ async function adminBatchAddBots(event) {
     event.target.reset();
   }
   await loadAdminChannels();
+}
+
+function accountProxyHint(accountId, text, isError = false) {
+  const hint = document.querySelector(`[data-account-proxy-hint="${accountId}"]`);
+  if (!hint) return;
+  hint.textContent = text;
+  hint.classList.toggle("has-error", Boolean(isError));
+}
+
+async function saveAccountProxy(accountId) {
+  const input = document.querySelector(`input[data-account-proxy="${accountId}"]`);
+  const value = String(input?.value || "").trim();
+  if (!value) {
+    showToast("代理地址是空的；要取消代理请点「清除」", "error");
+    return;
+  }
+  try {
+    const data = await api(`/api/accounts/${accountId}`, { method: "PATCH", body: { proxyUrl: value } });
+    if (input) input.value = "";
+    const account = data.account;
+    const masked = account?.proxy?.masked || "";
+    if (input && masked) input.placeholder = `${masked}（留空保存表示不改）`;
+    showToast("代理已保存，这个号会断开重连走新出口", "success");
+    accountProxyHint(accountId, "已保存，正在重连…");
+    await refreshAccountLists();
+  } catch (error) {
+    showToast(error.message, "error");
+    accountProxyHint(accountId, error.message, true);
+  }
+}
+
+async function testAccountProxy(accountId) {
+  const input = document.querySelector(`input[data-account-proxy="${accountId}"]`);
+  const typed = String(input?.value || "").trim();
+  accountProxyHint(accountId, "正在测出口…");
+  try {
+    const data = await api(`/api/accounts/${accountId}/proxy-test`, {
+      method: "POST",
+      body: typed ? { proxyUrl: typed } : {}
+    });
+    if (!data.ok) {
+      accountProxyHint(accountId, data.error || "代理不可用", true);
+      showToast(data.error || "代理不可用", "error");
+      return;
+    }
+    const where = [data.city, data.country].filter(Boolean).join(" · ");
+    accountProxyHint(accountId, `出口 ${data.ip}${where ? " · " + where : ""}（${data.latencyMs}ms）`);
+    showToast(`代理可用：出口 ${data.ip}${where ? "（" + where + "）" : ""}`, "success");
+  } catch (error) {
+    accountProxyHint(accountId, error.message, true);
+    showToast(error.message, "error");
+  }
+}
+
+async function clearAccountProxy(accountId) {
+  if (!window.confirm("清除后这个号会改走服务器 IP，确定？")) return;
+  try {
+    await api(`/api/accounts/${accountId}`, { method: "PATCH", body: { proxyUrl: null } });
+    showToast("代理已清除，这个号会断开重连走服务器 IP", "success");
+    await refreshAccountLists();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function refreshAccountLists() {
+  if (isSuperAdminUser()) await loadAdminChannels();
+  else await loadLeaderChannels();
 }
 
 async function adminAccountAction(action, accountId) {
@@ -8247,6 +8356,25 @@ function bindEvents() {
       const file = input.files?.[0];
       if (file) adminUploadChannelSession(Number(input.dataset.sessionUpload), file);
       input.value = "";
+    });
+  }
+  for (const container of ["#accountsList", "#adminDiagnosticAccounts"]) {
+    document.querySelector(container)?.addEventListener("click", event => {
+      const saveBtn = event.target.closest("[data-account-proxy-save]");
+      if (saveBtn) {
+        saveAccountProxy(Number(saveBtn.dataset.accountProxySave));
+        return;
+      }
+      const testBtn = event.target.closest("[data-account-proxy-test]");
+      if (testBtn) {
+        testAccountProxy(Number(testBtn.dataset.accountProxyTest));
+        return;
+      }
+      const clearBtn = event.target.closest("[data-account-proxy-clear]");
+      if (clearBtn) {
+        clearAccountProxy(Number(clearBtn.dataset.accountProxyClear));
+        return;
+      }
     });
   }
   $("#accountsList").addEventListener("click", event => {

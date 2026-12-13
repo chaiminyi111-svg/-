@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const net = require("node:net");
 
 const { openDatabase, bootstrapAdmin } = require("../src/db");
 const { getConversationById } = require("../src/store");
@@ -436,4 +437,59 @@ test("WhatsApp Web ignores group, fromMe and broadcast messages", async () => {
   } finally {
     ctx.cleanup();
   }
+});
+
+test("WhatsApp 个人号绑了代理时，连接走代理而不是直连", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waweb-proxy-"));
+  const db = openDatabase(path.join(dir, "inbox.db"));
+  const config = {
+    adminUsername: "admin",
+    adminPassword: "Test-Pass-123",
+    adminDisplayName: "管理员",
+    dataDir: dir,
+    whatsappWebEnabled: true,
+    whatsappWebSessionPath: path.join(dir, "session")
+  };
+  bootstrapAdmin(db, config);
+
+  const hits = [];
+  const socks = net.createServer(socket => {
+    hits.push(Date.now());
+    socket.destroy();
+  });
+  await new Promise(resolve => socks.listen(0, "127.0.0.1", resolve));
+  const proxyPort = socks.address().port;
+
+  const service = createWhatsAppWebService({
+    db,
+    config,
+    logger: createLogger("error"),
+    broadcaster: () => {},
+    translate: null,
+    account: { id: 9, proxy_url: `socks5://user:pass@127.0.0.1:${proxyPort}` }
+  });
+  t.after(() => {
+    try { socks.close(); } catch {}
+    try { db.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  await service.beginLogin().catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 1500));
+
+  assert.ok(hits.length > 0, "配置了代理就必须先连代理，不能直连 WhatsApp 服务器");
+
+  // 对照组：没配代理时不应该碰这个端口
+  const before = hits.length;
+  const plain = createWhatsAppWebService({
+    db,
+    config: { ...config, whatsappWebSessionPath: path.join(dir, "session2") },
+    logger: createLogger("error"),
+    broadcaster: () => {},
+    translate: null
+  });
+  await plain.beginLogin().catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  await plain.stop().catch(() => {});
+  assert.equal(hits.length, before, "没配代理的号不会走代理");
 });

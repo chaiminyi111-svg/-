@@ -4252,6 +4252,31 @@ body.image-viewer-open { overflow: hidden; }
 #accountsList .account-password input { font-size: 14px; }
 #accountsList .channel-actions .primary { font-size: 13px; padding: 7px 10px; }
 #accountsList .admin-empty { font-size: 13px; }
+/* 每个号自己的出口代理 */
+.account-proxy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.account-proxy-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: var(--ui-modal-soft, #fff);
+  color: var(--ui-modal-ink, var(--ink));
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.account-proxy-input::placeholder { color: var(--ui-muted, #8a8a8a); }
+.account-proxy-hint {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: var(--ui-muted, #8a8a8a);
+}
+.account-proxy-hint.has-error { color: var(--ui-danger, #c0392b); }
 @media (max-width: 760px) {
   .accounts-layout { grid-template-columns: 1fr; }
   #accountsList { max-height: none; }

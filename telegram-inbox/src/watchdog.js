@@ -8,12 +8,14 @@ function createWatchdog({
   fetchImpl = globalThis.fetch,
   intervalMs = MINUTE,
   alertAfter = 3,
-  renotifyMs = 60 * MINUTE
+  renotifyMs = 60 * MINUTE,
+  egressIntervalMs = 30 * MINUTE
 }) {
   const revivedCounts = new Map();
   const notifiedAt = new Map();
   let timer = null;
   let ticking = false;
+  let lastEgressAt = 0;
 
   function alertConfig() {
     const token = String(config.telegramToken || "").trim();
@@ -79,6 +81,19 @@ function createWatchdog({
         await notify(
           `🚨 ailis 账号需要人工处理\n${item.label} 掉线且无法自动恢复（${item.error || "未知原因"}）\n请到后台「账号池」重新扫码登录。`
         );
+      }
+
+      // 出口 IP 漂移：代理被限流、被换节点都会导致这个号"换了个城市登录"
+      if (typeof accounts.checkProxyEgress === "function" && now - lastEgressAt >= egressIntervalMs) {
+        lastEgressAt = now;
+        const moved = (await accounts.checkProxyEgress()) || [];
+        for (const item of moved) {
+          logger?.warn(`看门狗：${item.label} 出口 IP 变化 ${item.from} → ${item.to}`);
+          if (!shouldRenotify(`egress:${item.id}`, now)) continue;
+          await notify(
+            `⚠️ ailis 账号出口 IP 变了\n${item.label}：${item.from} → ${item.to}${item.country ? `（${item.country}）` : ""}\n同一个号 IP 跳变容易触发验证，请检查代理是否换了出口或被限流。`
+          );
+        }
       }
 
       for (const id of [...revivedCounts.keys()]) {
