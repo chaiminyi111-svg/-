@@ -93,22 +93,22 @@ function proxyUrlWithAuth(parsed) {
 }
 
 function loadAgents(parsed) {
+  const url = proxyUrlWithAuth(parsed);
+  const socks = parsed.protocol.startsWith("socks");
+  const name = socks ? "socks-proxy-agent" : "https-proxy-agent";
+  let mod;
   try {
-    const url = proxyUrlWithAuth(parsed);
-    if (parsed.protocol.startsWith("socks")) {
-      const { SocksProxyAgent } = require("socks-proxy-agent");
-      const agent = new SocksProxyAgent(url);
-      return { agent, fetchAgent: agent };
-    }
-    const { HttpsProxyAgent } = require("https-proxy-agent");
-    const agent = new HttpsProxyAgent(url);
-    return { agent, fetchAgent: agent };
+    mod = require(name);
   } catch (error) {
-    throw new ProxyError(
-      `服务器缺少代理依赖（${error?.code === "MODULE_NOT_FOUND" ? error.message.split("\n")[0] : error.message}），请在服务器执行 npm install`,
-      "MISSING_DEPENDENCY"
-    );
+    if (error?.code !== "MODULE_NOT_FOUND") throw error;
+    throw new ProxyError(`服务器缺少代理依赖 ${name}，请在服务器执行 npm install ${name}`, "MISSING_DEPENDENCY");
   }
+  const Agent = socks ? mod.SocksProxyAgent : mod.HttpsProxyAgent;
+  if (typeof Agent !== "function") {
+    throw new ProxyError(`代理依赖 ${name} 版本不对（没有导出 Agent），请重装`, "MISSING_DEPENDENCY");
+  }
+  const agent = new Agent(url);
+  return { agent, fetchAgent: agent };
 }
 
 function requestJson(url, agent, timeoutMs) {
@@ -160,8 +160,9 @@ function requestJson(url, agent, timeoutMs) {
 }
 
 // 通过代理访问一个查出口 IP 的接口，确认这条代理真的能用，并记下出口落在哪
-async function testProxy(parsed, { timeoutMs = 10000 } = {}) {
-  if (!parsed) return { ok: false, error: "没有配置代理" };
+async function testProxy(input, { timeoutMs = 10000 } = {}) {
+  if (!input) return { ok: false, error: "没有配置代理" };
+  const parsed = typeof input === "string" ? parseProxyUrl(input) : input;
   const { agent } = loadAgents(parsed);
   let lastError = null;
   for (const url of EGRESS_ENDPOINTS) {

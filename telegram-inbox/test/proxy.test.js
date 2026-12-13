@@ -217,3 +217,9 @@ test("browserProxyFor：socks 带密码走桥，其余直连", async t => {
   assert.equal(none.proxy, undefined);
   assert.equal(none.bridge, null);
 });
+
+test("testProxy 直接吃地址字符串，坏协议照样报错", async () => {
+  await assert.rejects(() => proxySupport.testProxy("ftp://1.2.3.4:21"), /不支持的代理协议/);
+  const empty = await proxySupport.testProxy("");
+  assert.equal(empty.ok, false);
+});
