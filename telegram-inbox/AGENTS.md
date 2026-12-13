@@ -676,3 +676,15 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - **生产装包会连带删掉 playwright**：`/opt/-/telegram-inbox/node_modules` 里的 `playwright` / `playwright-core` 是用 `--no-save` 装的（extraneous），任何 `npm install`（带不带包名都一样）都会按 package.json 重排依赖树，把它们当多余包清掉，FB 渠道随即起不来。装包前先 `tar czf /root/nm-backup-$(date +%s).tgz node_modules`，装完确认 `node -e 'require("playwright/package.json").version'`，没了就从备份里挑出来放回：
   `tar xzf /root/nm-backup-*.tgz -C /tmp/nmr node_modules/playwright node_modules/playwright-core && cp -a /tmp/nmr/node_modules/playwright* node_modules/ && rm -rf /tmp/nmr`
 - 测试：`test/proxy.test.js` 用自带的极简 socks5 服务端跑真握手；`test/telegram-proxy.test.js`、`whatsapp-web.test.js` 里的代理用例靠"本地监听端口有没有被打"证明没走直连。
+
+## 出口代理（xray VLESS+REALITY，2026-12 第二十三批）
+
+生产机 `139.180.128.136` 上跑了一个给"人"用的出口代理，让客服在自己电脑/手机上操作账号时跟服务器同一个 IP（服务器上的号本来就固定走这个 IP）。
+
+- 服务：`systemd` 单元 `xray-egress`，配置 `/usr/local/etc/xray/egress.json`，二进制 `/usr/local/bin/xray`，端口 **8443/TCP**（ufw 已放行）。
+- 协议：VLESS + REALITY（`dest`/`sni` = `www.microsoft.com`，flow `xtls-rprx-vision`），无需域名和证书；TCP only，没有 UDP，所以 QUIC/WhatsApp 语音通话走不了。
+- 订阅文件：`/opt/-/telegram-inbox/public/downloads/sub-<随机>.txt`（base64 一行 vless 链接），由 nginx 的 `/downloads/` 直出。**文件名就是唯一保护**，泄露等于把服务器带宽送人；要作废就删文件 + `xray uuid` 换 UUID 改配置后 `systemctl restart xray-egress`。
+- 路由里挡了内网地址和 bittorrent，别删（公网入口被扫到会被拿来刷流量）。
+- 换 UUID 流程：`xray uuid` → 改 `egress.json` 的 `clients[0].id` → `xray run -test -c ...` → `systemctl restart xray-egress` → 重新生成订阅文件。
+- 别用 `geoip:`/`geosite:` 规则：机器上没装 `geoip.dat`，启动会直接报 `illegal ip rule` 失败。
+- 这台机器**只有一张网卡一个 IPv4**，本机建代理出口 IP 跟直连完全一样（实测都是 139.180.128.136），给"号"配本机代理没有意义。
