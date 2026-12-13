@@ -10,26 +10,56 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="客服台">
+  <meta name="apple-mobile-web-app-title" content="ailis">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="format-detection" content="telephone=no">
-  <title>聚合客服台 · 统一收件箱</title>
+  <meta name="description" content="ailis：按客户要求打造所有主流与非主流聊天工具的统一工作台，解决 IP 与地域问题，私有化部署、安全防泄露，账号、派单、统计集成化管理。">
+  <title>ailis · 统一收件箱</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/screen.css">
 </head>
 <body>
   <section id="loginView" class="login-view">
-    <div class="login-card">
+    <div class="landing">
+      <div class="landing-hero">
+        <div class="landing-brand">
+          <div class="brand-mark">a</div>
+          <div>
+            <strong>ailis</strong>
+            <span>多平台聊天 · 一体化工作台</span>
+          </div>
+        </div>
+        <h1>按你的要求，专业打造<br><em>所有主流与非主流</em>聊天工具</h1>
+        <p class="landing-lede">
+          Telegram、WhatsApp、Facebook，到 Line、Zalo、KakaoTalk、Signal、Discord——主流与非主流都能接进同一个工作台。
+          IP 与地域问题一并解决，账号、消息、客服、统计集中管理。
+        </p>
+        <ul class="landing-points">
+          <li><b>全平台接入</b><span>主流与非主流聊天工具都能接，字段、话术、流程按你的业务定制。</span></li>
+          <li><b>IP 与地域</b><span>每个号独立线路与落地地区，解决登录地不符、验证失败、频繁掉线。</span></li>
+          <li><b>安全防泄露</b><span>私有化部署，消息与客户资料只存在你自己的服务器，员工离职带不走客户。</span></li>
+          <li><b>集成化管理</b><span>账号池、分组、派单、翻译、SLA 与数据大屏，一个后台全部管完。</span></li>
+          <li><b>健康工作</b><span>接单上限、轮班分组、超时提醒，把节奏定在团队扛得住的范围内。</span></li>
+        </ul>
+        <div class="landing-cta">
+          <a class="primary landing-btn" href="/download">下载 Windows 客户端</a>
+          <button id="landingContactBtn" class="ghost landing-btn" type="button" hidden>咨询定制</button>
+          <a class="ghost landing-btn" href="/go" target="_blank" rel="noopener">客户接待页</a>
+        </div>
+        <p class="landing-trust">私有化部署 · 数据保存在你的服务器 · 支持按客户需求定制</p>
+      </div>
+
+      <div class="login-card">
       <div class="login-brand">
-        <div class="brand-mark">CS</div>
+        <div class="brand-mark">a</div>
         <div>
-          <strong>聚合客服台</strong>
-          <span>Telegram · WhatsApp · 账号池</span>
+          <strong>ailis</strong>
+          <span>客服工作台登录</span>
         </div>
       </div>
-      <h1>登录客服工作台</h1>
-      <p class="login-desc">集中接收 Telegram 和 WhatsApp 消息，管理员统一挂载账号池，分配客服、跟进客户、统一回复。</p>
+      <h1>登录工作台</h1>
+      <p class="login-desc">Telegram、WhatsApp、Facebook 等平台消息集中在一个收件箱，管理员统一挂载账号池，分配客服、跟进客户、统一回复。</p>
       <form id="loginForm" class="login-form">
         <label>
           用户名
@@ -98,16 +128,17 @@
           <p class="help-note">生产地址建议收藏，客户接待页是 <code>/go</code>，Windows 客服端在 <code>/download</code>。</p>
         </div>
       </details>
-      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客服端</a> · <button id="loginContactBtn" class="link-button" type="button" hidden>租用 / 定制</button> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客户端</a> · <button id="loginContactBtn" class="link-button" type="button" hidden>租用 / 定制</button> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      </div>
     </div>
   </section>
 
   <section id="inboxView" class="inbox-view" hidden>
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark small">CS</div>
+        <div class="brand-mark small">a</div>
         <div class="brand-text">
-          <strong>聚合客服台</strong>
+          <strong>ailis</strong>
           <span>Telegram · WhatsApp · 账号池</span>
         </div>
       </div>
@@ -234,8 +265,6 @@
               </div>
             </div>
             <div class="chat-actions">
-              <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
-              <button id="conversationStatusBtn" class="ghost" type="button">关闭会话</button>
               <label class="select-label" id="assigneeLabel">
                 <span>客服</span>
                 <select id="assigneeSelect"></select>
@@ -322,7 +351,7 @@
   <section id="viewerView" class="viewer-view" hidden>
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark small">CS</div>
+        <div class="brand-mark small">a</div>
         <div class="brand-text">
           <strong>客服统计</strong>
           <span>只读数据看板</span>
@@ -528,16 +557,47 @@
             <select id="autoAssignStrategy">
               <option value="least_active">当前接待最少</option>
               <option value="round_robin">轮询</option>
+              <option value="least_backlog">未读积压最少</option>
             </select>
           </label>
           <label>
             每人接待上限（0 = 不限制）
             <input id="autoAssignMax" type="number" min="0" max="50" step="1" value="1">
           </label>
+          <label class="checkline">
+            <input id="autoAssignOnlineOnly" type="checkbox">
+            只派给在线的客服
+          </label>
+          <label>
+            超时升级（分钟，0 = 关闭）
+            <input id="autoAssignEscalate" type="number" min="0" max="1440" step="5" value="0">
+          </label>
+          <div class="dispatch-rules">
+            <div class="section-label">按渠道 / 标签指定客服</div>
+            <ul id="dispatchRuleList" class="dispatch-rule-list"></ul>
+            <div class="dispatch-rule-form">
+              <select id="dispatchRuleType">
+                <option value="channel">渠道</option>
+                <option value="tag">标签</option>
+              </select>
+              <input id="dispatchRuleValue" list="dispatchChannelOptions" placeholder="telegram_user / VIP" maxlength="40">
+              <datalist id="dispatchChannelOptions">
+                <option value="telegram_user">飞机号</option>
+                <option value="telegram_bot">机器人</option>
+                <option value="whatsapp_web">WhatsApp 个人号</option>
+                <option value="whatsapp">WhatsApp 官方</option>
+                <option value="facebook">Facebook</option>
+                <option value="snapchat">Snapchat</option>
+              </datalist>
+              <select id="dispatchRuleAgent"></select>
+              <button type="button" id="dispatchRuleAdd">添加规则</button>
+            </div>
+            <p class="channel-note">命中的会话优先派给指定客服；那个人不在线、已满或不是本组客服时，照常用上面的策略派。</p>
+          </div>
           <button class="primary" type="submit" id="autoAssignSaveBtn">保存自动分配</button>
           <div id="assignmentError" class="form-error" hidden></div>
         </form>
-        <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束（关闭会话）后才会接到下一个。手动分配也受这个上限约束。已关闭会话不占名额。</p>
+        <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束后才会接到下一个。手动分配也受这个上限约束。已关闭的会话不占名额。</p>
       </div>
 
     </div>
@@ -1680,12 +1740,11 @@
         <summary class="help-section-head">客服说明</summary>
         <div class="help-section-body">
         <ul>
-          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，关闭会话后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
-          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，列表按最后一条消息排序，关闭过的会话也留在列表里（带「已关闭」标记）。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
+          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，客户结束后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
+          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，列表按最后一条消息排序，关闭过的会话也留在列表里（带「已关闭」标记），客户再来消息会自动回到正常状态。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
           <li><b>回复</b>：Enter 发送，Shift + Enter 换行；管理员开启翻译后会自动识别语言。</li>
           <li><b>发文件</b>：点「附件」选文件，或直接把文件拖进聊天区、Ctrl+V 粘贴，单个最大 50MB，任意格式都行（图片直接显示，其余发成文件卡片）。</li>
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
-          <li><b>关闭会话</b>：聊完点顶栏「关闭会话」归档，客户再来消息点「重新打开」接着聊。关闭后不再占用接单名额，也不会自动打开。</li>
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
         </ul>
         <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
@@ -1702,7 +1761,7 @@
           <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
         </ul>
-        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（客户不再需要时点「关闭会话」即可，统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
+        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
       </div>
       </details>
 
@@ -1742,7 +1801,7 @@
         <span class="screen-refresh"><i></i>数据 10 秒自动刷新</span>
       </div>
       <div class="screen-title">
-        <h1>聚合客服数据分析大屏</h1>
+        <h1>ailis 数据分析大屏</h1>
         <p>Data Visualization Page Design</p>
       </div>
       <div class="screen-top-right">

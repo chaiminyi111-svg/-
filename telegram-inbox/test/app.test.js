@@ -995,14 +995,14 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(visible.data.counts.mine, 1);
     assert.equal(visible.data.counts.unassigned, 0);
 
-    // 组长级（客服）能把自己手上的客户转给本组同事
+    // 派单只给超管和组长：普通客服不能把客户转给别人
     const otherAssign = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",
       cookie: agent1Cookie,
       body: { assigneeId: agent2Id }
     });
-    assert.equal(otherAssign.response.status, 200);
-    assert.equal(otherAssign.data.conversation.assigneeId, agent2Id);
+    assert.equal(otherAssign.response.status, 403);
+    assert.match(otherAssign.data.error, /超级管理员和组长/);
 
     const adminAssign2 = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",
@@ -1447,6 +1447,13 @@ test("Telegram support inbox end-to-end API", async t => {
          (channel, owner_id, group_id, label, session_path, credentials_json, created_at, updated_at)
        VALUES ('telegram_user', 1, ?, '@promo_iso', ?, '{}', ?, ?)`
     ).run(groupId, path.join(tempDir, "promo"), stamp, stamp);
+    // Facebook 号没有 @用户名，只有主页昵称和数字 id
+    const fbInserted = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json,
+          external_id, display_name, created_at, updated_at)
+       VALUES ('facebook', 1, ?, 'Facebook 账号', ?, '{}', '100012345678901', 'Emily Carter', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo-fb"), stamp, stamp);
 
     const result = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
     assert.equal(result.response.status, 200);
@@ -1460,9 +1467,21 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(row.duplicateToday, 0);
     assert.equal("sessionPath" in row, false, "不能把登录凭据带给统计员");
     assert.equal("credentials" in row, false);
+    assert.equal(row.promoteUrl, "https://t.me/promo_iso", "统计员能直接拿到加号链接");
     assert.equal(result.data.accounts.total, rows.length);
 
-    db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(inserted.lastInsertRowid);
+    const fbRow = rows.find(entry => entry.id === Number(fbInserted.lastInsertRowid));
+    assert.ok(fbRow, "Facebook 号也要出现在统计员的列表里");
+    assert.equal(fbRow.username, "Emily Carter", "FB 没有 @用户名时用主页昵称占位，不能只剩一条横线");
+    assert.equal(fbRow.nickname, "Emily Carter");
+    assert.equal(
+      fbRow.promoteUrl,
+      "https://www.facebook.com/100012345678901",
+      "FB 号要给出主页链接，统计员才推广得出去"
+    );
+
+    db.prepare("DELETE FROM channel_accounts WHERE id IN (?, ?)")
+      .run(inserted.lastInsertRowid, fbInserted.lastInsertRowid);
     db.prepare("UPDATE users SET group_id = NULL WHERE id = ?").run(viewerRow.id);
     db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });

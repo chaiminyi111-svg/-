@@ -6,7 +6,7 @@ const { Api, TelegramClient } = require("teleproto");
 const { StoreSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
-const { getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const {
   messagePreview,
@@ -373,28 +373,41 @@ function createTelegramUserService({
     const now = nowIso();
 
     const messageId = withTransaction(db, () => {
-      const insert = db.prepare(
-        `INSERT INTO messages
-           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
-      ).run(
-        conversation.id,
-        String(sent.id),
-        user.id,
-        user.displayName,
-        outboundText,
-        JSON.stringify({
-          via: "mtproto",
-          peerId: String(conversation.telegram_chat_id || "")
-            .replace(accountId ? `mtproto:${accountId}:` : /^mtproto:/, ""),
-          ...(options.meta || {}),
-          ...prepared.meta
-        }),
-        prepared.language || null,
-        now,
-        createdAt
-      );
+      const meta = {
+        via: "mtproto",
+        peerId: String(conversation.telegram_chat_id || "")
+          .replace(accountId ? `mtproto:${accountId}:` : /^mtproto:/, ""),
+        ...(options.meta || {}),
+        ...prepared.meta
+      };
+      let rowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (rowId) {
+        applyPendingOutbound(db, rowId, {
+          telegramMessageId: String(sent.id),
+          body: outboundText,
+          meta,
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        rowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          String(sent.id),
+          user.id,
+          user.displayName,
+          outboundText,
+          JSON.stringify(meta),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
 
       db.prepare(
         `UPDATE conversations
@@ -406,7 +419,7 @@ function createTelegramUserService({
          WHERE id = ?`
       ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
 
-      return Number(insert.lastInsertRowid);
+      return rowId;
     });
 
     const conversationRow = getConversationById(db, conversation.id);

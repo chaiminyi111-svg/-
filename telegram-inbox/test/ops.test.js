@@ -198,7 +198,7 @@ test("daily report renders the previous stats day and only sends once", async ()
 
   const first = await ops.runDailyReport();
   assert.equal(first.sent, true);
-  assert.match(messages[0], /客服台日报（统计日 2026-12-01/);
+  assert.match(messages[0], /ailis 日报（统计日 2026-12-01/);
   assert.match(messages[0], /进人：3/);
   assert.match(messages[0], /新线索：4 条（重复 1 条）/);
   assert.match(messages[0], /1\. 一号客服  3 \/ 2/);

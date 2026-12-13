@@ -213,3 +213,78 @@ test("一键派单接口：组长只能派本组未派单会话，超管只兜�
   const rootResult = await rootCall.json();
   assert.deepEqual(rootResult.assigned.map(item => item.conversationId), [loose], "超管只兜底没有分组归属的会话");
 });
+
+test("least_backlog 策略按未读积压排队", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0 });
+    // 甲：1 个会话 5 条未读；乙：1 个会话 0 未读；丙：0 个会话
+    const now = new Date().toISOString();
+    const busy = db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, title, status, assignee_id, unread_count, created_at, updated_at)
+       VALUES ('busy', '忙的', 'open', ?, 5, ?, ?)`
+    );
+    busy.run(agents[0], now, now);
+    db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, title, status, assignee_id, unread_count, created_at, updated_at)
+       VALUES ('calm', '闲的', 'open', ?, 0, ?, ?)`
+    ).run(agents[1], now, now);
+    const { assigned } = assignMany(db, [conversations[0]], {}, { ignoreEnabled: true, strategy: "least_backlog" });
+    assert.equal(assigned[0].agentId, agents[2], "没有会话的人先接");
+  } finally {
+    db.close();
+  }
+});
+
+test("按渠道 / 标签规则优先派给指定客服", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    db.prepare("UPDATE conversations SET channel = 'whatsapp_web' WHERE id = ?").run(conversations[0]);
+    db.prepare("UPDATE conversations SET tags_json = '[\"VIP\"]' WHERE id = ?").run(conversations[1]);
+    saveSettings(db, {
+      enabled: false,
+      strategy: "least_active",
+      maxActive: 0,
+      rules: [
+        { channel: "whatsapp_web", agentId: agents[1] },
+        { tag: "VIP", agentId: agents[2] }
+      ]
+    });
+    const { assigned } = assignMany(db, conversations, {}, { ignoreEnabled: true });
+    const byConversation = new Map(assigned.map(item => [item.conversationId, item.agentId]));
+    assert.equal(byConversation.get(conversations[0]), agents[1], "WhatsApp 会话按渠道规则给乙");
+    assert.equal(byConversation.get(conversations[1]), agents[2], "VIP 标签会话按标签规则给丙");
+  } finally {
+    db.close();
+  }
+});
+
+test("在线优先时离线客服不接单", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0, onlineOnly: true });
+    const { assigned, skipped } = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      onlineIds: new Set([agents[1]])
+    });
+    assert.equal(skipped.length, 0);
+    assert.equal(assigned.length, 4, "离线的人不接单，全部落到唯一在线的乙");
+    assert.ok(assigned.every(item => item.agentId === agents[1]));
+  } finally {
+    db.close();
+  }
+});
+
+test("排除指定客服后派给其他人", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: false, strategy: "least_active", maxActive: 0 });
+    const { assigned } = assignMany(db, [conversations[0]], {}, {
+      ignoreEnabled: true,
+      excludeAgentIds: [agents[0], agents[1]]
+    });
+    assert.equal(assigned[0].agentId, agents[2]);
+  } finally {
+    db.close();
+  }
+});

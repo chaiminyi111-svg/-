@@ -66,7 +66,7 @@ function createWatchdog({
         logger?.warn(`看门狗：${item.label} 未连接，第 ${count} 次自动重连`);
         if (count >= alertAfter && shouldRenotify(`revive:${item.id}`, now)) {
           await notify(
-            `⚠️ 客服台账号反复掉线\n${item.label} 已连续 ${count} 次自动重连仍未恢复\n最近错误：${item.error || "无"}`
+            `⚠️ ailis 账号反复掉线\n${item.label} 已连续 ${count} 次自动重连仍未恢复\n最近错误：${item.error || "无"}`
           );
         }
       }
@@ -77,7 +77,7 @@ function createWatchdog({
         if (!shouldRenotify(`stuck:${item.id}`, now)) continue;
         logger?.error(`看门狗：${item.label} 需要人工重新登录`, item.error);
         await notify(
-          `🚨 客服台账号需要人工处理\n${item.label} 掉线且无法自动恢复（${item.error || "未知原因"}）\n请到后台「账号池」重新扫码登录。`
+          `🚨 ailis 账号需要人工处理\n${item.label} 掉线且无法自动恢复（${item.error || "未知原因"}）\n请到后台「账号池」重新扫码登录。`
         );
       }
 

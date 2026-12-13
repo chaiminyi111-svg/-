@@ -6,3 +6,4 @@ data/
 *.db-shm
 
 public/downloads/*.zip
+public/downloads/parts/*.part*

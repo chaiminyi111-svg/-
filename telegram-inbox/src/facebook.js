@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { withTransaction } = require("./db");
-const { getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 const { normalizeStorageState } = require("./session-state");
@@ -331,8 +331,30 @@ function createPlaywrightBrowser({ sessionPath, config, logger }) {
   async function loggedInAs() {
     if (!page) return null;
     try {
-      const name = await page.$eval(selectors.accountName, node => (node.textContent || "").trim());
-      return name ? { name } : null;
+      // 侧栏头像入口的 href 就是账号主页：/me/、/profile.php?id=… 或 /用户名
+      const info = await page.evaluate(selector => {
+        const node = document.querySelector(selector);
+        if (!node) return null;
+        const anchor = node.closest("a") || node.querySelector("a");
+        return {
+          name: (node.textContent || "").trim(),
+          href: anchor?.getAttribute("href") || ""
+        };
+      }, selectors.accountName);
+      if (!info) return null;
+      const path = String(info.href || "").replace(/^https?:\/\/[^/]+/, "");
+      const idMatch = path.match(/profile\.php\?id=(\d+)/) || path.match(/^\/(\d{5,})\/?$/);
+      const userMatch = path.match(/^\/([A-Za-z0-9.]{3,50})\/?$/);
+      const username = !idMatch && userMatch ? userMatch[1] : "";
+      const id = idMatch ? idMatch[1] : "";
+      return {
+        name: info.name || "",
+        id,
+        username,
+        url: id ? `https://www.facebook.com/profile.php?id=${id}`
+          : username ? `https://www.facebook.com/${username}`
+          : ""
+      };
     } catch {
       return null;
     }
@@ -1912,27 +1934,40 @@ async function ingestMessage(conversation, message) {
     const now = nowIso();
 
     const rowId = withTransaction(db, () => {
-      const insert = db.prepare(
-        `INSERT INTO messages
-           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
-      ).run(
-        conversation.id,
-        messageId,
-        user.id,
-        user.displayName || user.display_name || user.username || "客服",
-        outboundText,
-        JSON.stringify({
-          via: "facebook",
-          remoteConversationId: remoteId,
-          ...(options.meta || {}),
-          ...prepared.meta
-        }),
-        prepared.language || null,
-        now,
-        createdAt
-      );
+      const meta = {
+        via: "facebook",
+        remoteConversationId: remoteId,
+        ...(options.meta || {}),
+        ...prepared.meta
+      };
+      let pendingRowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (pendingRowId) {
+        applyPendingOutbound(db, pendingRowId, {
+          telegramMessageId: messageId,
+          body: outboundText,
+          meta,
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        pendingRowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          messageId,
+          user.id,
+          user.displayName || user.display_name || user.username || "客服",
+          outboundText,
+          JSON.stringify(meta),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
 
       db.prepare(
         `UPDATE conversations
@@ -1944,7 +1979,7 @@ async function ingestMessage(conversation, message) {
          WHERE id = ?`
       ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
 
-      return Number(insert.lastInsertRowid);
+      return pendingRowId;
     });
 
     noteActivity();

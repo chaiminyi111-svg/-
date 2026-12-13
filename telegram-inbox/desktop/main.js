@@ -3,9 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { Readable } = require("node:stream");
-const { pipeline } = require("node:stream/promises");
 const { isNewerVersion, resolveUpdateUrl } = require("./update");
+const { downloadToFile } = require("./download");
 const { createBadgePng } = require("./badge");
 const { isReloadShortcut } = require("./shortcuts");
 
@@ -96,7 +95,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 640,
     show: false,
-    title: "AILIS 客服端",
+    title: "ailis",
     backgroundColor: "#171219",
     autoHideMenuBar: true,
     icon: path.join(__dirname, "assets", "icon.ico"),
@@ -122,7 +121,7 @@ function createWindow() {
       trayHintShown = true;
       try {
         tray.displayBalloon({
-          title: "AILIS 客服端仍在运行",
+          title: "ailis 仍在运行",
           content: "窗口已最小化到托盘，有新客户消息会继续提醒。"
         });
       } catch {}
@@ -218,7 +217,7 @@ function createTray() {
   } catch {
     return;
   }
-  tray.setToolTip(`AILIS 客服端 v${app.getVersion()}`);
+  tray.setToolTip(`ailis v${app.getVersion()}`);
   refreshTrayMenu();
   tray.on("double-click", showWindow);
   tray.on("click", () => {
@@ -261,14 +260,15 @@ async function downloadAndApplyUpdate(meta) {
   const zipPath = path.join(app.getPath("temp"), `ailis-agent-update-${meta.version}-${Date.now()}.zip`);
   mainWindow?.setProgressBar(0.4);
   try {
-    const response = await fetch(updateUrl, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(10 * 60 * 1000)
-    });
-    if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status}`);
-    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(zipPath));
+    await downloadToFile(updateUrl, zipPath);
     if (meta.sha256) {
-      const actual = await fileSha256(zipPath);
+      let actual = await fileSha256(zipPath);
+      if (actual.toLowerCase() !== String(meta.sha256).toLowerCase()) {
+        // 半截包续传拼错了就整包重来一次
+        fs.rmSync(zipPath, { force: true });
+        await downloadToFile(updateUrl, zipPath);
+        actual = await fileSha256(zipPath);
+      }
       if (actual.toLowerCase() !== String(meta.sha256).toLowerCase()) {
         throw new Error("更新包校验失败，请稍后重试。");
       }

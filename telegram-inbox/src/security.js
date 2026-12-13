@@ -74,7 +74,7 @@ function verifyTotp(secret, code, window = 1) {
   return false;
 }
 
-function otpauthUrl({ issuer = "聚合客服台", account, secret }) {
+function otpauthUrl({ issuer = "ailis", account, secret }) {
   const label = `${issuer}:${account}`;
   const params = new URLSearchParams({
     secret,

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
-const { getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const {
   messagePreview,
@@ -721,27 +721,40 @@ function createWhatsAppWebService({
     const now = nowIso();
 
     const rowId = withTransaction(db, () => {
-      const insert = db.prepare(
-        `INSERT INTO messages
-           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
-      ).run(
-        conversation.id,
-        messageId,
-        user.id,
-        user.displayName || user.display_name || user.username || "客服",
-        outboundText,
-        JSON.stringify({
-          via: "whatsapp_web",
-          jid,
-          ...(options.meta || {}),
-          ...prepared.meta
-        }),
-        prepared.language || null,
-        now,
-        createdAt
-      );
+      const meta = {
+        via: "whatsapp_web",
+        jid,
+        ...(options.meta || {}),
+        ...prepared.meta
+      };
+      let pendingRowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (pendingRowId) {
+        applyPendingOutbound(db, pendingRowId, {
+          telegramMessageId: messageId,
+          body: outboundText,
+          meta,
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        pendingRowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          messageId,
+          user.id,
+          user.displayName || user.display_name || user.username || "客服",
+          outboundText,
+          JSON.stringify(meta),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
 
       db.prepare(
         `UPDATE conversations
@@ -753,7 +766,7 @@ function createWhatsAppWebService({
          WHERE id = ?`
       ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
 
-      return Number(insert.lastInsertRowid);
+      return pendingRowId;
     });
 
     const conversationRow = getConversationById(db, conversation.id);

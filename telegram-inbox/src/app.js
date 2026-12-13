@@ -24,6 +24,10 @@ const {
   hashPassword
 } = require("./auth");
 const { audit, withTransaction } = require("./db");
+const { createOutboundPlaceholder, markOutboundFailed, serializeSend } = require("./outbound");
+
+// 渠道回执超过这个时间就先给前端一个"已发出"，后台补真实 id
+const SEND_EARLY_ACK_MS = 400;
 const { readSupportLinks, buildSupportLinks, saveSupportLinks } = require("./support-links");
 const {
   MAX_BYTES: MAX_SUPPORT_IMAGE_BYTES,
@@ -137,6 +141,7 @@ function accountAddTarget(account, overrideHandle = "") {
     return telegramHandle ? `https://t.me/${telegramHandle}` : "";
   }
   if (channel === "facebook") {
+    if (me.url) return String(me.url);
     return plainHandle ? `https://www.facebook.com/${plainHandle}` : "";
   }
   return "";
@@ -483,6 +488,35 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return "未配置 TELEGRAM_BOT_TOKEN，暂时无法发送消息";
   }
 
+  function delay(ms) {
+    return new Promise(resolve => {
+      const timer = setTimeout(resolve, ms);
+      timer.unref?.();
+    });
+  }
+
+  function dropPlaceholderOutbound(messageId, conversationId) {
+    try {
+      db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
+      broadcaster?.broadcast({ type: "message.deleted", conversationId, messageId });
+    } catch (error) {
+      logger?.warn("清理占位消息失败", error.message);
+    }
+  }
+
+  // 后台发送失败：把占位行标成失败并推给前端（前端显示"发送失败"+重试按钮）
+  function finishFailedOutbound(messageId, conversationId, error) {
+    try {
+      const failed = markOutboundFailed(db, messageId, error?.message);
+      if (failed) {
+        broadcaster?.broadcast({ type: "message.updated", conversationId, message: failed });
+      }
+      logger?.warn("发送消息失败（后台）", error?.message);
+    } catch (patchError) {
+      logger?.warn("标记发送失败状态出错", patchError.message);
+    }
+  }
+
   async function sendConversationReply(conversation, text, user, options = {}) {
     const channel = conversation.channel || "telegram";
     const service = channelServiceFor(conversation);
@@ -701,7 +735,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const session = createSession(db, user.id, config.sessionDays);
     setSessionCookie(req, res, session.token, config.sessionDays, config);
     audit(db, user.id, "auth.login", "user", user.id, totpCode ? JSON.stringify({ totp: true }) : null);
-    res.json({ user: toPublicUser(user) });
+    res.json({ user: { ...toPublicUser(user), canDispatch: canDispatch(user) } });
   });
 
   app.post("/api/auth/register", (req, res) => {
@@ -770,7 +804,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const fallbackLimit = Number(config.groupAgentLimit) || 5;
     const plan = req.user.groupId ? getGroupPlan(db, req.user.groupId) : describePlan(null);
     res.json({
-      user: req.user,
+      user: { ...req.user, canDispatch: canDispatch(req.user) },
       agentLimit: plan.tier ? plan.agentLimit : fallbackLimit,
       plan
     });
@@ -954,8 +988,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
        ORDER BY u.active DESC, u.role DESC, u.display_name ASC`
     ).all(...params);
     // capacity：这个客服按当前规则还能同时接待几个，前端派单下拉用它判断"已满"
+    const onlineIds = broadcaster?.onlineUserIds?.() || new Set();
     res.json({
-      users: rows.map(row => ({ ...toPublicUser(row), capacity: capacityLimitFor(db, config, row) }))
+      users: rows.map(row => ({
+        ...toPublicUser(row),
+        capacity: capacityLimitFor(db, config, row),
+        online: onlineIds.has(Number(row.id))
+      }))
     });
   });
 
@@ -1209,7 +1248,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const settings = saveSettings(db, {
       enabled: Boolean(body.enabled),
       strategy: String(body.strategy || "least_active"),
-      maxActive: body.maxActive === undefined || body.maxActive === "" ? 1 : Number(body.maxActive)
+      maxActive: body.maxActive === undefined || body.maxActive === "" ? 1 : Number(body.maxActive),
+      onlineOnly: Boolean(body.onlineOnly),
+      rules: body.rules,
+      escalateMinutes: body.escalateMinutes
     });
     audit(db, req.user.id, "assignment.settings_updated", "settings", "assignment", JSON.stringify(settings));
     res.json({ assignment: settings });
@@ -1779,7 +1821,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({
       secret,
       otpauth: otpauthUrl({ account: req.user.username, secret }),
-      issuer: "聚合客服台",
+      issuer: "ailis",
       account: req.user.username
     });
   });
@@ -1810,6 +1852,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     audit(db, req.user.id, "security.totp_disabled", "security", "totp");
     res.json({ ok: true });
   });
+
+  // 派单（单条 / 批量）只给超级管理员和组长：组长 = 分组里 leader_id 指到的人
+  function canDispatch(user) {
+    if (!user) return false;
+    if (isSuperAdmin(user) || user.role === "admin") return true;
+    return Boolean(db.prepare("SELECT 1 FROM groups WHERE leader_id = ?").get(user.id));
+  }
 
   function capacityError(res, agent, limit) {
     return jsonError(
@@ -2148,13 +2197,67 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const channel = conversation.channel || "telegram";
     const targetLanguage = String(req.body?.targetLanguage || "auto").slice(0, 20);
 
+    const startedAt = Date.now();
+    // 先落一条"已发出"的占位行：渠道回执（WhatsApp 会话建立、FB 页面确认、MTProto RPC）
+    // 慢的时候客服不用盯着"发送中"干等，回执回来再把远程 id 补进同一行
+    let placeholder = null;
     try {
-      const result = await sendConversationReply(conversation, text, req.user, { targetLanguage });
+      placeholder = createOutboundPlaceholder(db, conversation, text, req.user, { targetLanguage });
+    } catch (error) {
+      logger?.warn("创建出站占位消息失败", error.message);
+    }
+
+    const deliver = () => sendConversationReply(conversation, text, req.user, {
+      targetLanguage,
+      pendingMessageId: placeholder?.pendingMessageId
+    });
+    const sendPromise = serializeSend(conversation.id, deliver);
+    const settled = sendPromise.then(
+      result => ({ ok: true, result }),
+      error => ({ ok: false, error })
+    );
+
+    try {
+      const outcome = placeholder
+        ? await Promise.race([settled, delay(SEND_EARLY_ACK_MS).then(() => null)])
+        : await settled;
+      if (outcome === null) {
+        // 回执还没回来：先把占位行返回，后台补真实 id / 失败状态
+        settled.then(result => {
+          if (result.ok) return;
+          finishFailedOutbound(placeholder.pendingMessageId, conversation.id, result.error);
+        });
+        audit(db, req.user.id, "message.sent", "conversation", id, JSON.stringify({
+          channel,
+          length: text.length,
+          targetLanguage,
+          earlyAck: true
+        }));
+        return res.status(202).json({ ...placeholder, pending: true });
+      }
+      if (!outcome.ok) {
+        if (placeholder) {
+          const failed = markOutboundFailed(db, placeholder.pendingMessageId, outcome.error?.message);
+          if (failed) {
+            broadcaster?.broadcast({
+              type: "message.updated",
+              conversationId: conversation.id,
+              message: failed
+            });
+          }
+        }
+        throw outcome.error;
+      }
+      const result = outcome.result;
       audit(db, req.user.id, "message.sent", "conversation", id, JSON.stringify({
         channel,
         length: text.length,
-        targetLanguage
+        targetLanguage,
+        elapsedMs: Date.now() - startedAt
       }));
+      if (Date.now() - startedAt > 800) {
+        logger?.info(`发送 ${channel} 消息耗时 ${Date.now() - startedAt}ms`);
+      }
       res.status(201).json(result);
     } catch (error) {
       logger?.warn(`发送 ${channel} 消息失败`, error.message);
@@ -2164,6 +2267,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (queueable) {
         try {
           const queued = await accounts.queueOutbound(conversation, text, req.user, { targetLanguage }, error.message);
+          // 待发队列自己会写一条，占位行留着就成了重复消息
+          if (placeholder) dropPlaceholderOutbound(placeholder.pendingMessageId, conversation.id);
           return res.status(202).json({ ...queued, queued: true, error: error.message });
         } catch (queueError) {
           logger?.warn("保存待发消息失败", queueError.message);
@@ -2191,7 +2296,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     try {
       const result = conversation.account_id
         ? await accounts.retryOutbound(conversation, messageId)
-        : await sendConversationReply(conversation, message.body, req.user, {});
+        : await sendConversationReply(conversation, message.body, req.user, { pendingMessageId: message.id });
       res.json(result);
     } catch (error) {
       logger?.warn("重发消息失败", error.message);
@@ -2360,8 +2465,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     let nextTags = null;
 
     if (hasAssignee) {
-      if (!isAdminRole(req.user.role) && !isGroupLeader(req.user)) {
-        return jsonError(res, 403, "只有本组成员可以分配会话");
+      if (!canDispatch(req.user)) {
+        return jsonError(res, 403, "只有超级管理员和组长可以派单");
       }
       // 组内派单归组长：有分组的会话超管只读，只有无分组的会话由超管兜底。
       if (isSuperAdmin(req.user) && conversation.group_id) {
@@ -2460,8 +2565,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   // 一键派单：把本组未派单的待处理会话按规则分给客服
   app.post("/api/conversations/bulk-assign", requireAuth, (req, res) => {
-    if (!["super_admin", "admin", "agent"].includes(req.user.role)) {
-      return jsonError(res, 403, "只有组长可以一键派单");
+    if (!canDispatch(req.user)) {
+      return jsonError(res, 403, "只有超级管理员和组长可以一键派单");
     }
     const strategy = ["least_active", "round_robin"].includes(req.body?.strategy)
       ? req.body.strategy
@@ -2483,7 +2588,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       `SELECT id FROM conversations WHERE ${where.join(" AND ")} ORDER BY COALESCE(last_message_at, created_at) ASC`
     ).all(...params).map(row => Number(row.id));
 
-    const { assigned, skipped } = assignMany(db, ids, config, { ignoreEnabled: true, strategy, strictGroup: true });
+    const { assigned, skipped } = assignMany(db, ids, config, {
+      ignoreEnabled: true,
+      strategy,
+      strictGroup: true,
+      onlineIds: broadcaster?.onlineUserIds?.()
+    });
     for (const item of assigned) {
       audit(db, req.user.id, "conversation.assigned", "conversation", item.conversationId, JSON.stringify({
         assigneeId: item.agentId,
@@ -2553,13 +2663,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       const handle = status.me?.username
         ? `@${status.me.username}`
         : (/^@/.test(account.label || "") ? account.label : "");
+      const displayName = account.displayName || status.me?.name || "";
       return {
         id: account.id,
         channel: account.channel,
         channelLabel: account.channelLabel,
         label: account.label || "",
-        username: handle || account.externalId || "",
-        nickname: account.displayName || status.me?.name || "",
+        // Facebook 没有 @用户名，用主页昵称 / 备注占位，别让统计员只看到一条横线
+        username: handle || displayName || (account.channel === "facebook" ? account.label || "" : account.externalId || ""),
+        promoteUrl: accountAddTarget(account),
+        nickname: displayName,
         groupName: account.groupName || "",
         online,
         loginRequired: Boolean(status.loginRequired),

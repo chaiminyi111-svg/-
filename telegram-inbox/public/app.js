@@ -421,6 +421,8 @@ function renderContactEntries() {
   const contact = state.contact || {};
   const loginBtn = $("#loginContactBtn");
   if (loginBtn) loginBtn.hidden = !contact.visible;
+  const landingBtn = $("#landingContactBtn");
+  if (landingBtn) landingBtn.hidden = !contact.visible;
   renderPlanChip();
   const planContact = $("#teamPlanContact");
   if (planContact) {
@@ -571,7 +573,7 @@ function showLogin() {
   $("#chatPanel").hidden = true;
   $("#chatEmpty").hidden = false;
   renderAiSuggestion();
-  document.title = "聚合客服台 · 多渠道收件箱";
+  document.title = "ailis · 多渠道收件箱";
   setTimeout(() => $("#loginUsername")?.focus(), 50);
 }
 
@@ -583,7 +585,9 @@ async function loadUsers() {
 }
 
 function canBulkAssign() {
-  return ["super_admin", "admin", "agent"].includes(state.me?.role);
+  // 派单只给超管和组长，后端同口径（/api/auth/me 里的 canDispatch）
+  if (typeof state.me?.canDispatch === "boolean") return state.me.canDispatch;
+  return ["super_admin", "admin"].includes(state.me?.role);
 }
 
 function bulkAssignAgents() {
@@ -633,13 +637,15 @@ function openBulkAssignMenu(anchorEl) {
     const cap = userCapacity(user);
     const row = document.createElement("div");
     row.className = "assign-menu-load-line";
-    row.textContent = `${user.displayName} 手上 ${Number(user.activeConversationCount || 0)}${cap ? `/${cap}` : ""}`;
+    const dot = user.online ? "🟢 " : "⚪ ";
+    row.textContent = `${dot}${user.displayName} 手上 ${Number(user.activeConversationCount || 0)}${cap ? `/${cap}` : ""}`;
     menu.appendChild(row);
   }
 
   const rules = [
     { strategy: "round_robin", label: "轮流派", hint: "一个接一个轮着给，最公平" },
-    { strategy: "least_active", label: "手上最少优先", hint: "谁手上未结束的会话最少给谁" }
+    { strategy: "least_active", label: "手上最少优先", hint: "谁手上未结束的会话最少给谁" },
+    { strategy: "least_backlog", label: "未读积压最少", hint: "会话数和未读数一起算，谁最闲给谁" }
   ];
   for (const rule of rules) {
     const button = document.createElement("button");
@@ -864,7 +870,7 @@ function buildConversationItem(conversation) {
     meta.appendChild(account);
   }
   // 组长直接在这一行派单，不用先点开会话
-  const canAssignHere = isGroupLeaderUser() && !(isSuperAdminUser() && conversation.groupId);
+  const canAssignHere = canBulkAssign() && !(isSuperAdminUser() && conversation.groupId);
   if (canAssignHere) {
     const assignBtn = document.createElement("button");
     assignBtn.type = "button";
@@ -1282,8 +1288,8 @@ function updateTaskbarBadge(unread) {
 function updateDocumentTitle() {
   const unread = state.conversations.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
   document.title = unread
-    ? `(${unread}) 聚合客服台 · 统一收件箱`
-    : "聚合客服台 · 统一收件箱";
+    ? `(${unread}) ailis · 统一收件箱`
+    : "ailis · 统一收件箱";
   updateTaskbarBadge(unread);
 }
 
@@ -1991,9 +1997,6 @@ function renderChatHeader() {
   readState.hidden = false;
   readState.className = "chat-read-state " + (unread ? "unread" : "read");
   readState.textContent = unread ? `未读 ${unread}` : "已读";
-  const markUnreadBtn = $("#markUnreadBtn");
-  markUnreadBtn.disabled = unread > 0;
-  markUnreadBtn.title = unread > 0 ? "当前会话已有未读消息" : "把当前会话标记为未读";
   $("#deleteConversationBtn").hidden = !isSuperAdminUser();
   renderConversationStatus(conversation);
   renderAssigneeOptions(conversation);
@@ -2005,12 +2008,6 @@ function renderChatHeader() {
 function renderConversationStatus(conversation) {
   const closed = conversation.status === "closed";
   const pending = conversation.status === "pending";
-  const button = $("#conversationStatusBtn");
-  button.classList.toggle("is-active", closed);
-  button.textContent = closed ? "重新打开" : "关闭会话";
-  button.title = closed
-    ? "重新打开后回到待处理，会重新占用接单名额"
-    : "关闭后不占接单名额，统计里记为已解决；客户再来消息不会自动打开";
   const badge = $("#chatStatusState");
   badge.hidden = !(closed || pending);
   badge.className = "chat-status-state " + (closed ? "closed" : "pending");
@@ -2046,7 +2043,7 @@ function renderReplyLanguageOptions(conversation) {
     select.appendChild(option);
   }
   select.value = [...select.options].some(option => option.value === previous) ? previous : "auto";
-  select.disabled = state.sending || state.uploading;
+  select.disabled = state.uploading;
 }
 
 function renderAssigneeOptions(conversation) {
@@ -2063,7 +2060,7 @@ function renderAssigneeOptions(conversation) {
 
   const isSuper = isSuperAdminUser();
   // 组内派单归组长：有分组的会话超管只读，无分组的会话才由超管兜底。
-  const canAssign = isGroupLeaderUser() && !(isSuper && conversation.groupId);
+  const canAssign = canBulkAssign() && !(isSuper && conversation.groupId);
   select.disabled = !canAssign;
   $("#assigneeHint").hidden = !(isSuper && conversation.groupId);
 
@@ -2190,7 +2187,7 @@ function renderTelegramState() {
   const canAttach = canAttachInConversation(state.active);
   const lock = replyLockReason();
   input.disabled = !configured || Boolean(lock);
-  send.disabled = !configured || Boolean(lock) || state.sending || state.uploading;
+  send.disabled = !configured || Boolean(lock) || state.uploading;
   if (attach) {
     attach.hidden = !canAttach;
     attach.disabled = !configured || Boolean(lock) || state.uploading;
@@ -2226,29 +2223,6 @@ async function updateConversation(payload, successMessage = "会话已更新") {
   } catch (error) {
     showToast(error.message, "error");
     renderChatHeader();
-  }
-}
-
-async function markConversationUnread() {
-  const id = state.activeId;
-  const conversation = state.conversations.find(item => item.id === id) ||
-    (state.activeId === id ? state.active : null);
-  if (!id || !conversation) return;
-
-  const button = $("#markUnreadBtn");
-  button.disabled = true;
-  try {
-    const data = await api(`/api/conversations/${id}/unread`, { method: "POST" });
-    conversation.unreadCount = data.unreadCount;
-    if (state.activeId === id && state.active) state.active.unreadCount = data.unreadCount;
-    renderConversationList();
-    renderChatHeader();
-    scheduleSidebarStats();
-    showToast("已标记为未读", "success");
-  } catch (error) {
-    showToast(error.message, "error");
-  } finally {
-    button.disabled = Number(conversation.unreadCount || 0) > 0;
   }
 }
 
@@ -2543,6 +2517,13 @@ function handleRealtime(event) {
     return;
   }
 
+  if (event.type === "dispatch.escalated") {
+    showToast(`⏰ 会话「${event.title}」超时没人回复，已转给 ${event.assigneeName}`, "error");
+    scheduleRefresh();
+    scheduleSidebarStats();
+    return;
+  }
+
   if (event.type === "conversation.removed") {
     state.conversations = state.conversations.filter(item => item.id !== event.conversationId);
     forgetThread(event.conversationId);
@@ -2750,7 +2731,8 @@ async function removeMessage(messageId, direction) {
 }
 
 async function sendMessage() {
-  if (!state.active || state.sending || state.uploading) return;
+  // 不再等上一条的回执：慢的是渠道 ack（翻译 + 回执），客服连发几条不该被挡住
+  if (!state.active || state.uploading) return;
   const input = $("#messageInput");
   const text = input.value.trim();
   if (!text) return;
@@ -2774,10 +2756,7 @@ async function sendMessage() {
     : "auto";
   const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-  state.sending = true;
   const button = $("#sendBtn");
-  button.disabled = true;
-  button.textContent = "发送中…";
 
   state.messages.push({
     id: tempId,
@@ -2836,7 +2815,6 @@ async function sendMessage() {
     if (state.activeId === conversationId) renderMessages();
     showToast(error.message, "error");
   } finally {
-    state.sending = false;
     button.textContent = "发送";
     button.disabled = !activeChannelConfigured() || state.uploading;
     input.focus();
@@ -2856,7 +2834,7 @@ function attachmentMessageType(file) {
 }
 
 async function uploadAttachment(file) {
-  if (!state.active || !file || state.uploading || state.sending) return;
+  if (!state.active || !file || state.uploading) return;
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
@@ -3199,8 +3177,8 @@ async function loadViewerAccounts() {
     name.type = "button";
     name.className = "account-link";
     name.title = "生成加号二维码";
-    name.textContent = account.username || account.label || `#${account.id}`;
-    name.addEventListener("click", () => openAccountQr(account.id, name.textContent));
+    name.textContent = account.username || account.nickname || account.label || `#${account.id}`;
+    name.addEventListener("click", () => openAccountQr(account.id, name.textContent, account.username || ""));
     const channel = document.createElement("span");
     channel.textContent = [account.channelLabel, account.groupName].filter(Boolean).join(" · ");
     nameCell.append(name, channel);
@@ -5993,9 +5971,88 @@ async function loadAssignmentSettings() {
 
 function renderAssignmentSettings(settings) {
   state.assignment = settings || state.assignment;
+  state.assignment.rules = Array.isArray(state.assignment.rules) ? state.assignment.rules : [];
   $("#autoAssignEnabled").checked = Boolean(state.assignment.enabled);
   $("#autoAssignStrategy").value = state.assignment.strategy || "least_active";
   $("#autoAssignMax").value = Number(state.assignment.maxActive ?? 1);
+  $("#autoAssignOnlineOnly").checked = Boolean(state.assignment.onlineOnly);
+  $("#autoAssignEscalate").value = Number(state.assignment.escalateMinutes || 0);
+  renderDispatchRules();
+}
+
+function dispatchRuleAgents() {
+  const myGroup = assignmentScopeGroupId();
+  return (state.teamUsers || state.users || [])
+    .filter(user => user.active !== false && user.role === "agent")
+    // 超管配的是全局默认，分组也会继承，所以候选列全站客服；组长只列本组
+    .filter(user => myGroup === null || (user.groupId ? Number(user.groupId) : null) === myGroup);
+}
+
+function renderDispatchRules() {
+  const list = $("#dispatchRuleList");
+  const select = $("#dispatchRuleAgent");
+  if (!list || !select) return;
+  const agents = dispatchRuleAgents();
+  const rules = state.assignment?.rules || [];
+
+  select.innerHTML = "";
+  if (!agents.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "本组还没有客服";
+    select.appendChild(option);
+  }
+  for (const user of agents) {
+    const option = document.createElement("option");
+    option.value = String(user.id);
+    option.textContent = user.displayName;
+    select.appendChild(option);
+  }
+
+  list.innerHTML = "";
+  if (!rules.length) {
+    const empty = document.createElement("li");
+    empty.className = "dispatch-rule-empty";
+    empty.textContent = "还没有规则，所有会话按上面的策略派。";
+    list.appendChild(empty);
+    return;
+  }
+  for (const [index, rule] of rules.entries()) {
+    const item = document.createElement("li");
+    item.className = "dispatch-rule-item";
+    const agent = agents.find(user => Number(user.id) === Number(rule.agentId));
+    const label = rule.channel ? `渠道 ${rule.channel}` : `标签「${rule.tag}」`;
+    const text = document.createElement("span");
+    text.textContent = `${label} → ${agent ? agent.displayName : `#${rule.agentId}（客服已停用）`}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "dispatch-rule-remove";
+    remove.textContent = "删除";
+    remove.addEventListener("click", () => {
+      state.assignment.rules.splice(index, 1);
+      renderDispatchRules();
+    });
+    item.append(text, remove);
+    list.appendChild(item);
+  }
+}
+
+function addDispatchRule() {
+  const type = $("#dispatchRuleType").value;
+  const value = $("#dispatchRuleValue").value.trim();
+  const agentId = Number($("#dispatchRuleAgent").value);
+  if (!value) {
+    showToast("先填渠道或标签", "error");
+    return;
+  }
+  if (!agentId) {
+    showToast("先选一个客服", "error");
+    return;
+  }
+  state.assignment.rules = state.assignment.rules || [];
+  state.assignment.rules.push(type === "tag" ? { tag: value, agentId } : { channel: value, agentId });
+  $("#dispatchRuleValue").value = "";
+  renderDispatchRules();
 }
 
 function assignmentScopeGroupId() {
@@ -6017,7 +6074,10 @@ async function saveAssignmentSettings(event) {
       body: {
         enabled: $("#autoAssignEnabled").checked,
         strategy: $("#autoAssignStrategy").value,
-        maxActive: Number($("#autoAssignMax").value) || 0
+        maxActive: Number($("#autoAssignMax").value) || 0,
+        onlineOnly: $("#autoAssignOnlineOnly").checked,
+        escalateMinutes: Number($("#autoAssignEscalate").value) || 0,
+        rules: state.assignment?.rules || []
       }
     });
     renderAssignmentSettings(data.assignment);
@@ -7794,7 +7854,7 @@ function bindChatFileDrop() {
 async function sendDroppedFiles(files) {
   for (const file of files) {
     // 一次只发一个：等上一个传完再发下一个，避免并发覆盖 state.uploading
-    for (let waited = 0; state.uploading || state.sending; waited += 100) {
+    for (let waited = 0; state.uploading; waited += 100) {
       if (waited > 120000) {
         showToast("上一个文件还在发送，稍后再拖一次", "error");
         return;
@@ -7902,17 +7962,10 @@ function bindEvents() {
     });
   });
 
+  $("#dispatchRuleAdd")?.addEventListener("click", addDispatchRule);
+
   $("#bulkAssignBtn").addEventListener("click", event => {
     openBulkAssignMenu(event.currentTarget);
-  });
-
-  $("#conversationStatusBtn").addEventListener("click", () => {
-    if (!state.active) return;
-    const closed = state.active.status === "closed";
-    updateConversation(
-      { status: closed ? "open" : "closed" },
-      closed ? "会话已重新打开" : "会话已关闭"
-    );
   });
 
   $("#assigneeSelect").addEventListener("change", event => {
@@ -7960,7 +8013,6 @@ function bindEvents() {
     removeMessage(Number(button.dataset.messageId), button.dataset.direction);
   });
 
-  $("#markUnreadBtn").addEventListener("click", markConversationUnread);
   $("#deleteConversationBtn").addEventListener("click", deleteActiveConversation);
   $("#customerClose").addEventListener("click", () => { $("#customerPanel").hidden = true; });
   $("#tagForm").addEventListener("submit", event => {
@@ -8028,6 +8080,7 @@ function bindEvents() {
   $("#viewerAppearanceBtn").addEventListener("click", openAppearanceModal);
   $("#loginThemeBtn").addEventListener("click", openAppearanceModal);
   $("#loginContactBtn").addEventListener("click", openContactModal);
+  $("#landingContactBtn").addEventListener("click", openContactModal);
   $("#contactClose").addEventListener("click", () => { $("#contactModal").hidden = true; });
   $("#contactModal").addEventListener("click", event => {
     if (event.target === $("#contactModal")) $("#contactModal").hidden = true;

@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
-const { getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation } = require("./assignment");
 const {
   displayNameFromTelegram,
@@ -588,22 +588,34 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     const now = nowIso();
 
     const messageId = withTransaction(db, () => {
-      const insert = db.prepare(
-        `INSERT INTO messages
-           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
-      ).run(
-        conversation.id,
-        String(sent.message_id),
-        user.id,
-        user.displayName,
-        outboundText,
-        JSON.stringify({ via: options.via || "bot", ...(options.meta || {}), ...prepared.meta }),
-        prepared.language || null,
-        now,
-        createdAt
-      );
+      let rowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (rowId) {
+        applyPendingOutbound(db, rowId, {
+          telegramMessageId: String(sent.message_id),
+          body: outboundText,
+          meta: { via: options.via || "bot", ...(options.meta || {}), ...prepared.meta },
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        rowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          String(sent.message_id),
+          user.id,
+          user.displayName,
+          outboundText,
+          JSON.stringify({ via: options.via || "bot", ...(options.meta || {}), ...prepared.meta }),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
 
       db.prepare(
         `UPDATE conversations
@@ -615,7 +627,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
          WHERE id = ?`
       ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
 
-      return Number(insert.lastInsertRowid);
+      return rowId;
     });
 
     const conversationRow = getConversationById(db, conversation.id);

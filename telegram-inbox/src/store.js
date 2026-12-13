@@ -36,6 +36,26 @@ function getConversationById(db, id) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.id = ?`).get(id);
 }
 
+// 出站消息先落一条占位行（客服一点发送就能看到"已发送"），
+// 渠道回执回来后再把远程 id / 翻译后的正文补上
+function applyPendingOutbound(db, messageId, patch = {}) {
+  const now = patch.now || nowIso();
+  db.prepare(
+    `UPDATE messages
+     SET telegram_message_id = ?, body = ?, meta_json = ?, language = ?,
+         delivery_status = 'sent', delivery_updated_at = ?, created_at = COALESCE(?, created_at)
+     WHERE id = ?`
+  ).run(
+    patch.telegramMessageId ? String(patch.telegramMessageId) : null,
+    patch.body,
+    JSON.stringify(patch.meta || {}),
+    patch.language || null,
+    now,
+    patch.createdAt || null,
+    messageId
+  );
+}
+
 function getConversationByChatId(db, chatId) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.telegram_chat_id = ?`).get(String(chatId));
 }
@@ -857,6 +877,7 @@ function getConversationMessagesForExport(db, conversationId) {
 
 module.exports = {
   CONVERSATION_SELECT,
+  applyPendingOutbound,
   escapeLike,
   getConversationById,
   getConversationByChatId,

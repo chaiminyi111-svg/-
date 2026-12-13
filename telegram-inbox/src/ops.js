@@ -2,6 +2,7 @@ const path = require("node:path");
 const { dayKey, rangeStart } = require("./day");
 const { getSetting, setSetting } = require("./db");
 const { runBackup: runDbBackup } = require("./backup");
+const { createDispatchService } = require("./dispatch");
 
 const MINUTE = 60_000;
 const BEIJING_OFFSET_MS = 8 * 60 * MINUTE;
@@ -27,6 +28,7 @@ function createOpsService({
 }) {
   const alerts = new Map();
   const pending = new Map();
+  const dispatch = createDispatchService({ db, config, logger, broadcaster, sendAlert: send, now });
   let timer = null;
   let running = false;
 
@@ -119,7 +121,7 @@ function createOpsService({
         raised.notifiedAt = stamp;
         alerts.set(key, raised);
         broadcaster?.broadcast({ type: "alert.raised", alert: publicAlert(raised) });
-        await send(`⚠️ 客服台告警\n${problem.message}\n时间：${formatBeijing(now())}`);
+        await send(`⚠️ ailis 告警\n${problem.message}\n时间：${formatBeijing(now())}`);
       } else if (alert && stamp - alert.notifiedAt >= renotifyMs) {
         alert.message = problem.message;
         alert.notifiedAt = stamp;
@@ -160,7 +162,7 @@ function createOpsService({
     const leads = store.getLeadStats(db, 1, { dayStartHour: hour });
 
     const lines = [
-      `📊 客服台日报（统计日 ${day.date}，12:00 起算）`,
+      `📊 ailis 日报（统计日 ${day.date}，12:00 起算）`,
       "",
       `进人：${teamDay.team?.newContacts ?? 0} 个联系人`,
       `有效聊天：${teamDay.team?.effectiveContacts ?? 0} 个联系人`,
@@ -260,6 +262,7 @@ function createOpsService({
     running = true;
     try {
       await checkHealth();
+      await dispatch.sweep();
       await runScheduled();
     } catch (error) {
       logger?.error("运维巡检失败", error.message);
@@ -295,7 +298,7 @@ function createOpsService({
     runCleanup,
     send,
     async sendTest() {
-      const result = await send(`🔔 客服台通知测试\n时间：${formatBeijing(now())}`);
+      const result = await send(`🔔 ailis 通知测试\n时间：${formatBeijing(now())}`);
       return result;
     }
   };

@@ -1,7 +1,7 @@
 {
-  "name": "聚合客服台",
-  "short_name": "客服台",
-  "description": "Telegram / WhatsApp 聚合客服台：统一收件箱、分组、账号池与统计。",
+  "name": "ailis",
+  "short_name": "ailis",
+  "description": "ailis：多平台聊天统一收件箱，账号池、分组派单与数据统计一体。",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "/app",

@@ -52,6 +52,15 @@ function createBroadcaster(logger) {
         }
       }
     },
+    // 在线 = 至少有一条 SSE 长连接还开着（页面关掉/断网会随心跳清理）
+    onlineUserIds() {
+      const ids = new Set();
+      for (const res of clients) {
+        const id = Number(res.__user?.id);
+        if (id) ids.add(id);
+      }
+      return ids;
+    },
     close() {
       clearInterval(heartbeat);
       for (const res of clients) {

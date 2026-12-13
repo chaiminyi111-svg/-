@@ -88,11 +88,13 @@ test("复选框行用统一布局，不会被拉满整行", () => {
   assert.match(css, /\.checkline input\[type="checkbox"\],\s*\n\.group-checkline input \{/);
 });
 
-test("顶栏不再有状态下拉，改成关闭会话 / 重新打开按钮", () => {
+test("顶栏不再有状态下拉、关闭会话和标记未读，只留状态角标", () => {
   assert.ok(!html.includes('id="statusSelect"'), "状态下拉应已移除");
-  assert.ok(html.includes('id="conversationStatusBtn"'), "关闭会话按钮不见了");
-  assert.ok(html.includes('id="chatStatusState"'), "已关闭角标不见了");
-  assert.match(app, /\{ status: closed \? "open" : "closed" \}/);
+  assert.ok(!html.includes('id="conversationStatusBtn"'), "关闭会话按钮应该已经拿掉");
+  assert.ok(!html.includes('id="markUnreadBtn"'), "标记未读按钮应该已经拿掉");
+  assert.ok(!/conversationStatusBtn|markUnreadBtn|markConversationUnread/.test(app), "app.js 里还留着这两个按钮的代码");
+  assert.ok(html.includes('id="chatStatusState"'), "会话状态角标不见了");
+  assert.ok(html.includes('id="chatReadState"'), "已读/未读角标不见了");
   assert.match(app, /function renderConversationStatus\(conversation\)/);
   assert.ok(!/statusSelect/.test(app), "app.js 里还留着 statusSelect");
 });
@@ -123,4 +125,36 @@ test("侧栏提供一键派单入口", () => {
   assert.match(app, /api\("\/api\/conversations\/bulk-assign", \{/);
   assert.match(app, /strategy: "round_robin"/);
   assert.match(app, /strategy: "least_active"/);
+});
+
+test("派单设置带在线优先、超时升级和规则编辑", () => {
+  assert.match(html, /id="autoAssignOnlineOnly"/);
+  assert.match(html, /id="autoAssignEscalate"/);
+  assert.match(html, /value="least_backlog"/);
+  assert.match(html, /id="dispatchRuleList"/);
+  assert.match(html, /id="dispatchRuleAdd"/);
+  assert.match(app, /function renderDispatchRules\(/);
+  assert.match(app, /function addDispatchRule\(/);
+  assert.match(app, /onlineOnly: \$\("#autoAssignOnlineOnly"\)\.checked/);
+  assert.match(app, /escalateMinutes: Number\(\$\("#autoAssignEscalate"\)\.value\)/);
+});
+
+test("派单入口按后端 canDispatch 判定，客服不再显示派单", () => {
+  assert.match(app, /if \(typeof state\.me\?\.canDispatch === "boolean"\) return state\.me\.canDispatch;/);
+  assert.match(app, /const canAssignHere = canBulkAssign\(\)/);
+  assert.match(app, /const canAssign = canBulkAssign\(\)/);
+});
+
+test("发送不再等回执：输入框不会被上一条消息锁住", () => {
+  const sendStart = app.indexOf("async function sendMessage()");
+  const sendEnd = app.indexOf("function attachmentMessageType", sendStart);
+  const sendBody = app.slice(sendStart, sendEnd);
+  assert.ok(sendStart > -1 && sendEnd > sendStart, "sendMessage 找不到了");
+  assert.doesNotMatch(sendBody, /state\.sending/, "发送时不能再用 state.sending 锁住输入框");
+  assert.doesNotMatch(sendBody, /button\.textContent = "发送中/, "按钮不该再变成「发送中…」");
+  assert.match(app, /send\.disabled = !configured \|\| Boolean\(lock\) \|\| state\.uploading;/);
+
+  const uploadStart = app.indexOf("async function uploadAttachment");
+  const uploadBody = app.slice(uploadStart, app.indexOf("function attachmentMessageType", uploadStart));
+  assert.doesNotMatch(uploadBody, /state\.sending/, "附件上传也不该被文本发送挡住");
 });

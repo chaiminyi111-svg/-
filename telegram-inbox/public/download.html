@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AILIS 客服端 · Windows 下载</title>
-  <meta name="description" content="下载 AILIS 客服端 Windows 版，登录后直接处理 Telegram、WhatsApp 客户会话。">
+  <title>ailis 客户端 · Windows 下载</title>
+  <meta name="description" content="下载 ailis 客户端 Windows 版，登录后直接处理 Telegram、WhatsApp 客户会话。">
   <link rel="icon" href="/agent-icon.png">
   <style>
     :root {
@@ -232,13 +232,15 @@
   .split-hint p { margin: 8px 0 0; line-height: 1.7; }
   .split-links { display: flex; flex-wrap: wrap; gap: 10px; }
   .split-links a { color: #c2410c; text-decoration: none; border-bottom: 1px dashed currentColor; }
+  .split-links a:first-child { font-weight: 700; }
+  .split-note { font-size: 12px; color: #a08d80; }
 </style>
 </head>
 <body>
   <header class="wrap">
     <a class="brand" href="/download">
-      <img src="/agent-icon.png" alt="AILIS 客服端">
-      <span><strong>AILIS 客服端</strong><small>Windows 桌面工作台</small></span>
+      <img src="/agent-icon.png" alt="ailis 客户端">
+      <span><strong>ailis 客户端</strong><small>Windows 桌面工作台</small></span>
     </a>
     <nav class="nav">
       <a href="/app">网页版登录</a>
@@ -251,26 +253,32 @@
       <div>
         <div class="badge"><i></i>Windows 10 / 11 · 64 位</div>
         <h1>把客服工作台<br><em>装到电脑上</em></h1>
-        <p class="lede">下载 AILIS 客服端，登录后直接处理 Telegram、WhatsApp 客户会话。不用打开浏览器，不用上应用商店，下载解压就能用。</p>
+        <p class="lede">下载 ailis 客户端，登录后直接处理 Telegram、WhatsApp 客户会话。不用打开浏览器，不用上应用商店，下载解压就能用。</p>
         <div class="download-row">
-          <a class="download-btn" id="downloadBtn" href="/downloads/ailis-agent-win-x64-1.5.0.zip">
+          <a class="download-btn" id="downloadBtn" href="/downloads/ailis-agent-win-x64-1.5.1.zip">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span><strong>下载 Windows 版</strong><small id="downloadMeta">正在读取安装包信息…</small></span>
           </a>
           <a class="ghost-btn" href="/app">不下载，直接网页登录</a>
         </div>
         <div class="meta">
-          <span>版本 <b id="versionText">1.5.0</b></span>
+          <span>版本 <b id="versionText">1.5.1</b></span>
           <span id="sizeText">安装包读取中</span>
           <span>解压即用 · 免安装</span>
+          <span>支持断点续传</span>
         </div>
-        <details class="split-hint">
-          <summary>下载老是中断？用分卷下载</summary>
-          <p>大文件走国际线路容易断，可以分成 3 个约 50 MB 的分卷下载，下完放进同一个文件夹，双击 <b>merge-and-unzip.bat</b> 会自动合并、校验并解压。</p>
+        <details class="split-hint" open>
+          <summary>下载老是中断 / 一直失败？用一键脚本</summary>
+          <p>157 MB 走国际线路很容易断，浏览器下到一半就失败。下载这个 1 KB 的 <b>install.bat</b>，双击运行：它用 curl 断点续传（断了自动接着下，可以放着不管），下完自动校验 SHA256、解压并打开客户端。</p>
           <p class="split-links">
-            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part1">分卷 1</a>
-            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part2">分卷 2</a>
-            <a href="/downloads/parts/ailis-agent-win-x64-1.5.0.zip.part3">分卷 3</a>
+            <a href="/downloads/install.bat">下载一键脚本 install.bat</a>
+          </p>
+          <p class="split-note">浏览器提示"不常见的下载内容"时点「保留」；系统需要 Windows 10 1803 以上（自带 curl）。</p>
+          <p>实在不行再用分卷：下 3 个约 50 MB 的分卷放进同一个文件夹，双击 <b>merge-and-unzip.bat</b> 自动合并、校验并解压。</p>
+          <p class="split-links">
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.1.zip.part1">分卷 1</a>
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.1.zip.part2">分卷 2</a>
+            <a href="/downloads/parts/ailis-agent-win-x64-1.5.1.zip.part3">分卷 3</a>
             <a href="/downloads/parts/merge-and-unzip.bat">合并解压脚本</a>
           </p>
         </details>
@@ -278,7 +286,7 @@
 
       <div class="preview" aria-hidden="true">
         <div class="window">
-          <div class="window-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>AILIS 客服端</span></div>
+          <div class="window-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>ailis 客户端</span></div>
           <div class="window-body">
             <aside class="mock-side">
               <div class="mock-brand"><i></i>客服收件箱</div>
@@ -313,12 +321,12 @@
       <div>
         <h2>手机上怎么用</h2>
         <p>iPhone、安卓都不用去应用商店。用手机浏览器打开本站，添加到主屏幕就是一个独立 App：全屏运行、没有地址栏，和电脑端共用同一个账号和后台。</p>
-        <div class="note">加到主屏幕后图标叫“客服台”。以后有新版本，重新打开页面就是最新版，不需要手动更新。</div>
+        <div class="note">加到主屏幕后图标叫“ailis”。以后有新版本，重新打开页面就是最新版，不需要手动更新。</div>
       </div>
       <ol class="steps">
         <li><b>1</b><span>iPhone 用 Safari、安卓用 Chrome 打开 <a href="/app">网页版</a>，用现有账号登录。</span></li>
         <li><b>2</b><span>iPhone 点底部“分享”按钮 → “添加到主屏幕”；安卓点右上角菜单 → “安装应用”或“添加到主屏幕”。</span></li>
-        <li><b>3</b><span>桌面出现“客服台”图标，以后点图标直接进入，不用再输网址。</span></li>
+        <li><b>3</b><span>桌面出现“ailis”图标，以后点图标直接进入，不用再输网址。</span></li>
       </ol>
     </section>
 
@@ -331,13 +339,13 @@
       <ol class="steps">
         <li><b>1</b><span>点击“下载 Windows 版”，保存压缩包。</span></li>
         <li><b>2</b><span>右键解压整个文件夹，不要只把 exe 拖出来。</span></li>
-        <li><b>3</b><span>双击 <strong>AILIS客服端.exe</strong>，用现有客服账号登录。</span></li>
+        <li><b>3</b><span>双击 <strong>ailis.exe</strong>，用现有客服账号登录。</span></li>
       </ol>
     </section>
   </main>
 
   <footer class="wrap">
-    <span>© AILIS · 客服端下载页</span>
+    <span>© ailis · 客户端下载页</span>
     <span><a href="/app">网页版</a> · <a href="/go">客户入口</a></span>
   </footer>
 

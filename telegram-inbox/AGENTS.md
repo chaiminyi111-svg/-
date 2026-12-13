@@ -512,3 +512,138 @@ if (state === "ok") return true;                                          // 明
 复用 `src/assignment.js`：`autoAssignConversation(db, id, config, options)` 新增 `options.ignoreEnabled`（手动派单不看「自动派单」开关）和 `options.strategy`（覆盖存库策略）、`options.strictGroup`（无分组会话只派给无分组客服，和 PATCH 单条派单的组规则对齐）；新增 `assignMany()` 只处理 `status='open' AND assignee_id IS NULL`，已派单和已关闭的一律跳过并计入 `skipped`。
 注意 `autoAssignConversation` 内部只按 `assignee_id IS NULL` 更新，不校验状态，所以「不能派已关闭会话」这条约束放在 `assignMany` 的前置检查里，别只依赖它。
 每人上限走 `readSettings().maxActive`（0 = 不限）。超管登录不会触发 `loadUsers()`（`isGroupLeaderUser()` 不含 super_admin），所以超管视角那条负载行会显示「暂无可派客服」，这是预期行为。
+
+## 智能派单：在线 / 规则 / 积压 / 超时 / 定时（2026-12 第十九批）
+
+派单设置从「开关 + 策略 + 上限」三项扩成六项，存库仍是 `settings.assignment_settings`（全局）和 `groups.assignment_json`（分组覆盖）。
+
+### 设置模型统一走 `mergeSettings`
+
+`src/assignment.js` 新增 `configDefaults(config)` / `mergeSettings(defaults, parsed)`，两个入口都过这一层：`readSettings(db, config, groupId)`、`parseGroupSettings`、`saveSettings`、`groups.js` 的 `parseAssignment` / `saveGroupAssignment`。
+分组设置现在是**逐字段覆盖全局**，不再是「分组有 JSON 就完全忽略全局」。以前分组里存了 `{"maxActive":1}`，全局后来加的字段（`onlineOnly` / `rules` / `escalateMinutes`）在分组里根本读不到；现在 `readSettings(db, config, groupId)` 先取全局再合并分组 JSON，只覆盖显式写过的键。
+`STRATEGIES = ["least_active", "round_robin", "least_backlog"]`，`normalizeEscalate` 上限 24 小时，`normalizeRules` 最多 50 条。
+
+### 在线优先（`onlineOnly`）
+
+在线判定用 SSE 长连接：`createBroadcaster()` 新增 `onlineUserIds()`，遍历 `clients` 取 `res.__user.id`。关页面 / 断网后心跳（25s）会把连接清掉，所以「在线」约等于「页面开着」。
+`/api/users` 每条多返回 `online`，派单弹层里显示 🟢 / ⚪。
+`assignMany` / `autoAssignConversation` 通过 `options.onlineIds`（Set）拿到在线名单，`settings.onlineOnly` 为真时离线客服直接从候选里剔除。**剔完没人就真的不派**（宁可不派也不给离线的人堆会话），会话留在未派单里等下一轮。
+
+### 按渠道 / 标签规则
+
+`settings.rules = [{ channel?, tag?, agentId }]`，按数组顺序取第一条命中的。`ruleAgentId()` 用 `conversations.channel` 比 `channel`，用 `conversations.tags_json` 里的标签（大小写不敏感）比 `tag`。
+命中的客服**必须在候选列表里**（同组、在职、没超上限、在线）才会被选中，否则回落策略——所以规则不会把会话塞给不该接的人。
+后台「派单设置」里可以增删规则：`#dispatchRuleType`（渠道/标签）+ `#dispatchRuleValue` + `#dispatchRuleAgent` + `#dispatchRuleAdd`，列表在 `#dispatchRuleList`。规则先存在 `state.assignment.rules` 里，点「保存自动分配」才落库。
+
+### 未读积压策略（`least_backlog`）
+
+候选查询多带一个 `backlog = SUM(unread_count)`，排序键 `active * 2 + backlog`（会话数算两份，未读算一份）。
+**这个排序放在 JS 里做**：`ORDER BY (active * 2 + backlog)` 里的 `active` 会被 SQLite 解析成 `users.active` 列（在职标记，恒为 1），别名不生效，排序看起来完全随机。`ORDER BY active ASC` 这种「整项就是一个别名」才走别名。
+
+### 超时升级 + 定时自动派单（`src/dispatch.js`）
+
+`createDispatchService({ db, config, logger, broadcaster, sendAlert, now })`，`sweep()` 挂在 `ops.tick()` 里（运维巡检间隔，默认 1 分钟），所以不需要另开定时器。
+- 定时派单：`settings.enabled` 为真的作用域（全局 `group_id IS NULL` + 每个启用的分组）里，把 `status='open' AND assignee_id IS NULL` 的会话按 `COALESCE(last_message_at, created_at)` 从旧到新派，每轮最多 50 个。不传 `strategy`，让每个会话用自己的分组策略。
+- 超时升级：`escalateMinutes > 0` 时，找 `assignee_id IS NOT NULL AND first_response_at IS NULL AND assigned_at <= now - N 分钟` 的会话，**转给组长**（`groups.leader_id`，且不是当前负责人）；没有组长就按「手上最少 + 在线 + 未超上限」找下一个客服，排除当前负责人。都没有就只发提醒。
+- 转派会重写 `assigned_at`，所以同一个会话每 N 分钟最多升级一次，不会一秒内连环转；已经 `first_response_at` 的会话永远不会被升级。
+- 提醒三路：`audit(db, null, "conversation.escalated", ...)` 留痕、`broadcast({type:"dispatch.escalated"})` 推给新负责人和组长（前端 toast）、`sendAlert` 发运维 Telegram。
+
+### 派单权限收紧
+
+`src/app.js` 新增 `canDispatch(user)`：超管、`role === "admin"`、或 `groups.leader_id` 指到本人都算组长。单条 PATCH 派单和 `POST /api/conversations/bulk-assign` 都换成它，**普通客服（`agent`）和统计员（`viewer`）不能再派单**，原来「组内谁都能转给别人」的口径废掉了。
+`/api/auth/me` 和登录响应多返回 `canDispatch`，前端 `canBulkAssign()` 优先读它（读不到才回落到 `role` 判断），单条派单下拉 `canAssign`、列表行派单角标 `canAssignHere` 都改用它。
+`test/app.test.js` 里原来断言「客服能把客户转给同事」的用例改成断言 403。
+
+### 测试
+
+`test/bulk-assign.test.js` 新增 `least_backlog` / 规则 / 在线 / 排除四条；新增 `test/dispatch.test.js`（定时派单开/关、超时转组长 + 审计 + 提醒、已回复不升级、`escalateMinutes=0` 不动、站内提醒只推一次）；`test/modals.test.js` 校验新设置项和 `canDispatch` 口径。
+
+## 发送不再干等回执：占位行 + 早回执（2026-12 第二十批）
+
+症状：客户那边已经收到消息，台子上还挂着「发送中」，客服连发几条要排队等。原因不是网络到服务器慢（本机 `/api/health` 2ms），而是 `POST /api/conversations/:id/messages` 一直等到渠道回执才返回：翻译（Google 一次 250-400ms）→ 渠道 ack（WhatsApp 会话建立 / FB 页面确认 / MTProto RPC 几百毫秒到几秒）→ 写库 → 回包，整段都压在「发送中」上。
+
+### 占位行：先落库再回执
+
+`src/outbound.js`（新）：
+- `createOutboundPlaceholder(db, conversation, text, user, { targetLanguage })`：插入 `delivery_status='sent'`、`telegram_message_id=NULL`、`meta.pendingAck=true` 的一行，返回 `{ message, conversation, pendingMessageId }`。**故意不改 `conversations` 的摘要**：没真正发出去之前侧栏不该显示这句话（`test/send-latency.test.js` 有用例盯这条）。
+- `markOutboundFailed(db, id, reason)`：改判 `failed` + 把错误写进 `meta.error`，前端那颗「!」就是重试入口。
+- `serializeSend(conversationId, task)`：同一个会话的发送串成一条 Promise 链。客服连发两条时，第二条必须等第一条进渠道，否则客户收到顺序会乱。
+
+`src/store.js` 新增 `applyPendingOutbound(db, id, patch)`：渠道拿到回执后**更新同一行**（远程 id / 翻译后的正文 / meta），不再插第二行。
+
+五个渠道（`telegram.js` / `telegram-user.js` / `whatsapp.js` / `whatsapp-web.js` / `facebook.js`）的 `sendReply` 都改成：
+```js
+let rowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+if (rowId) applyPendingOutbound(db, rowId, {...}); else rowId = insert(...);
+```
+所以 `sendReply` 的 `options.pendingMessageId` 是「这次发送要落哪一行」。没传就照旧插新行（AI 自动回复、内部调用都走这条）。
+
+### 路由：400ms 内没回执就先回 202
+
+`POST /api/conversations/:id/messages`：
+1. 先 `createOutboundPlaceholder`；
+2. `Promise.race([settled, delay(SEND_EARLY_ACK_MS)])`，`SEND_EARLY_ACK_MS = 400`；
+3. 回执先到 → 走老路返回 201 + 真实消息（错误也照旧映射成 400/502/503）；
+4. 400ms 还没回执 → 返回 **202** `{ ...placeholder, pending: true }`，后台 `settled.then(...)` 里失败才 `markOutboundFailed` + 广播 `message.updated`（前端 toast + 气泡变「发送失败」，可点重试）。
+
+为什么保留「快就同步」：400ms 内回来的渠道行为不变，测试和调用方都不用改；只有真的慢才走异步。`test/app.test.js` 里的假渠道都是瞬时返回，所以还是 201。
+
+Facebook 待发队列那条路要小心：`queueOutbound` 自己会写一行，所以排队成功后必须 `dropPlaceholderOutbound()` 把占位行删掉并广播 `message.deleted`，否则客户消息列表里会多一条重复。
+
+重发（`POST /api/messages/:id/retry`）的非账号渠道分支现在传 `pendingMessageId: message.id`，重发成功是把失败那行改回 `sent`，不再多插一条。
+
+### 前端：输入框不再被锁
+
+`public/app.js` 的 `sendMessage` 去掉了 `state.sending` 闸门，按钮也不再变「发送中…」：
+- 客服可以在上一条还没回执时继续发（`serializeSend` 保证顺序）；
+- 气泡状态：占位/乐观 → `…`，回执回来 → `✓`，失败 → `!`（点击重试）；
+- `uploadAttachment` 和拖拽多文件只受 `state.uploading` 约束，文本发送不再挡住附件。
+
+`state.sending` 现在恒为 false，只剩初始化和登出时赋值——别再拿它当锁用，`test/modals.test.js` 有用例禁止 `sendMessage` 里再出现它。
+
+### 日志
+
+回执慢的时候路由会打 `发送 <channel> 消息耗时 <ms>ms`（>800ms 才打），审计里也带 `elapsedMs` / `earlyAck`，下次再有人喊慢直接看这两处。
+
+### 已知仍慢的点
+
+- 翻译在发送前，一条没翻过的中文要 250-400ms（同文本第二次 35ms，已有缓存）；`targetLanguage` 选「自动」且会话有 `detected_language` 时每条都要调 Google。
+- WhatsApp 个人号发带链接的消息时，baileys 会先去抓一次链接预览（`getUrlInfo`，超时 3s），慢的是预览不是发送。
+- 图片/文件走 `/media`，仍是同步上传，没有占位行。
+
+## 客户端下载不下来：断线续传（2026-12 第二十一批）
+
+症状：客服点「下载 Windows 版」下不动 / 下到一半失败。先别怀疑安装包——服务器这边全是好的：
+
+```bash
+sha256sum public/downloads/ailis-agent-win-x64-1.5.0.zip   # 与 latest.json 一致
+unzip -t public/downloads/ailis-agent-win-x64-1.5.0.zip     # No errors detected
+cat parts/*.part1 parts/*.part2 parts/*.part3 | sha256sum   # 与整包一致
+curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads/...zip  # 206
+```
+
+真正的问题在链路上。看 nginx access log 就能确认：出问题的那个 IP 在 2 分钟里发了 **150 个 range 请求**，全是 8KB~64KB 的碎片（连接反复断、反复续），单线程速率只有 1 MB/s 上下，而服务器侧 11 MB/s。157 MB 这么断下去，浏览器的下载任务就永远完不成。
+
+### 一键脚本（主要解法）
+
+`desktop/write-install-bat.py` 按 `latest.json` 生成 `public/downloads/install.bat`（1.8KB），下载页第一屏就能点到：
+
+- `curl.exe -L -C -` 断点续传，断了自己接上，最多重试 60 次（`--speed-time 60 --speed-limit 2048` 用来判定"卡死"而不是慢慢爬）；
+- 文件大小对上 `%TOTAL%` 才算下完，比安装包还大就删了重下；
+- 最后 `Get-FileHash` 校验 SHA256 → `Expand-Archive` 解压 → 启动客户端；
+- 需要 Windows 10 1803+（自带 curl.exe），没有就提示改走分卷。
+
+版本号 / 大小 / 哈希全部来自 `latest.json`，`build-win.sh` 每次打包都会重新生成，别手改。
+
+实测：把下好的包 `truncate -s 60MB` 再从 60 MB 处 `curl -C -` 续传，补回 90.4 MB，最终 SHA256 与 `latest.json` 一致。
+
+### 桌面端自动更新也能续传了
+
+`desktop/download.js`（新）：`downloadToFile(url, filePath, { attempts, timeoutMs })`——按已有文件大小发 `Range: bytes=N-`，服务端回 206 就追加写；回 200（不支持 Range）就从 0 重来。**写盘要手动 pump 而不是 `pipeline`**，否则断线时缓冲区里的字节丢了，下次续传的起点就退回 0（这条踩过，测试里专门盯）。
+
+`main.js` 的 `downloadAndApplyUpdate` 改用它，并且 SHA256 对不上时删包整包重下一次。注意：这部分要等**下一次打包**才会到用户手上，1.5.0 的客户端更新仍然是一次性下载。
+
+### 顺手确认的
+
+- `.bat` 由 nginx 以 `application/octet-stream` 下发（`mime.types` 里没有 bat），浏览器可能提示"不常见的下载内容"，页面已写明点「保留」。
+- 页面 `/download` 的按钮是普通 `<a href>`，`download.js` 只负责把版本号和大小填进去，JS 挂了也能点。

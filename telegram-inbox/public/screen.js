@@ -215,24 +215,25 @@ function renderScreenRows(data) {
 
     const username = document.createElement("td");
     username.className = "screen-username-cell";
+    const copyValue = account.username || account.promoteUrl || "";
     const usernameBtn = document.createElement("button");
     usernameBtn.type = "button";
     usernameBtn.className = "screen-username-btn";
-    usernameBtn.textContent = account.username || "—";
-    if (account.username) {
-      usernameBtn.title = "生成加号二维码";
-      usernameBtn.addEventListener("click", () => openAccountQr(account.id, usernameBtn.textContent));
-    }
+    usernameBtn.textContent = account.username || account.nickname || account.label || "—";
+    usernameBtn.title = "生成加号二维码";
+    usernameBtn.addEventListener("click", () =>
+      openAccountQr(account.id, usernameBtn.textContent, account.username || "")
+    );
     username.appendChild(usernameBtn);
-    if (account.username) {
+    if (copyValue) {
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "screen-copy-btn";
       copyBtn.textContent = "复制";
-      copyBtn.title = `复制 ${account.username}`;
+      copyBtn.title = `复制 ${copyValue}`;
       copyBtn.addEventListener("click", async event => {
         event.stopPropagation();
-        const copied = await copyScreenText(account.username);
+        const copied = await copyScreenText(copyValue);
         copyBtn.textContent = copied ? "已复制" : "复制失败";
         copyBtn.classList.toggle("is-done", copied);
         setTimeout(() => {

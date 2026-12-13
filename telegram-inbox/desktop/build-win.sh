@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION="$(node -p "require('./package.json').version")"
-echo "打包 AILIS客服端 ${VERSION}"
+echo "打包 ailis ${VERSION}"
 
 npm install --no-audit --no-fund
 npm run pack:win
@@ -17,7 +17,7 @@ from pathlib import Path
 
 version = sys.argv[1]
 root = Path.cwd().parent
-src = root / "desktop" / "dist" / "AILIS客服端-win32-x64"
+src = root / "desktop" / "dist" / "ailis-win32-x64"
 downloads = root / "public" / "downloads"
 downloads.mkdir(parents=True, exist_ok=True)
 out = downloads / f"ailis-agent-win-x64-{version}.zip"
@@ -25,8 +25,8 @@ out = downloads / f"ailis-agent-win-x64-{version}.zip"
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for path in sorted(src.rglob("*")):
         if path.is_file():
-            archive.write(path, Path("AILIS客服端") / path.relative_to(src))
-    archive.write(root / "desktop" / "README.txt", Path("AILIS客服端") / "使用说明.txt")
+            archive.write(path, Path("ailis") / path.relative_to(src))
+    archive.write(root / "desktop" / "README.txt", Path("ailis") / "使用说明.txt")
 
 sha256 = hashlib.sha256(out.read_bytes()).hexdigest()
 meta = {
@@ -64,10 +64,10 @@ echo 正在合并分卷...
 copy /b {'+'.join(names)} %NAME% >nul
 if errorlevel 1 goto fail
 echo 正在校验并解压...
-powershell -NoProfile -Command "$h=(Get-FileHash -Algorithm SHA256 '%NAME%').Hash.ToLower(); if ($h -ne '%WANT%') {{ Write-Host ('校验失败，实际 SHA256：' + $h); exit 1 }}; Expand-Archive -LiteralPath '%NAME%' -DestinationPath '.' -Force; Write-Host '校验通过，已解压完成'; Start-Process (Join-Path (Get-Location) 'AILIS客服端')"
+powershell -NoProfile -Command "$h=(Get-FileHash -Algorithm SHA256 '%NAME%').Hash.ToLower(); if ($h -ne '%WANT%') {{ Write-Host ('校验失败，实际 SHA256：' + $h); exit 1 }}; Expand-Archive -LiteralPath '%NAME%' -DestinationPath '.' -Force; Write-Host '校验通过，已解压完成'; Start-Process (Join-Path (Get-Location) 'ailis')"
 if errorlevel 1 goto fail
 del /q %NAME%
-echo 完成，双击 AILIS客服端.exe 即可使用。
+echo 完成，双击 ailis.exe 即可使用。
 pause
 exit /b 0
 :fail
@@ -77,6 +77,10 @@ pause
 exit /b 1
 """
 (parts_dir / "merge-and-unzip.bat").write_text(bat, encoding="utf-8")
+
+# 一键脚本：curl 断点续传 + SHA256 校验 + 解压，给国际线路不稳的人用
+import subprocess
+subprocess.run([sys.executable, str(root / "desktop" / "write-install-bat.py"), str(downloads)], check=True)
 
 # 下载页的静态兜底（拿不到 latest.json 时用）跟着版本走，避免写死后过期
 page = root / "public" / "download.html"

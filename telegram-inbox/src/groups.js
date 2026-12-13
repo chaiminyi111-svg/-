@@ -3,7 +3,7 @@ const { audit, withTransaction } = require("./db");
 const { hashPassword, destroyUserSessions } = require("./auth");
 const { nowIso } = require("./util");
 const { PLAN_TIERS, DEFAULT_PLAN_MONTHS, normalizeTier, addMonths, describePlan } = require("./plans");
-const { readSettings } = require("./assignment");
+const { configDefaults, mergeSettings, readSettings } = require("./assignment");
 
 const DEFAULT_ASSIGNMENT = { enabled: false, strategy: "least_active", maxActive: 0 };
 
@@ -14,12 +14,7 @@ function normalizeName(name) {
 function parseAssignment(raw) {
   if (!raw) return { ...DEFAULT_ASSIGNMENT };
   try {
-    const parsed = JSON.parse(raw);
-    return {
-      enabled: Boolean(parsed.enabled),
-      strategy: ["least_active", "round_robin"].includes(parsed.strategy) ? parsed.strategy : "least_active",
-      maxActive: Math.max(Number(parsed.maxActive) || 0, 0)
-    };
+    return mergeSettings(configDefaults({}), JSON.parse(raw));
   } catch {
     return { ...DEFAULT_ASSIGNMENT };
   }
@@ -190,11 +185,7 @@ function readGroupAssignment(db, groupId, config = {}) {
 function saveGroupAssignment(db, actor, groupId, settings) {
   const group = getGroup(db, groupId);
   if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
-  const next = {
-    enabled: Boolean(settings?.enabled),
-    strategy: ["least_active", "round_robin"].includes(settings?.strategy) ? settings.strategy : "least_active",
-    maxActive: Math.max(Number(settings?.maxActive) || 0, 0)
-  };
+  const next = mergeSettings(configDefaults({}), settings || {});
   db.prepare("UPDATE groups SET assignment_json = ?, updated_at = ? WHERE id = ?")
     .run(JSON.stringify(next), nowIso(), groupId);
   audit(db, actor.id, "group.assignment_updated", "group", groupId, JSON.stringify(next));
