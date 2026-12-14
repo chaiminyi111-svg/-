@@ -353,6 +353,8 @@ function applyRoleScope() {
     tab.hidden = !isAdmin;
   }
   document.querySelector(".scope-tabs")?.classList.toggle("agent", !isAdmin);
+  const screenReset = $("#screenReset");
+  if (screenReset) screenReset.hidden = !isAdmin;
   if (!isAdmin && state.filters.scope !== "mine") state.filters.scope = "mine";
   $$(".scope-tab").forEach(tab => tab.classList.toggle("active", tab.dataset.scope === state.filters.scope));
 }
@@ -2517,6 +2519,14 @@ function handleRealtime(event) {
     return;
   }
 
+  if (event.type === "stats.reset") {
+    state.statsReset = event.reset || null;
+    renderStatsReset(state.statsReset);
+    scheduleSidebarStats();
+    if (!$("#statsModal").hidden) loadStats();
+    return;
+  }
+
   if (event.type === "dispatch.escalated") {
     showToast(`⏰ 会话「${event.title}」超时没人回复，已转给 ${event.assigneeName}`, "error");
     scheduleRefresh();
@@ -3085,12 +3095,66 @@ async function openStatsModal() {
   $("#statsWorkloadLabel").textContent = isAdmin ? "客服工作量" : "我的工作量";
   $("#statsDailyLabel").textContent = isAdmin ? "每日进人 / 有效聊天" : "我的每日进人 / 有效聊天";
   $("#statsExport").textContent = isAdmin ? "导出 CSV" : "导出我的 CSV";
+  const resetBtn = $("#statsReset");
+  if (resetBtn) resetBtn.hidden = !isAdmin;
   $("#statsTeamSummary").hidden = !isAdmin;
   $("#statsGroupSection").hidden = !isAdmin;
   $("#statsDuplicates").hidden = !isAdmin;
   $("#statsModal").hidden = false;
   $("#statsRange").value = String(state.statsDays || 7);
   await loadStats();
+}
+
+// 手动重置后提示"今天从几点开始算"，免得组长以为数据丢了。
+function renderStatsReset(reset) {
+  const hint = $("#statsResetHint");
+  if (!hint) return;
+  if (!reset?.resetAt) {
+    hint.hidden = true;
+    hint.textContent = "";
+    return;
+  }
+  const at = new Date(reset.resetAt);
+  const time = Number.isNaN(at.getTime())
+    ? ""
+    : at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const scope = reset.scope === "group" ? "本组" : "全站";
+  hint.hidden = false;
+  hint.textContent = `${scope}今日统计已重置：${time}${reset.byName ? ` · ${reset.byName}` : ""} 起重新计数，历史数据不受影响。`;
+}
+
+// 组长把本组今天的统计清零重来；超管是重置全站。
+async function resetTodayStats(button) {
+  const scopeText = isSuperAdminUser() ? "全站（所有分组）" : "本组";
+  const ok = window.confirm(
+    `确定把${scopeText}今天的统计清零重来吗？\n\n`
+    + "只会把「今天」的计数从现在重新开始：消息和会话一条都不删，昨天的数据也不受影响。"
+  );
+  if (!ok) return;
+  if (button) button.disabled = true;
+  try {
+    const data = await api("/api/stats/reset", { method: "POST", body: {} });
+    renderStatsReset(data.reset);
+    showToast("已重置今日统计", "success");
+    if (!$("#statsModal").hidden) await loadStats();
+    scheduleSidebarStats();
+    if (!$("#screenBoard").hidden && typeof loadScreenBoard === "function") {
+      await loadScreenBoard({ silent: true });
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function statsResetSuffix(reset) {
+  if (!reset?.resetAt) return "";
+  const at = new Date(reset.resetAt);
+  const time = Number.isNaN(at.getTime())
+    ? ""
+    : at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  return time ? ` · 今日统计 ${time} 起重新计数` : " · 今日统计已重置";
 }
 
 async function loadStats() {
@@ -3102,6 +3166,8 @@ async function loadStats() {
       isAdminUser() ? api(`/api/stats/groups?days=${days}`).catch(() => null) : Promise.resolve(null)
     ]);
     state.stats = data.stats;
+    state.statsReset = data.reset || null;
+    renderStatsReset(state.statsReset);
     state.teamDaily = team.stats;
     state.groupStats = groups?.groups || [];
     state.statsDays = days;
@@ -3215,15 +3281,17 @@ async function loadViewerStats() {
       api(`/api/stats/team-daily?days=${days}`)
     ]);
     state.stats = data.stats;
+    state.statsReset = data.reset || null;
     state.teamDaily = team.stats;
     state.viewerDays = days;
     renderStats();
     renderTeamDaily();
     void loadDuplicatePanel();
     void loadViewerAccounts();
-    $("#viewerSubtitle").textContent = days === 1
+    const resetSuffix = statsResetSuffix(state.statsReset);
+    $("#viewerSubtitle").textContent = (days === 1
       ? "只读统计账号 · 今日数据 · 不显示客户会话内容。"
-      : `只读统计账号 · 最近 ${days} 天 · 不显示客户会话内容。`;
+      : `只读统计账号 · 最近 ${days} 天 · 不显示客户会话内容。`) + resetSuffix;
     $("#viewerRangeHint").textContent = rangeLabel(days);
   } catch (error) {
     showToast(error.message, "error");
@@ -8180,6 +8248,8 @@ function bindEvents() {
     else openStatsModal();
   });
   $("#statsClose").addEventListener("click", () => { $("#statsModal").hidden = true; });
+  $("#statsReset").addEventListener("click", event => resetTodayStats(event.currentTarget));
+  $("#screenReset").addEventListener("click", event => resetTodayStats(event.currentTarget));
   $("#statsExport").addEventListener("click", exportStatsCsv);
   $("#viewerExport").addEventListener("click", exportStatsCsv);
   $("#statsRange").addEventListener("change", loadStats);

@@ -207,6 +207,33 @@ body.screen-open { overflow: hidden; }
   box-shadow: 0 0 12px rgba(99, 211, 255, .45);
 }
 
+.screen-reset {
+  position: relative;
+  z-index: 2;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #9dc0e2;
+  background: rgba(14, 36, 66, .8);
+  border: 1px solid var(--screen-line);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color .15s, border-color .15s, box-shadow .15s;
+}
+
+.screen-reset:hover {
+  color: #eaf7ff;
+  border-color: rgba(99, 211, 255, .8);
+  box-shadow: 0 0 12px rgba(99, 211, 255, .45);
+}
+
+.screen-reset:disabled {
+  opacity: .5;
+  cursor: default;
+  box-shadow: none;
+}
+
 /* ---------- 栅格 ---------- */
 .screen-grid {
   flex: 1 1 auto;

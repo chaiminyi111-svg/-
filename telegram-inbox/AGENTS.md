@@ -688,3 +688,17 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 换 UUID 流程：`xray uuid` → 改 `egress.json` 的 `clients[0].id` → `xray run -test -c ...` → `systemctl restart xray-egress` → 重新生成订阅文件。
 - 别用 `geoip:`/`geosite:` 规则：机器上没装 `geoip.dat`，启动会直接报 `illegal ip rule` 失败。
 - 这台机器**只有一张网卡一个 IPv4**，本机建代理出口 IP 跟直连完全一样（实测都是 139.180.128.136），给"号"配本机代理没有意义。
+
+## 组长手动重置当日统计（2026-12 第二十四批）
+
+统计是**从 messages / conversations 实时算出来的**，所以"重置"不是删数据，而是记一条"今天从这一刻重新计数"的基准点。
+
+- 表 `stats_resets(scope, scope_id, day_key, reset_at, reset_by, created_at)`，主键 `(scope, scope_id, day_key)`：同一天重复重置只更新 `reset_at`，跨天自动失效（按 `day_key` 命中，不需要定时清理）。`scope='all'` 是超管的全站重置（`scope_id=0` 占位），`scope='group'` 是组长重置本组。
+- 模块 `src/stats-reset.js`：`currentReset()` / `resetToday()`。
+- 统计口径：`store.js` 的 `rangeWindow(column, startIso, resetIso, todayStartIso)` 把时间条件变成
+  `((col >= startIso AND col < todayStart) OR col >= resetAt)`——只有"今天"这段被推后，昨天及更早完全不受影响。
+  已接上 `getStats`（进人/消息/新分配/每日桶/客服明细）、`getLeadStats`、`getLeadStatsByAccount`、`getTeamDailyStats`。
+- 接口：`POST /api/stats/reset`，body 可选 `{ groupId }`。权限：组长（`role=admin`）只能重置本组，传别的组返回 403；超管传 `groupId` 重置该组、不传则重置全站。写审计 `stats.reset` 并广播 `stats.reset`。
+- 视角规则：分组视角取「本组重置」和「全站重置」里较新的那条；超管的全站视角只看全站重置。`/api/stats/groups` 里每组用自己组的记录，「未分组」行用全站记录。
+- UI：统计弹窗右上角 `#statsReset`「重置今日统计」、数据大屏头部 `#screenReset`「重置今日」，都只在 `isAdminUser()`（组长 + 超管）时显示；重置后弹窗显示"今日统计已重置：HH:MM · 谁"，统计页副标题追加同样提示。
+- 测试：`test/stats-reset.test.js`（权限隔离、只影响今天、7 天桶保留昨天、线索统计、跨天失效）。

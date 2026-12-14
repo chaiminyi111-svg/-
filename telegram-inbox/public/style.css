@@ -2300,6 +2300,15 @@ textarea {
 /* ---------- Stats ---------- */
 .stats-card { width: min(920px, 100%); }
 .stats-head-actions { display: flex; align-items: center; gap: 8px; }
+.stats-reset-hint {
+  margin: -6px 0 14px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .stats-head-actions select { width: auto; padding: 6px 9px; font-size: 11px; border-radius: 8px; }
 .stats-cards {
   display: grid;

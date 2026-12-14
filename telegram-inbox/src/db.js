@@ -175,6 +175,18 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- 手动重置当日统计：只记"今天从哪一刻重新计数"，消息和会话一条都不删。
+-- scope='all' 表示全站（超管），scope_id=0 占位；scope='group' 时 scope_id 是分组号。
+CREATE TABLE IF NOT EXISTS stats_resets (
+  scope TEXT NOT NULL CHECK (scope IN ('all', 'group')),
+  scope_id INTEGER NOT NULL DEFAULT 0,
+  day_key TEXT NOT NULL,
+  reset_at TEXT NOT NULL,
+  reset_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, scope_id, day_key)
+);
 `;
 
 function openDatabase(dbPath) {

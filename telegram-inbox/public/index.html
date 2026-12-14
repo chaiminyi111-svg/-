@@ -404,7 +404,7 @@
             <li><b>平均首响</b>：会话创建到客服第一条回复的时长；<b>SLA</b> 默认 15 分钟。</li>
             <li><b>未回复会话</b>：最后一条是客户消息、且会话未关闭。</li>
           </ul>
-          <p class="help-note">「今日」每天中午 12:00 重新计数；切换上方「统计范围」可看最近 7 / 14 / 30 天。</p>
+          <p class="help-note">「今日」每天中午 12:00 重新计数；切换上方「统计范围」可看最近 7 / 14 / 30 天。组长手动重置过当日统计时，今日的数字从重置那一刻算起，历史数据不受影响。</p>
         </div>
       </details>
 
@@ -627,6 +627,8 @@
           <p id="statsSubtitle">会话、消息和客服工作量概览。</p>
         </div>
         <div class="stats-head-actions">
+          <button id="statsReset" class="ghost" type="button" hidden
+                  title="把今天的统计从现在重新计数，消息和会话一条都不删">重置今日统计</button>
           <button id="statsExport" class="ghost export-btn" type="button">导出 CSV</button>
           <select id="statsRange" aria-label="统计范围">
             <option value="1">今日</option>
@@ -637,6 +639,8 @@
           <button id="statsClose" class="modal-close" type="button" aria-label="关闭">×</button>
         </div>
       </header>
+
+      <p id="statsResetHint" class="stats-reset-hint" hidden></p>
 
       <div id="statsCards" class="stats-cards"></div>
 
@@ -1760,6 +1764,7 @@
           <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
           <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>
           <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
+          <li><b>重置当日统计</b>：统计弹窗右上角的「重置今日统计」把本组今天的计数从现在重新开始（比如开新班、或当天数据被测试消息带偏）。只动今天的数字，消息、会话、昨天的记录一条都不删，重置时间会显示在统计页顶部。</li>
         </ul>
         <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
       </div>
@@ -1808,6 +1813,9 @@
         <span>新加坡时间(GMT+8)</span>
         <span id="screenClock" class="screen-clock">—</span>
         <button id="screenLogout" class="screen-logout" type="button" title="退出登录" aria-label="退出登录" hidden>退出</button>
+        <button id="screenReset" class="screen-reset" type="button" hidden
+                title="把今天的统计从现在重新计数，消息和会话一条都不删"
+                aria-label="重置今日统计">重置今日</button>
         <button id="screenDetailBtn" class="screen-close" type="button" title="查看明细表" aria-label="查看明细表">≡</button>
         <button id="screenClose" class="screen-close" type="button" aria-label="关闭大屏">×</button>
       </div>

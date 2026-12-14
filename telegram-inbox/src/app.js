@@ -75,6 +75,7 @@ const {
   getAiSuggestionById,
   updateAiSuggestionStatus
 } = require("./store");
+const statsResets = require("./stats-reset");
 const {
   nowIso,
   safeJsonParse,
@@ -2631,19 +2632,67 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return groupId ? { groupId } : {};
   };
 
+  // 重置当日统计只挪"今天"的起点，历史一条不动。
+  // 分组视角取「本组重置」和「全站重置」里较新的那条；超管视角只看全站重置。
+  const statsResetInfo = user => statsResets.currentReset(db, {
+    scope: scopedGroupId(user) ? "group" : "all",
+    scopeId: scopedGroupId(user) || 0,
+    dayStartHour: config.dayStartHour
+  });
+
   app.get("/api/stats", requireAuth, (req, res) => {
+    const reset = statsResetInfo(req.user);
     res.json({
       stats: getStats(db, req.query.days, {
         ...statsScope(req),
+        resetAt: reset?.resetAt || null,
         dayStartHour: config.dayStartHour,
         slaFirstResponseMinutes: config.slaFirstResponseMinutes
-      })
+      }),
+      reset
     });
+  });
+
+  // 组长手动把今天的统计清零重来（只影响今天，消息和会话不删）。
+  app.post("/api/stats/reset", requireAuth, (req, res) => {
+    if (!isSuperAdmin(req.user) && req.user.role !== "admin") {
+      return jsonError(res, 403, "只有组长可以重置当日统计");
+    }
+    const requested = parseId(req.body?.groupId);
+    let scope = "all";
+    let scopeId = 0;
+    if (!isSuperAdmin(req.user)) {
+      const ownGroupId = Number(req.user.groupId || 0);
+      if (!ownGroupId) return jsonError(res, 403, "你还没有分组，不能重置统计");
+      if (requested && requested !== ownGroupId) return jsonError(res, 403, "只能重置本组统计");
+      scope = "group";
+      scopeId = ownGroupId;
+    } else if (requested) {
+      scope = "group";
+      scopeId = requested;
+    }
+    if (scope === "group" && !db.prepare("SELECT 1 FROM groups WHERE id = ?").get(scopeId)) {
+      return jsonError(res, 404, "分组不存在");
+    }
+    const reset = statsResets.resetToday(db, {
+      scope,
+      scopeId,
+      userId: req.user.id,
+      dayStartHour: config.dayStartHour
+    });
+    audit(db, req.user.id, "stats.reset", "stats", scope === "group" ? `group:${scopeId}` : "all",
+      JSON.stringify({ dayKey: reset?.dayKey, resetAt: reset?.resetAt }));
+    broadcaster?.broadcast({ type: "stats.reset", reset });
+    res.json({ ok: true, reset });
   });
 
   app.get("/api/stats/leads", requireAuth, (req, res) => {
     res.json({
-      leads: getLeadStats(db, req.query.days, { ...statsScope(req), dayStartHour: config.dayStartHour })
+      leads: getLeadStats(db, req.query.days, {
+        ...statsScope(req),
+        resetAt: statsResetInfo(req.user)?.resetAt || null,
+        dayStartHour: config.dayStartHour
+      })
     });
   });
 
@@ -2651,7 +2700,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.get("/api/stats/screen", requireAuth, asyncRoute(async (req, res) => {
     const scope = statsScope(req);
     const dayStartHour = Number.isFinite(config.dayStartHour) ? config.dayStartHour : 12;
-    const options = { ...scope, dayStartHour };
+    const options = { ...scope, dayStartHour, resetAt: statsResetInfo(req.user)?.resetAt || null };
     const leadsToday = getLeadStats(db, 1, options);
     const leadsAll = getLeadTotals(db, scope);
     const leadsByAccount = getLeadStatsByAccount(db, options);
@@ -2763,7 +2812,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/api/stats/team-daily", requireAuth, (req, res) => {
     res.json({
-      stats: getTeamDailyStats(db, req.query.days, { ...statsScope(req), dayStartHour: config.dayStartHour })
+      stats: getTeamDailyStats(db, req.query.days, {
+        ...statsScope(req),
+        resetAt: statsResetInfo(req.user)?.resetAt || null,
+        dayStartHour: config.dayStartHour
+      })
     });
   });
 
@@ -2786,9 +2839,25 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         groupId: group.id,
         groupName: group.name,
         duplicates: duplicatesIn(group.id).length,
-        totals: getStats(db, req.query.days, { ...options, groupId: group.id }).totals
+        totals: getStats(db, req.query.days, {
+          ...options,
+          groupId: group.id,
+          resetAt: statsResets.currentReset(db, {
+            scope: "group",
+            scopeId: group.id,
+            dayStartHour: config.dayStartHour
+          })?.resetAt || null
+        }).totals
       }));
-    const ungrouped = scoped ? null : getStats(db, req.query.days, { ...options, ungrouped: true }).totals;
+    const ungrouped = scoped ? null : getStats(db, req.query.days, {
+      ...options,
+      ungrouped: true,
+      resetAt: statsResets.currentReset(db, {
+        scope: "all",
+        scopeId: 0,
+        dayStartHour: config.dayStartHour
+      })?.resetAt || null
+    }).totals;
     if (ungrouped && (ungrouped.conversations || ungrouped.newConversations || ungrouped.messagesIn)) {
       rows.push({
         groupId: null,
@@ -2799,13 +2868,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
     res.json({
       groups: rows,
-      totals: getStats(db, req.query.days, { ...options, ...statsScope(req) }).totals
+      totals: getStats(db, req.query.days, {
+        ...options,
+        ...statsScope(req),
+        resetAt: statsResetInfo(req.user)?.resetAt || null
+      }).totals
     });
   });
 
   app.get("/api/stats/export.csv", requireAuth, (req, res) => {
     const stats = getStats(db, req.query.days, {
       ...statsScope(req),
+      resetAt: statsResetInfo(req.user)?.resetAt || null,
       dayStartHour: config.dayStartHour,
       slaFirstResponseMinutes: config.slaFirstResponseMinutes
     });
