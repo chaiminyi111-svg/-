@@ -16,6 +16,7 @@ from pathlib import Path
 ENV_FILE = Path(os.environ.get("AGENT_ENV_FILE", "/opt/-/agent/agent.env"))
 RUNS_DIR = Path(os.environ.get("AGENT_RUNS_DIR", "/opt/-/agent/runs"))
 WORKSPACE = os.environ.get("AGENT_WORKSPACE", "/opt/-/agent/app/telegram-inbox")
+TARGET_BRANCH = os.environ.get("AGENT_TARGET_BRANCH", "feat/snapchat-channel")
 
 PROJECT_CONTEXT = """你在 ailis 客服台的代码仓库里干活。
 
@@ -160,6 +161,52 @@ def event_tail(conversation, limit: int = 8) -> list:
     return tail
 
 
+def _git(workspace: str, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", workspace, *args], capture_output=True, text=True, timeout=60
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} 失败")
+    return result.stdout.strip()
+
+
+def workspace_status(workspace: str, apply: bool = False) -> dict:
+    """给 /deploy 用：确认要上线的就是远端合并后的代码。"""
+    fetch_error = ""
+    try:
+        _git(workspace, "fetch", "-q", "origin", TARGET_BRANCH)
+    except Exception as exc:  # noqa: BLE001 - 网络问题要报出来，但不能让部署检查崩掉
+        fetch_error = str(exc)
+    branch = _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
+    head = _git(workspace, "rev-parse", "HEAD")
+    remote = _git(workspace, "rev-parse", f"origin/{TARGET_BRANCH}")
+    dirty = len([line for line in _git(workspace, "status", "--porcelain").splitlines() if line.strip()])
+    ahead = int(_git(workspace, "rev-list", "--count", f"origin/{TARGET_BRANCH}..HEAD") or 0)
+    behind = int(_git(workspace, "rev-list", "--count", f"HEAD..origin/{TARGET_BRANCH}") or 0)
+    same_tree = (
+        subprocess.run(
+            ["git", "-C", workspace, "diff", "--quiet", "HEAD", f"origin/{TARGET_BRANCH}"],
+            timeout=60,
+        ).returncode
+        == 0
+    )
+    if apply and dirty == 0:
+        _git(workspace, "checkout", "-q", "-B", TARGET_BRANCH, f"origin/{TARGET_BRANCH}")
+        branch = _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
+        head = _git(workspace, "rev-parse", "HEAD")
+    return {
+        "branch": branch,
+        "head": head,
+        "remote": remote,
+        "dirty": dirty,
+        "ahead": ahead,
+        "behind": behind,
+        "sameTree": same_tree,
+        "target": TARGET_BRANCH,
+        "fetchError": fetch_error,
+    }
+
+
 def branch_links(workspace: str) -> str:
     """agent 分支推送后附上一键开 PR 的链接，不依赖模型记得写。"""
     try:
@@ -243,6 +290,8 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--sync", action="store_true", help="打印工作区 git 状态（JSON）")
+    parser.add_argument("--apply", action="store_true", help="配合 --sync：把工作区切到远端分支")
     args = parser.parse_args()
 
     # SDK 的 pydantic settings 会读当前目录下的 .env，切到干净目录再导入
@@ -251,6 +300,9 @@ def main() -> int:
     config = resolve_config()
     if args.status:
         print("configured" if config["model"] else "unconfigured")
+        return 0
+    if args.sync:
+        print(json.dumps(workspace_status(args.workspace, apply=args.apply), ensure_ascii=False))
         return 0
     if not config["model"]:
         print(f"没配 LLM_MODEL，先写 {ENV_FILE}")
