@@ -40,7 +40,7 @@ const HELP = [
   "/logs [行数] 最近日志，默认 30 行",
   "/stats 今日进人、收发消息",
   "/ask <任务> 让服务器上的 agent 改代码（会跑测试）",
-  "/deploy <确认码> 把 agent 改好的代码部署上线（带备份和回滚）",
+  "/deploy <确认码> 部署（默认只部署已合并到远端的代码；加 force 强制用当前工作区）",
   "/restart <确认码> 只重启，不动代码",
   "/id 看自己的 Telegram id",
   "",
@@ -282,9 +282,42 @@ async function cmdAsk(text) {
   }
 }
 
+async function workspaceState(apply = false) {
+  const args = ["-n", "-u", "agent", config.agentPython, config.agentRunner, "--sync"];
+  if (apply) args.push("--apply");
+  const result = await sh("sudo", args, 90000);
+  if (!result.ok) return { error: (result.err || result.out || "读不到工作区状态").slice(-300) };
+  const lines = (result.out || "").trim().split("\n");
+  try {
+    return JSON.parse(lines[lines.length - 1]);
+  } catch {
+    return { error: `工作区状态解析失败：${(result.out || "").slice(-200)}` };
+  }
+}
+
 async function cmdDeploy(args) {
   if (!config.opsCode) return "没配确认码（BRIDGE_OPS_CODE），部署被禁用。";
   if (String(args[0] || "") !== config.opsCode) return "部署需要确认码：/deploy <6 位码>";
+
+  const force = String(args[1] || "") === "force";
+  let state = await workspaceState();
+  if (state.error) return `没部署：${state.error}`;
+  if (!force) {
+    if (state.fetchError) return `没部署：拉取远端失败（${state.fetchError}）`;
+    if (state.dirty) {
+      return `没部署：工作区有 ${state.dirty} 个未提交改动（可能有任务还在跑，或者上次改完没提交）。
+先让 agent 改完并提交，或 /deploy ${config.opsCode} force 强行上线。`;
+    }
+    if (!state.sameTree && state.ahead === 0) {
+      // 只是落后远端：快进到合并后的代码，不会丢东西
+      state = await workspaceState(true);
+      if (state.error) return `没部署：${state.error}`;
+    }
+    if (!state.sameTree) {
+      return `没部署：工作区有 ${state.ahead} 个提交还没合并到 ${state.target}。
+先去 GitHub 合并 PR，再 /deploy。要强行上线当前代码：/deploy ${config.opsCode} force`;
+    }
+  }
 
   const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
   const backup = path.join(config.backupDir, `deploy-${stamp}`);
@@ -315,9 +348,10 @@ async function cmdDeploy(args) {
   if (!copied.ok) return `备份失败，没敢动生产：${copied.err || copied.out}`;
   steps.push(`备份 ${backup}`);
 
+  // src 是纯代码，多出来的文件要删掉；public 里有人手动放的资源（比如 qr-*.png），不能 --delete
   const syncs = [
     ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/src/`, `${config.appDir}/src/`],
-    ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/public/`, `${config.appDir}/public/`],
+    ["-a", "--exclude", "downloads", `${config.agentWorkspace}/public/`, `${config.appDir}/public/`],
     ["-a", `${config.agentWorkspace}/server.js`, `${config.appDir}/server.js`],
     ["-a", `${config.agentWorkspace}/package.json`, `${config.appDir}/package.json`]
   ];
@@ -325,7 +359,7 @@ async function cmdDeploy(args) {
     const result = await sh("rsync", argv, 120000);
     if (!result.ok) return rollback(`同步失败：${result.err || result.out}`);
   }
-  steps.push("代码已同步");
+  steps.push(`代码已同步（${state.head.slice(0, 7)}${force ? "，强制" : ""}）`);
 
   const lockSame = await sh("cmp", [
     "-s",
