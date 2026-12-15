@@ -364,7 +364,10 @@ function initScreenBoard() {
     if (typeof openStatsModal === "function") openStatsModal();
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !board.hidden) closeScreenBoard();
+    // 统计员只有大屏，按 Esc 也不能退回只读看板
+    if (event.key !== "Escape" || board.hidden) return;
+    if (document.body.classList.contains("viewer-only")) return;
+    closeScreenBoard();
   });
   $("#viewerScreenBtn")?.addEventListener("click", openScreenBoard);
 }

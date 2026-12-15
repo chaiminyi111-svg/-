@@ -1166,6 +1166,14 @@ function conversationSignature(conversation) {
 
 const conversationNodeCache = new Map();
 const teamSectionCache = new Map();
+const daySectionCache = new Map();
+const COLLAPSED_DAYS_KEY = "ailis.collapsedDays";
+const DAY_GROUP_KEY = "ailis.dayGrouping";
+const DAY_SECTIONS = [
+  { key: "today", name: "今日", order: 0 },
+  { key: "yesterday", name: "昨日", order: 1 },
+  { key: "older", name: "更早", order: 2 }
+];
 
 function conversationItemNode(conversation) {
   const key = String(conversation.id);
@@ -1176,6 +1184,132 @@ function conversationItemNode(conversation) {
   node.dataset.signature = signature;
   conversationNodeCache.set(key, node);
   return node;
+}
+
+// 组长可以自己决定要不要按天分组：昨日的会话收进「昨日」，不跟今天的混在一起
+function dayGroupingOn() {
+  if (state.dayGrouping === undefined) {
+    try {
+      const raw = localStorage.getItem(DAY_GROUP_KEY);
+      state.dayGrouping = raw === null ? true : raw === "1";
+    } catch {
+      state.dayGrouping = true;
+    }
+  }
+  return state.dayGrouping;
+}
+
+function toggleDayGrouping() {
+  state.dayGrouping = !dayGroupingOn();
+  try {
+    localStorage.setItem(DAY_GROUP_KEY, state.dayGrouping ? "1" : "0");
+  } catch {}
+  syncDayGroupButton();
+  renderConversationList();
+}
+
+function syncDayGroupButton() {
+  const button = $("#dayGroupBtn");
+  if (!button) return;
+  const on = dayGroupingOn();
+  button.classList.toggle("active", on);
+  button.setAttribute("aria-pressed", on ? "true" : "false");
+  button.textContent = on ? "按日分组 · 开" : "按日分组 · 关";
+}
+
+function collapsedDays() {
+  if (!state.collapsedDays) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(COLLAPSED_DAYS_KEY) || '["older"]');
+      state.collapsedDays = new Set(Array.isArray(raw) ? raw : ["older"]);
+    } catch {
+      state.collapsedDays = new Set(["older"]);
+    }
+  }
+  return state.collapsedDays;
+}
+
+function persistCollapsedDays() {
+  try {
+    localStorage.setItem(COLLAPSED_DAYS_KEY, JSON.stringify([...collapsedDays()]));
+  } catch {}
+}
+
+function toggleDaySection(key) {
+  const days = collapsedDays();
+  if (days.has(key)) days.delete(key);
+  else days.add(key);
+  persistCollapsedDays();
+  const collapsed = days.has(key);
+  const head = document.querySelector(`#conversationList .conversation-day[data-day-key="${CSS.escape(key)}"]`);
+  const body = document.querySelector(`#conversationList .conversation-day-body[data-day-key="${CSS.escape(key)}"]`);
+  if (body) body.hidden = collapsed;
+  if (head) {
+    head.classList.toggle("collapsed", collapsed);
+    head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    head.title = collapsed ? "展开这一天" : "收起这一天";
+  }
+}
+
+function localDayKey(value) {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = number => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// 按「最后活跃时间」分天：昨天聊过、今天又来的会话算今天的
+function conversationDay(conversation) {
+  const stamp = conversation.lastMessageAt || conversation.updatedAt || conversation.createdAt;
+  const key = localDayKey(stamp);
+  const today = localDayKey(new Date());
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterday = localDayKey(yesterdayDate);
+  if (key === today) return DAY_SECTIONS[0];
+  if (key === yesterday) return DAY_SECTIONS[1];
+  return DAY_SECTIONS[2];
+}
+
+function daySectionNodes(section) {
+  let entry = daySectionCache.get(section.key);
+  if (!entry) {
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "conversation-day";
+    head.dataset.dayKey = section.key;
+    head.addEventListener("click", () => toggleDaySection(section.key));
+    const chevron = document.createElement("span");
+    chevron.className = "conversation-day-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "▾";
+    const name = document.createElement("span");
+    name.className = "conversation-day-name";
+    name.textContent = section.name;
+    const badge = document.createElement("span");
+    badge.className = "conversation-day-count";
+    head.append(chevron, name, badge);
+
+    const body = document.createElement("div");
+    body.className = "conversation-day-body";
+    body.dataset.dayKey = section.key;
+
+    entry = { head, body };
+    daySectionCache.set(section.key, entry);
+  }
+
+  const { head, body } = entry;
+  const collapsed = collapsedDays().has(section.key);
+  head.classList.toggle("collapsed", collapsed);
+  head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  head.title = collapsed ? "展开这一天" : "收起这一天";
+  const unread = section.items.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
+  head.querySelector(".conversation-day-count").textContent = unread
+    ? `${section.items.length} · 未读 ${unread}`
+    : String(section.items.length);
+  head.classList.toggle("has-unread", unread > 0);
+  body.hidden = collapsed;
+  return entry;
 }
 
 function teamSectionNodes(section) {
@@ -1262,27 +1396,60 @@ function renderConversationListNow() {
     return conversationItemNode(conversation);
   });
 
-  if (isAdminUser()) {
-    const teams = new Map();
+  const teams = new Map();
+  for (const conversation of state.conversations) {
+    const team = conversationTeam(conversation);
+    if (!teams.has(team.key)) teams.set(team.key, { ...team, items: [] });
+    teams.get(team.key).items.push(conversation);
+  }
+  const multiTeam = teams.size > 1;
+
+  if (isAdminUser() && dayGroupingOn()) {
+    const days = new Map();
     for (const conversation of state.conversations) {
-      const team = conversationTeam(conversation);
-      if (!teams.has(team.key)) teams.set(team.key, { ...team, items: [] });
-      teams.get(team.key).items.push(conversation);
+      const day = conversationDay(conversation);
+      if (!days.has(day.key)) days.set(day.key, { ...day, items: [] });
+      days.get(day.key).items.push(conversation);
     }
-    if (teams.size > 1) {
-      const sections = [...teams.values()].sort((a, b) => a.order - b.order);
-      const nodes = [];
-      for (const section of sections) {
-        const { head, body } = teamSectionNodes(section);
+    const nodes = [];
+    for (const section of [...days.values()].sort((a, b) => a.order - b.order)) {
+      const { head, body } = daySectionNodes(section);
+      if (multiTeam) {
+        const rows = [];
+        for (const team of [...teams.values()].sort((a, b) => a.order - b.order)) {
+          const items = section.items.filter(item => conversationTeam(item).key === team.key);
+          if (!items.length) continue;
+          const divider = document.createElement("div");
+          divider.className = "conversation-team-divider";
+          divider.textContent = team.name;
+          rows.push(divider, ...itemNodes(items));
+        }
+        syncChildren(body, rows);
+      } else {
         syncChildren(body, itemNodes(section.items));
-        nodes.push(head, body);
       }
-      syncChildren(list, nodes);
-      pruneConversationCaches(alive);
-      updateConversationSelection();
-      updateDocumentTitle();
-      return;
+      nodes.push(head, body);
     }
+    syncChildren(list, nodes);
+    pruneConversationCaches(alive);
+    updateConversationSelection();
+    updateDocumentTitle();
+    return;
+  }
+
+  if (isAdminUser() && multiTeam) {
+    const sections = [...teams.values()].sort((a, b) => a.order - b.order);
+    const nodes = [];
+    for (const section of sections) {
+      const { head, body } = teamSectionNodes(section);
+      syncChildren(body, itemNodes(section.items));
+      nodes.push(head, body);
+    }
+    syncChildren(list, nodes);
+    pruneConversationCaches(alive);
+    updateConversationSelection();
+    updateDocumentTitle();
+    return;
   }
 
   syncChildren(list, itemNodes(state.conversations));
@@ -3125,9 +3292,20 @@ async function loadLeadStats() {
 function renderLeadStats() {
   const leads = state.leads;
   if (!leads) return;
-  $("#leadsToday").textContent = Number(leads.total || 0).toLocaleString("zh-CN");
   $("#leadsDuplicate").textContent = Number(leads.duplicate || 0).toLocaleString("zh-CN");
   $("#leadsValid").textContent = Number(leads.valid || 0).toLocaleString("zh-CN");
+  renderIncomingStat();
+}
+
+// 「进人」按客户去重：昨天来过的人今天再来，只记重复，不再算一次入客
+function renderIncomingStat() {
+  const leads = state.leads;
+  const deduped = leads && Number.isFinite(Number(leads.valid)) ? Number(leads.valid) : null;
+  const fallback = Number(state.sidebarStats?.totals?.newConversations || 0);
+  const value = deduped === null ? fallback : deduped;
+  const text = value.toLocaleString("zh-CN");
+  if ($("#sidebarIncoming")) $("#sidebarIncoming").textContent = text;
+  if ($("#sumIncoming")) $("#sumIncoming").textContent = text;
 }
 
 async function loadSidebarStats() {
@@ -3162,7 +3340,7 @@ function renderSidebarStats() {
   const open = Number(summary.open || 0);
   const slaBreaches = Number(summary.slaBreaches || 0);
 
-  $("#sidebarIncoming").textContent = Number(summary.newConversations || 0).toLocaleString("zh-CN");
+  renderIncomingStat();
   $("#sidebarActive").textContent = Number(summary.assigned || 0).toLocaleString("zh-CN");
   $("#sidebarUnread").textContent = unread.toLocaleString("zh-CN");
   $("#sidebarUnread").classList.toggle("danger", unread > 0);
@@ -3173,7 +3351,7 @@ function renderSidebarStats() {
   $("#sidebarSla").classList.toggle("danger", slaBreaches > 0);
   $("#sidebarStatsHint").textContent = isAdmin ? "全团队 · 今日（12:00 起）" : "我的 · 今日（12:00 起）";
   $("#sidebarStatsSummaryLabel").textContent = isAdmin ? "今日统计 · 全团队" : "今日统计 · 我的";
-  $("#sumIncoming").textContent = Number(summary.newConversations || 0).toLocaleString("zh-CN");
+
   $("#sumOpen").textContent = open.toLocaleString("zh-CN");
   $("#sumFirst").textContent = formatMinutes(summary.avgFirstResponseMinutes);
   $("#sidebarStats").classList.toggle("agent", !isAdmin);
@@ -8323,6 +8501,8 @@ function bindEvents() {
   $("#deleteConversationBtn").addEventListener("click", deleteActiveConversation);
 
   // 组长工作台聊天栏：一键清理昨日之前的会话 + 勾选批量删除
+  $("#dayGroupBtn")?.addEventListener("click", toggleDayGrouping);
+  syncDayGroupButton();
   $("#toggleSelectBtn").addEventListener("click", toggleBulkSelect);
   $("#cleanOldBtn").addEventListener("click", cleanOldConversations);
   $("#bulkSelectCancel").addEventListener("click", exitBulkSelect);

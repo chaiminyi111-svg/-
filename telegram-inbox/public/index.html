@@ -209,17 +209,16 @@
             <span id="sidebarStatsHint">全团队</span>
           </div>
           <div class="sidebar-stats-grid">
-            <div title="今日新进客户会话（每日 12:00 重新计数）"><strong id="sidebarIncoming">0</strong><span>进人</span></div>
+            <div title="今日 12:00 重置后首次进店的客户数，昨天来过的今天再来不重复计数"><strong id="sidebarIncoming">0</strong><span>进人</span></div>
             <div title="当前分配给我的会话"><strong id="sidebarActive">0</strong><span>接待</span></div>
             <div title="客户发来且未读的消息"><strong id="sidebarUnread">0</strong><span>未读</span></div>
             <div title="当前待处理会话"><strong id="sidebarOpen">0</strong><span>待处理</span></div>
             <div title="今日平均首次响应时间（每日 12:00 重新计数）"><strong id="sidebarFirstResponse">—</strong><span>平均首响</span></div>
             <div title="今日首次响应超过 SLA 的会话（每日 12:00 重新计数）"><strong id="sidebarSla">0</strong><span>SLA超时</span></div>
           </div>
-          <div class="sidebar-leads" id="sidebarLeads" title="今日新进线索（每日 12:00 重新计数）；同一号码重复出现记为重复线索">
-            <span>今日线索：<strong id="leadsToday">0</strong></span>
-            <span>重复线索：<strong id="leadsDuplicate">0</strong></span>
-            <span>有效线索：<strong id="leadsValid">0</strong></span>
+          <div class="sidebar-leads" id="sidebarLeads" title="今日 12:00 重置后的进店客户；同一个客户只算一次入客，再次进来的记重复">
+            <span>入客：<strong id="leadsValid">0</strong></span>
+            <span>重复：<strong id="leadsDuplicate">0</strong></span>
           </div>
           <div class="sidebar-group-block" id="sidebarGroupBlock" hidden>
             <div class="sidebar-group-head">按小组</div>
@@ -230,6 +229,8 @@
         </details>
 
         <div id="bulkBar" class="bulk-bar" hidden>
+          <button id="dayGroupBtn" class="bulk-btn" type="button" aria-pressed="false"
+            title="把昨日和更早的会话收进「昨日」「更早」标题，不和今天的混在一起">按日分组</button>
           <button id="toggleSelectBtn" class="bulk-btn" type="button">勾选</button>
           <button id="cleanOldBtn" class="bulk-btn" type="button" title="删除昨日之前创建的所有会话">清理昨日之前</button>
         </div>
