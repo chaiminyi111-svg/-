@@ -6,13 +6,16 @@ on:
     branches: ["agent/**"]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
   open-pr:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: 诊断（临时）
+        run: git push origin HEAD:agent-pr-ran
       - name: 开 PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
