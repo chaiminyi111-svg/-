@@ -229,6 +229,17 @@
         </section>
         </details>
 
+        <div id="bulkBar" class="bulk-bar" hidden>
+          <button id="toggleSelectBtn" class="bulk-btn" type="button">勾选</button>
+          <button id="cleanOldBtn" class="bulk-btn" type="button" title="删除昨日之前创建的所有会话">清理昨日之前</button>
+        </div>
+        <div id="bulkSelectFooter" class="bulk-select-footer" hidden>
+          <span id="bulkSelectCount">已选 0 个</span>
+          <div class="bulk-footer-actions">
+            <button id="bulkSelectCancel" class="bulk-btn" type="button">取消</button>
+            <button id="bulkSelectDelete" class="bulk-btn danger" type="button" disabled>删除所选</button>
+          </div>
+        </div>
         <div id="conversationList" class="conversation-list"></div>
         <div id="listEmpty" class="list-empty" hidden>
           <div class="empty-icon">💬</div>

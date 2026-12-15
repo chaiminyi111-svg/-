@@ -1188,6 +1188,103 @@ test("Telegram support inbox end-to-end API", async t => {
     db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(accountId);
   });
 
+  // 管理员一键删除客户信息：勾选批量删除 + 清理昨日之前
+  await t.test("admin can bulk-delete conversations and messages cascade", async () => {
+    const now = new Date().toISOString();
+    const insertConv = (chatKey, title, createdAt, groupId) => Number(db.prepare(
+      groupId
+        ? `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+           VALUES (?, 'telegram', ?, ?, ?, ?, ?)`
+        : `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+           VALUES (?, 'telegram', ?, ?, ?, ?)`
+    ).run(...(groupId ? [chatKey, groupId] : [chatKey]), title, createdAt, now, now).lastInsertRowid);
+
+    // 两个超管分组 + 一个未分组，覆盖不同 created_at
+    const groupA = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("批量删除A组", now, now).lastInsertRowid);
+    const groupB = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("批量删除B组", now, now).lastInsertRowid);
+
+    const aOld = insertConv("bulk-a-old", "A组老客户", "2020-01-01T00:00:00", groupA);
+    const aNew = insertConv("bulk-a-new", "A组新客户", now, groupA);
+    const bOld = insertConv("bulk-b-old", "B组老客户", "2020-01-01T00:00:00", groupB);
+    const loose = insertConv("bulk-loose", "未分组客户", "2020-01-01T00:00:00", null);
+
+    const insertMessage = (conversationId, body) => db.prepare(
+      "INSERT INTO messages (conversation_id, direction, sender_name, body, created_at) VALUES (?, 'in', '客户', ?, ?)"
+    ).run(conversationId, body, now);
+    insertMessage(aOld, "A组老消息");
+    insertMessage(bOld, "B组老消息");
+
+    // 组长只能删本组：用超管在 /api/users 建一个组长，再以组长身份调批量删除
+    const leaderRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "bulk_leader", displayName: "批量删除组长", password: "bulk-leader-pass", role: "admin", groupId: groupA }
+    });
+    assert.equal(leaderRes.response.status, 201, JSON.stringify(leaderRes.data));
+    const leaderCookie = await login(base, "bulk_leader", "bulk-leader-pass");
+
+    // 普通客服没有管理员权限
+    const agentRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "bulk_agent", displayName: "批量删除客服", password: "bulk-agent-pass", role: "agent", groupId: groupA }
+    });
+    assert.equal(agentRes.response.status, 201, JSON.stringify(agentRes.data));
+    const agentCookie = await login(base, "bulk_agent", "bulk-agent-pass");
+    const denied = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: agentCookie, body: { ids: [aOld] }
+    });
+    assert.equal(denied.response.status, 403, JSON.stringify(denied.data));
+
+    // 无参数报 400
+    const empty = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: leaderCookie, body: {}
+    });
+    assert.equal(empty.response.status, 400, JSON.stringify(empty.data));
+
+    // 组长按 beforeDate 一键清理：只删本组的"昨日之前"，B 组和未分组的客户不受影响
+    const before = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: leaderCookie, body: { beforeDate: "2025-01-01" }
+    });
+    assert.equal(before.response.status, 200, JSON.stringify(before.data));
+    assert.equal(before.data.deleted, 1, "组长只删本组昨日之前的会话");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aOld).c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(aOld).c, 0, "消息级联清空");
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c === 1, "B 组会话不受影响");
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(loose).c === 1, "未分组会话不受影响");
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c === 1, "昨日之后的会话保留");
+
+    // 组长按 ids 勾选：只能删本组的
+    const byIds = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: leaderCookie, body: { ids: [aNew, bOld, loose] }
+    });
+    assert.equal(byIds.response.status, 200, JSON.stringify(byIds.data));
+    assert.equal(byIds.data.deleted, 1, "组长勾选的其它组会话不删");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c, 0);
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c === 1);
+
+    // 超管不传 groupId：按 beforeDate 全站清理
+    const superBefore = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: { beforeDate: "2025-01-01" }
+    });
+    assert.equal(superBefore.response.status, 200, JSON.stringify(superBefore.data));
+    assert.equal(superBefore.data.deleted, 2, "超管删全站昨日之前");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(loose).c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(bOld).c, 0, "消息级联清空");
+
+    // 清理用到的临时数据和账号
+    db.prepare("DELETE FROM conversations WHERE id IN (?, ?, ?, ?)").run(aOld, aNew, bOld, loose);
+    for (const userId of [leaderRes.data.user.id, agentRes.data.user.id]) {
+      await apiRequest(base, `/api/users/${userId}`, { method: "DELETE", cookie: adminCookie });
+    }
+    db.prepare("DELETE FROM groups WHERE id IN (?, ?)").run(groupA, groupB);
+  });
+
   await t.test("inbound photo media is proxied with auth", async () => {
     const photo = await telegram.ingestUpdate({
       update_id: 2,
