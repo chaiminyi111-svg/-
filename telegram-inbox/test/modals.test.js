@@ -158,3 +158,27 @@ test("发送不再等回执：输入框不会被上一条消息锁住", () => {
   const uploadBody = app.slice(uploadStart, app.indexOf("function attachmentMessageType", uploadStart));
   assert.doesNotMatch(uploadBody, /state\.sending/, "附件上传也不该被文本发送挡住");
 });
+
+test("会话列表可以按日分组：今日 / 昨日 / 更早，且组长能自己开关", () => {
+  assert.match(html, /id="dayGroupBtn"/, "侧栏要有「按日分组」开关");
+  assert.match(app, /const DAY_SECTIONS = \[/);
+  for (const name of ["今日", "昨日", "更早"]) {
+    assert.ok(app.includes(`name: "${name}"`), `缺少「${name}」分组`);
+  }
+  assert.match(app, /function toggleDaySection\(/);
+  assert.match(app, /localStorage\.setItem\(DAY_GROUP_KEY/, "开关要记住组长的选择");
+  assert.match(app, /conversation\.lastMessageAt \|\| conversation\.updatedAt/, "按最后活跃时间分天");
+});
+
+test("「进人」按客户去重，用当日重置后的线索数而不是会话数", () => {
+  assert.match(app, /function renderIncomingStat\(\)/);
+  assert.match(app, /leads\.valid/, "进人取有效线索（首次出现）");
+  assert.ok(!/sidebarIncoming"\)\.textContent = Number\(summary\.newConversations/.test(app),
+    "进人不能再直接取会话数");
+});
+
+test("统计员只能看大屏，Esc 也退不出去", () => {
+  const screen = fs.readFileSync(path.join(publicDir, "screen.js"), "utf8");
+  assert.match(screen, /viewer-only/);
+  assert.match(screen, /if \(document\.body\.classList\.contains\("viewer-only"\)\) return;/);
+});
