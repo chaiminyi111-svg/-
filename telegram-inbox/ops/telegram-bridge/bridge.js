@@ -231,19 +231,27 @@ async function cmdRestart(args) {
 }
 
 // agent.env 是 640 agent:agent，桥接读不了，改用 agent 身份问一句
-async function agentConfigured() {
+async function agentStatus() {
   const result = await sh(
     "sudo",
     ["-n", "-u", "agent", config.agentPython, config.agentRunner, "--status"],
     20000
   );
-  return result.ok && result.out.trim() === "configured";
+  if (!result.ok) {
+    console.error("agent 状态查询失败：", result.err || result.out);
+    return "unknown";
+  }
+  return result.out.trim() === "configured" ? "configured" : "unconfigured";
 }
 
 async function cmdAsk(text) {
   const task = String(text || "").trim();
   if (!task) return "用法：/ask 给统计页的导出按钮加个日期范围";
-  if (!(await agentConfigured())) {
+  const status = await agentStatus();
+  if (status === "unknown") {
+    return "查不到 agent 状态：sudo 或 python 有问题，去看 journalctl -u telegram-bridge。";
+  }
+  if (status !== "configured") {
     return `本机 agent 还没配模型：把 LLM_MODEL / LLM_API_KEY 写进 ${config.agentEnvFile} 再试。`;
   }
 
@@ -463,7 +471,7 @@ async function selfTest() {
   console.log("=== /ask（空）===");
   console.log(await cmdAsk(""));
   console.log("=== /ask 模型是否配好 ===");
-  console.log((await agentConfigured()) ? "已配置" : "未配置");
+  console.log(await agentStatus());
   console.log("=== /deploy（不给码）===");
   console.log(await cmdDeploy([]));
 }

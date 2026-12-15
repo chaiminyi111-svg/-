@@ -713,6 +713,7 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 指令：`/status`（服务+机器+账号+在聊会话）、`/logs [n]`、`/stats`（今日进人/收/发，含重置提示）、`/ask <任务>`（调 Cloud API 起会话）、`/restart <确认码>`、`/id`。非 `/` 开头的文本等同 `/ask`。
 - `/restart` 靠 `/etc/sudoers.d/telegram-bridge` 只放行 `systemctl restart telegram-inbox` 一条；读日志靠把 `inbox` 加进 `systemd-journal` 组。
 - `/ask` 需要 `/etc/telegram-bridge.env` 里的 `OPENHANDS_API_KEY`（未配置时只回提示，不会报错）。
+- 单元**不能设 `NoNewPrivileges=true`**：那会让 sudo 直接报 "no new privileges flag is set"，`/ask`、`/deploy`、`/restart` 全废（而且错误信息会伪装成「没配模型」）。
 - 自检：`sudo -u inbox node /opt/-/telegram-bridge/bridge.js --selftest`，不需要 bot token 就能验证各指令输出。
 
 ### 本机 agent 与部署（Plan B）
