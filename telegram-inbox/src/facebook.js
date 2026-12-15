@@ -646,6 +646,18 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
   let sendPage = null;
   let sendQueue = Promise.resolve();
 
+  let warmedKey = "";
+
+  // 有未读就提前把那个会话在发送页打开：回复时省掉整页加载
+  function warmNewest(conversations) {
+    const newest = conversations.find(item => item.unread);
+    if (!newest) return;
+    const key = `${newest.id}|${newest.activity || ""}`;
+    if (key === warmedKey) return;
+    warmedKey = key;
+    warmThread(newest.id).catch(() => {});
+  }
+
   async function warmThread(remoteId) {
     if (!page || !context || !remoteId || sendQueued > 0) return;
     warmTargetId = remoteId;
@@ -938,7 +950,9 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     const alreadyOpen = new RegExp(`/messages/(e2ee/)?t/${remoteId}/?$`).test(target.url() || "");
     logger?.info(`[fb] 发送 conv=${remoteId} 页面=${target.url()} ${alreadyOpen ? "沿用当前会话" : "需要切换"}`);
     if (!alreadyOpen) {
-      const opened = await openConversationOn(target, remoteId, { skipClick: true });
+      // 点列表走前端路由，1-2 秒；整页打开要重新加载 FB 的脚本，10 秒起步。
+      // openConversationOn 内部会校验"地址变了且面板真的换了"，换不过去才退回整页打开
+      const opened = await openConversationOn(target, remoteId);
       if (!opened) throw new FacebookError("找不到该 Facebook 会话，可能已被删除或登录状态失效", "INVALID_INPUT");
     }
     // 已在会话里也要等一下：页面可能还在渲染，或者输入框被弹窗挡着
@@ -1168,7 +1182,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     return true;
   }
 
-  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, hotThreadId, warmThread, sendMessage, sendAttachment, snapshotCookies, cookieFingerprint, fetchImageBytes, close };
+  return { open, isLoggedIn, loggedInAs, currentUrl, listConversations, fetchMessages, hotThreadId, warmThread, warmNewest, sendMessage, sendAttachment, snapshotCookies, cookieFingerprint, fetchImageBytes, close };
 }
 
 function createFacebookService({
@@ -1464,6 +1478,7 @@ const SENT_IMAGES_TTL_MS = 24 * 60 * 60 * 1000;
     const startedAt = Date.now();
     try {
       const conversations = await browser.listConversations();
+      browser.warmNewest?.(conversations);
       if (config?.facebookDebug) {
         logger?.info(
           `[fb] 列表 ${conversations.length} 个：` +

@@ -21,6 +21,7 @@ const {
 
 function createFakeBrowser(seed = {}) {
   const sent = [];
+  const warmed = [];
   const browser = {
     opened: 0,
     closed: 0,
@@ -47,7 +48,11 @@ function createFakeBrowser(seed = {}) {
       browser.closed += 1;
     }
   };
-  return { browser, sent };
+  browser.warmNewest = conversations => {
+    const newest = conversations.find(item => item.unread);
+    if (newest) warmed.push(newest.id);
+  };
+  return { browser, sent, warmed };
 }
 
 function createContext(options = {}) {
@@ -232,6 +237,26 @@ test("轮询会拉取会话消息，完全相同的文本只入库一次", async
     await ctx.service.pollOnce();
     const after = ctx.db.prepare("SELECT COUNT(*) AS c FROM messages").get().c;
     assert.equal(Number(after), 1);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("轮询发现未读会话时预热发送页，回复时不用等整页加载", async () => {
+  const ctx = createContext({
+    seed: {
+      conversations: [
+        { id: "t_9", title: "阿明", unread: true, activity: "你好" },
+        { id: "t_8", title: "阿花", unread: false, activity: "在吗" }
+      ]
+    }
+  });
+  try {
+    writeState(ctx);
+    await ctx.service.connect();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await ctx.service.pollOnce();
+    assert.deepEqual(ctx.fake.warmed.slice(0, 1), ["t_9"]);
   } finally {
     ctx.cleanup();
   }
