@@ -182,3 +182,12 @@ test("统计员只能看大屏，Esc 也退不出去", () => {
   assert.match(screen, /viewer-only/);
   assert.match(screen, /if \(document\.body\.classList\.contains\("viewer-only"\)\) return;/);
 });
+
+test("大屏显示真正的重置时间，而不是写死 12:00", () => {
+  const screen = fs.readFileSync(path.join(publicDir, "screen.js"), "utf8");
+  const server = fs.readFileSync(path.join(__dirname, "..", "src", "app.js"), "utf8");
+  assert.match(screen, /function screenResetLabel/);
+  assert.match(screen, /已重置/);
+  assert.match(server, /const reset = statsResetInfo\(req\.user\);/, "大屏接口要取最近一次重置");
+  assert.match(server, /^\s+reset,$/m, "重置信息要放进大屏响应");
+});
