@@ -288,3 +288,62 @@ test("排除指定客服后派给其他人", () => {
     db.close();
   }
 });
+
+test("默认就只派在线客服：离线的人不接单", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    // 不显式写 onlineOnly，走默认值
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+    const { assigned } = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      onlineIds: new Set([agents[2]])
+    });
+    assert.equal(assigned.length, 4);
+    assert.ok(assigned.every(item => item.agentId === agents[2]), "只有丙在线，全派给丙");
+  } finally {
+    db.close();
+  }
+});
+
+test("没人在线就不派，等人上线再派", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+    const empty = assignMany(db, conversations, {}, { ignoreEnabled: true, onlineIds: new Set() });
+    assert.equal(empty.assigned.length, 0);
+    assert.equal(empty.skipped.length, 4);
+    assert.ok(conversations.every(id => assigneeOf(db, id) === null), "全部留待人工或等上线");
+
+    const later = assignMany(db, conversations, {}, { ignoreEnabled: true, onlineIds: new Set([agents[0]]) });
+    assert.equal(later.assigned.length, 4, "有人上线后补派");
+  } finally {
+    db.close();
+  }
+});
+
+test("组长不参与自动派单，只派给客服", () => {
+  const { db, groupId, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    const leaderId = Number(db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('组长', '组长', 'x', 'admin', 1, ?, ?, ?)`
+    ).run(groupId, now, now).lastInsertRowid);
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+    const { assigned } = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      onlineIds: new Set([leaderId])
+    });
+    assert.equal(assigned.length, 0, "只有组长在线也不派");
+    assert.ok(conversations.every(id => assigneeOf(db, id) !== leaderId));
+
+    const mixed = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      onlineIds: new Set([leaderId, agents[1]])
+    });
+    assert.equal(mixed.assigned.length, 4);
+    assert.ok(mixed.assigned.every(item => item.agentId === agents[1]), "有客服在线就派给客服");
+  } finally {
+    db.close();
+  }
+});

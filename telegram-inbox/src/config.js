@@ -85,6 +85,7 @@ const config = {
   aiMaxContext: Math.min(Math.max(readInt("AI_MAX_CONTEXT", 12), 2), 40),
   autoAssign: readBool("AUTO_ASSIGN", false),
   autoAssignStrategy: (process.env.AUTO_ASSIGN_STRATEGY || "least_active").trim(),
+  autoAssignOnlineOnly: readBool("AUTO_ASSIGN_ONLINE_ONLY", true),
   agentMaxActive: Math.min(Math.max(readInt("AGENT_MAX_ACTIVE", 1), 0), 50),
   groupAgentLimit: Math.min(Math.max(readInt("GROUP_AGENT_LIMIT", 5), 1), 50),
   slaFirstResponseMinutes: Math.max(readInt("SLA_FIRST_RESPONSE_MINUTES", 15), 1),

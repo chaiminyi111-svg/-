@@ -1,7 +1,7 @@
 const crypto = require("node:crypto");
 const { withTransaction, getSetting, setSetting } = require("./db");
 const { applyPendingOutbound, getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 
 class WhatsAppError extends Error {
@@ -303,7 +303,7 @@ function createWhatsAppService({ db, config, logger, broadcaster, translate, hoo
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(externalId);
-        autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(

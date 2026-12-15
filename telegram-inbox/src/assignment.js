@@ -46,7 +46,8 @@ function configDefaults(config = {}) {
     enabled: Boolean(config.autoAssign),
     strategy: normalizeStrategy(config.autoAssignStrategy),
     maxActive: normalizeMaxActive(config.agentMaxActive, 1),
-    onlineOnly: false,
+    // 默认只派给在线的客服：人不在，派过去也没人接
+    onlineOnly: config.autoAssignOnlineOnly !== false,
     rules: [],
     escalateMinutes: 0
   };
@@ -125,6 +126,17 @@ function ruleAgentId(settings, conversation) {
     return Number(rule.agentId);
   }
   return null;
+}
+
+// 在线 = 还有 SSE 长连接。取不到名单时返回 null，调用方按“未知”处理，不硬拦。
+function onlineAgentIds(broadcaster) {
+  try {
+    const ids = broadcaster?.onlineUserIds?.();
+    if (!ids) return null;
+    return ids instanceof Set ? ids : new Set(ids);
+  } catch {
+    return null;
+  }
 }
 
 function autoAssignConversation(db, conversationId, config = {}, options = {}) {
@@ -245,6 +257,7 @@ module.exports = {
   normalizeStrategy,
   capacityLimitFor,
   normalizeMaxActive,
+  onlineAgentIds,
   readSettings,
   saveSettings,
   autoAssignConversation

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { withTransaction } = require("./db");
 const { applyPendingOutbound, getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 const { normalizeStorageState } = require("./session-state");
 const { availableMemoryMb } = require("./system");
@@ -1777,7 +1777,7 @@ async function ingestMessage(conversation, message) {
           now
         );
         row = db.prepare("SELECT * FROM conversations WHERE telegram_chat_id = ?").get(chatKey);
-        autoAssignConversation(db, row.id, config);
+        autoAssignConversation(db, row.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(
