@@ -348,9 +348,10 @@ async function cmdDeploy(args) {
   if (!copied.ok) return `备份失败，没敢动生产：${copied.err || copied.out}`;
   steps.push(`备份 ${backup}`);
 
+  // src 是纯代码，多出来的文件要删掉；public 里有人手动放的资源（比如 qr-*.png），不能 --delete
   const syncs = [
     ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/src/`, `${config.appDir}/src/`],
-    ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/public/`, `${config.appDir}/public/`],
+    ["-a", "--exclude", "downloads", `${config.agentWorkspace}/public/`, `${config.appDir}/public/`],
     ["-a", `${config.agentWorkspace}/server.js`, `${config.appDir}/server.js`],
     ["-a", `${config.agentWorkspace}/package.json`, `${config.appDir}/package.json`]
   ];
