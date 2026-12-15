@@ -49,6 +49,9 @@ const HELP = [
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// 同一个工作区不能并发跑两个 agent，/ask 和 /deploy 互斥
+let agentBusy = false;
+
 function splitText(text, max = 3500) {
   const value = String(text ?? "");
   if (value.length <= max) return [value || "(空)"];
@@ -227,18 +230,20 @@ async function cmdRestart(args) {
   ].join("\n");
 }
 
-function agentConfigured() {
-  try {
-    return /^LLM_MODEL=.+\S/m.test(fs.readFileSync(config.agentEnvFile, "utf8"));
-  } catch {
-    return false;
-  }
+// agent.env 是 640 agent:agent，桥接读不了，改用 agent 身份问一句
+async function agentConfigured() {
+  const result = await sh(
+    "sudo",
+    ["-n", "-u", "agent", config.agentPython, config.agentRunner, "--status"],
+    20000
+  );
+  return result.ok && result.out.trim() === "configured";
 }
 
 async function cmdAsk(text) {
   const task = String(text || "").trim();
   if (!task) return "用法：/ask 给统计页的导出按钮加个日期范围";
-  if (!agentConfigured()) {
+  if (!(await agentConfigured())) {
     return `本机 agent 还没配模型：把 LLM_MODEL / LLM_API_KEY 写进 ${config.agentEnvFile} 再试。`;
   }
 
@@ -250,7 +255,12 @@ async function cmdAsk(text) {
       ["-n", "-u", "agent", config.agentPython, config.agentRunner, "--task-file", taskFile],
       config.askTimeoutMs
     );
-    if (result.ok) return result.out || "(agent 没有输出)";
+    if (result.ok) {
+      const marker = "===SUMMARY===";
+      const index = result.out.lastIndexOf(marker);
+      if (index >= 0) return result.out.slice(index + marker.length).trim() || "(agent 没给总结)";
+      return (result.out || "(agent 没有输出)").slice(-3000);
+    }
     if (result.killed) {
       return `跑了 ${Math.round(config.askTimeoutMs / 60000)} 分钟还没结束，已掐掉。日志在 ${config.agentRunsDir}。`;
     }
@@ -375,12 +385,34 @@ async function handleUpdate(update) {
     case "/stats":
       await send(chatId, await cmdStats());
       return;
-    case "/ask":
-      await send(chatId, await cmdAsk(rest));
+    case "/ask": {
+      if (agentBusy) {
+        await send(chatId, "上一个任务还在跑，等它结束再发。");
+        return;
+      }
+      agentBusy = true;
+      try {
+        await send(chatId, "收到，开始干活。跑完我把结果发你（长任务最多 20 分钟）。");
+        await send(chatId, await cmdAsk(rest));
+      } finally {
+        agentBusy = false;
+      }
       return;
-    case "/deploy":
-      await send(chatId, await cmdDeploy(args));
+    }
+    case "/deploy": {
+      if (agentBusy) {
+        await send(chatId, "有任务在跑，等它结束再部署。");
+        return;
+      }
+      agentBusy = true;
+      try {
+        await send(chatId, "开始部署，先备份再同步。");
+        await send(chatId, await cmdDeploy(args));
+      } finally {
+        agentBusy = false;
+      }
       return;
+    }
     case "/restart":
       await send(chatId, await cmdRestart(args));
       return;
@@ -410,7 +442,7 @@ async function runPolling() {
       });
       for (const update of updates) {
         writeState({ offset: update.update_id + 1 });
-        await handleUpdate(update).catch(error => console.error("处理消息失败：", error.message));
+        handleUpdate(update).catch(error => console.error("处理消息失败：", error.message));
       }
     } catch (error) {
       console.error("拉取更新失败：", error.message);
@@ -431,7 +463,7 @@ async function selfTest() {
   console.log("=== /ask（空）===");
   console.log(await cmdAsk(""));
   console.log("=== /ask 模型是否配好 ===");
-  console.log(agentConfigured() ? "已配置" : "未配置");
+  console.log((await agentConfigured()) ? "已配置" : "未配置");
   console.log("=== /deploy（不给码）===");
   console.log(await cmdDeploy([]));
 }

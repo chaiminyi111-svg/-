@@ -722,4 +722,5 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - `/ask` = `sudo -u agent venv/bin/python /opt/-/agent/run.py --task-file ...`，20 分钟超时；`--check` 验模型连通性+工具调用，`--dry-run` 只装载 SDK 不请求模型。
 - `/deploy <确认码>`：先 `cp -a` 备份 `src public server.js package.json` 到 `/opt/-/backups/deploy-<时间戳>`，再 rsync 工作区到生产（`public/` 排除 `downloads`），`package-lock.json` 变了才 `npm ci`，最后重启 + 健康检查，失败自动回滚。
 - `run.py` 里 `os.chdir("/opt/-/agent")` 必须在导入 SDK 之前：SDK 的 pydantic settings 会读当前目录的 `.env`，在生产目录下会因权限不足炸掉。
+- 当前模型：AMD Radeon 网关（`https://developer.amd.com.cn/radeon/api/v1`，OpenAI 兼容）上的 `DeepSeek-V4-Flash`，litellm 里写成 `openai/DeepSeek-V4-Flash`。实测一次十几步的任务约 $0.002–0.007。
 - 模型要求：**必须支持 function calling**。实测 Pollinations 免费端点（`text.pollinations.ai/openai`）带 `tools` 会直接报 `Invalid model or alias`，agent 跑不起来；它还有「每网络 45 秒一次」的免费限流。

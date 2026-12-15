@@ -101,17 +101,16 @@ def summarize(conversation) -> tuple[str, int]:
     events = getattr(getattr(conversation, "state", None), "events", None) or []
     texts, tool_calls = [], 0
     for event in events:
-        source = getattr(event, "source", "")
         if getattr(event, "tool_name", None):
             tool_calls += 1
-        if source != "assistant":
-            continue
         message = getattr(event, "llm_message", None)
+        if getattr(message, "role", None) != "assistant":
+            continue
         for part in getattr(message, "content", None) or []:
             text = getattr(part, "text", None)
             if text:
                 texts.append(text)
-    return (texts[-1] if texts else "(没拿到总结)"), tool_calls
+    return (texts[-1] if texts else ""), tool_calls
 
 
 def dry_run(config: dict, workspace: str) -> int:
@@ -139,6 +138,21 @@ def dry_run(config: dict, workspace: str) -> int:
     return 0
 
 
+def event_tail(conversation, limit: int = 8) -> list:
+    events = getattr(getattr(conversation, "state", None), "events", None) or []
+    tail = []
+    for event in events[-limit:]:
+        message = getattr(event, "llm_message", None)
+        tail.append({
+            "type": type(event).__name__,
+            "source": getattr(event, "source", None),
+            "role": getattr(message, "role", None) if message else None,
+            "tool": getattr(event, "tool_name", None),
+            "text": str(getattr(message, "content", ""))[:300] if message else None,
+        })
+    return tail
+
+
 def run_agent(config: dict, task: str, workspace: str) -> int:
     from openhands.sdk import LLM, Agent, Conversation, Tool
     from openhands.tools.file_editor import FileEditorTool
@@ -159,7 +173,11 @@ def run_agent(config: dict, task: str, workspace: str) -> int:
     conversation = Conversation(agent=agent, workspace=workspace)
     started = time.time()
     conversation.send_message(prompt)
-    conversation.run()
+    failure = None
+    try:
+        conversation.run()
+    except Exception as error:  # noqa: BLE001 - 要把失败原因报回去
+        failure = f"{type(error).__name__}: {error}"
 
     summary, tool_calls = summarize(conversation)
     elapsed = time.time() - started
@@ -174,12 +192,20 @@ def run_agent(config: dict, task: str, workspace: str) -> int:
             "tool_calls": tool_calls,
             "seconds": round(elapsed, 1),
             "model": config["model"],
-            "metrics": str(metrics),
+            "metrics": str(metrics)[:4000],
+            "failure": failure,
+            "tail": event_tail(conversation),
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:  # noqa: BLE001 - 日志写不进去不影响主流程
         pass
 
-    print(f"{summary}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
+    # 桥接只把标记之后的内容发给 Telegram，前面是 SDK 的调试输出
+    if failure and not summary:
+        print("===SUMMARY===")
+        print(f"跑出错了：{failure}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
+        return 1
+    print("===SUMMARY===")
+    print(f"{summary or '(模型没给总结，去看日志)'}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
     return 0
 
 
@@ -190,12 +216,16 @@ def main() -> int:
     parser.add_argument("--workspace", default=WORKSPACE)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--status", action="store_true")
     args = parser.parse_args()
 
     # SDK 的 pydantic settings 会读当前目录下的 .env，切到干净目录再导入
     os.chdir(os.environ.get("AGENT_CWD", "/opt/-/agent"))
 
     config = resolve_config()
+    if args.status:
+        print("configured" if config["model"] else "unconfigured")
+        return 0
     if not config["model"]:
         print(f"没配 LLM_MODEL，先写 {ENV_FILE}")
         return 1
