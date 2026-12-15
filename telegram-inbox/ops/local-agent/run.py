@@ -177,34 +177,39 @@ def workspace_status(workspace: str, apply: bool = False) -> dict:
         _git(workspace, "fetch", "-q", "origin", TARGET_BRANCH)
     except Exception as exc:  # noqa: BLE001 - 网络问题要报出来，但不能让部署检查崩掉
         fetch_error = str(exc)
-    branch = _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
-    head = _git(workspace, "rev-parse", "HEAD")
-    remote = _git(workspace, "rev-parse", f"origin/{TARGET_BRANCH}")
-    dirty = len([line for line in _git(workspace, "status", "--porcelain").splitlines() if line.strip()])
-    ahead = int(_git(workspace, "rev-list", "--count", f"origin/{TARGET_BRANCH}..HEAD") or 0)
-    behind = int(_git(workspace, "rev-list", "--count", f"HEAD..origin/{TARGET_BRANCH}") or 0)
-    same_tree = (
-        subprocess.run(
-            ["git", "-C", workspace, "diff", "--quiet", "HEAD", f"origin/{TARGET_BRANCH}"],
-            timeout=60,
-        ).returncode
-        == 0
-    )
-    if apply and dirty == 0:
-        _git(workspace, "checkout", "-q", "-B", TARGET_BRANCH, f"origin/{TARGET_BRANCH}")
+
+    def snapshot() -> dict:
         branch = _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
         head = _git(workspace, "rev-parse", "HEAD")
-    return {
-        "branch": branch,
-        "head": head,
-        "remote": remote,
-        "dirty": dirty,
-        "ahead": ahead,
-        "behind": behind,
-        "sameTree": same_tree,
-        "target": TARGET_BRANCH,
-        "fetchError": fetch_error,
-    }
+        remote = _git(workspace, "rev-parse", f"origin/{TARGET_BRANCH}")
+        dirty = len([line for line in _git(workspace, "status", "--porcelain").splitlines() if line.strip()])
+        ahead = int(_git(workspace, "rev-list", "--count", f"origin/{TARGET_BRANCH}..HEAD") or 0)
+        behind = int(_git(workspace, "rev-list", "--count", f"HEAD..origin/{TARGET_BRANCH}") or 0)
+        same_tree = (
+            subprocess.run(
+                ["git", "-C", workspace, "diff", "--quiet", "HEAD", f"origin/{TARGET_BRANCH}"],
+                timeout=60,
+            ).returncode
+            == 0
+        )
+        return {
+            "branch": branch,
+            "head": head,
+            "remote": remote,
+            "dirty": dirty,
+            "ahead": ahead,
+            "behind": behind,
+            "sameTree": same_tree,
+            "target": TARGET_BRANCH,
+            "fetchError": fetch_error,
+        }
+
+    state = snapshot()
+    # 快进之后必须重算，否则报出去的是快进前的旧状态
+    if apply and state["dirty"] == 0 and not state["sameTree"]:
+        _git(workspace, "checkout", "-q", "-B", TARGET_BRANCH, f"origin/{TARGET_BRANCH}")
+        state = snapshot()
+    return state
 
 
 def branch_links(workspace: str) -> str:
