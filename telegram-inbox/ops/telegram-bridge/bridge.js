@@ -22,7 +22,7 @@ const config = {
   agentPython: process.env.AGENT_PYTHON || "/opt/-/agent/venv/bin/python",
   agentRunner: process.env.AGENT_RUNNER || "/opt/-/agent/run.py",
   agentEnvFile: process.env.AGENT_ENV_FILE || "/opt/-/agent/agent.env",
-  agentWorkspace: process.env.AGENT_WORKSPACE || "/opt/-/agent/app",
+  agentWorkspace: process.env.AGENT_WORKSPACE || "/opt/-/agent/app/telegram-inbox",
   agentRunsDir: process.env.AGENT_RUNS_DIR || "/opt/-/agent/runs",
   backupDir: process.env.BACKUP_DIR || "/opt/-/backups",
   askTimeoutMs: Number(process.env.AGENT_TIMEOUT_MS || 20 * 60 * 1000),

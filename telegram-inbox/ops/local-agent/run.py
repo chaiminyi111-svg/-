@@ -14,7 +14,7 @@ from pathlib import Path
 
 ENV_FILE = Path(os.environ.get("AGENT_ENV_FILE", "/opt/-/agent/agent.env"))
 RUNS_DIR = Path(os.environ.get("AGENT_RUNS_DIR", "/opt/-/agent/runs"))
-WORKSPACE = os.environ.get("AGENT_WORKSPACE", "/opt/-/agent/app")
+WORKSPACE = os.environ.get("AGENT_WORKSPACE", "/opt/-/agent/app/telegram-inbox")
 
 PROJECT_CONTEXT = """你在 ailis 客服台的代码仓库里干活。
 
