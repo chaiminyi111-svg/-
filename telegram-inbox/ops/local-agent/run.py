@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -31,8 +32,9 @@ PROJECT_CONTEXT = """你在 ailis 客服台的代码仓库里干活。
 - 中文注释，风格跟现有代码保持一致。
 - 动手前先开分支：git checkout -B agent/<简短英文描述>。不要直接推 feat/snapchat-channel 或 main。
 - 测试通过后提交（中文提交信息）并推送：git push -u origin HEAD。
-- 推送成功会自动开 PR（仓库里的 agent-pr 工作流负责）；总结里写上分支名和 PR 链接
-  https://github.com/chaiminyi111-svg/-/pulls?q=head:<分支名>
+- 推送成功后，仓库里的 agent-pr 工作流会自动开 PR。总结里给两条链接：
+  PR 列表 https://github.com/chaiminyi111-svg/-/pulls?q=head:<分支名>
+  一键开 PR https://github.com/chaiminyi111-svg/-/compare/feat/snapchat-channel...<分支名>?expand=1
 - 推送失败（权限/网络）不要丢改动：留在工作区，并在总结里说明推送失败的原因。
 - 完成后用中文给一段总结：改了哪些文件、为什么这么改、测试跑没跑过、分支名、要不要部署。
 """
@@ -158,6 +160,24 @@ def event_tail(conversation, limit: int = 8) -> list:
     return tail
 
 
+def branch_links(workspace: str) -> str:
+    """agent 分支推送后附上一键开 PR 的链接，不依赖模型记得写。"""
+    try:
+        branch = subprocess.run(
+            ["git", "-C", workspace, "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout.strip()
+    except Exception:  # noqa: BLE001 - 拿不到分支就算了
+        return ""
+    if not branch.startswith("agent/"):
+        return ""
+    return (
+        f"\n\n分支：{branch}\n"
+        f"PR 列表：https://github.com/chaiminyi111-svg/-/pulls?q=head:{branch}\n"
+        f"一键开 PR：https://github.com/chaiminyi111-svg/-/compare/feat/snapchat-channel...{branch}?expand=1"
+    )
+
+
 def run_agent(config: dict, task: str, workspace: str) -> int:
     from openhands.sdk import LLM, Agent, Conversation, Tool
     from openhands.tools.file_editor import FileEditorTool
@@ -209,6 +229,7 @@ def run_agent(config: dict, task: str, workspace: str) -> int:
         print("===SUMMARY===")
         print(f"跑出错了：{failure}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
         return 1
+    summary = f"{summary}{branch_links(workspace)}"
     print("===SUMMARY===")
     print(f"{summary or '(模型没给总结，去看日志)'}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
     return 0

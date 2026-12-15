@@ -725,3 +725,11 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - `run.py` 里 `os.chdir("/opt/-/agent")` 必须在导入 SDK 之前：SDK 的 pydantic settings 会读当前目录的 `.env`，在生产目录下会因权限不足炸掉。
 - 当前模型：AMD Radeon 网关（`https://developer.amd.com.cn/radeon/api/v1`，OpenAI 兼容）上的 `DeepSeek-V4-Flash`，litellm 里写成 `openai/DeepSeek-V4-Flash`。实测一次十几步的任务约 $0.002–0.007。
 - 模型要求：**必须支持 function calling**。实测 Pollinations 免费端点（`text.pollinations.ai/openai`）带 `tools` 会直接报 `Invalid model or alias`，agent 跑不起来；它还有「每网络 45 秒一次」的免费限流。
+
+### 让 agent 能推 GitHub（部署密钥）
+
+- 服务器 `/home/agent/.ssh/id_ed25519` 是仓库的部署密钥（**写权限**，只对 `chaiminyi111-svg/-` 有效），公钥在 GitHub → Settings → Deploy keys，标题 `ailis-agent`。
+- `ssh` 只读 `~/.ssh`，agent 的家目录是 `/home/agent`，配置必须放那儿；`/opt/-/agent/.ssh` 不会被读取。
+- 仓库是 monorepo（`telegram-inbox/`、`cloudchat-*`），agent 的工作区是 `/opt/-/agent/app/telegram-inbox`，克隆整体在 `/opt/-/agent/app`。
+- agent 流程：开 `agent/<描述>` 分支 → 提交 → `git push -u origin HEAD`；禁止直接推 `feat/snapchat-channel` 或 `main`。
+- 自动开 PR 靠根目录的 `.github/workflows/agent-pr.yml`（**必须在仓库根**，放子目录 GitHub 不认）。若仓库没开 "Allow GitHub Actions to create and approve pull requests"，工作流会跑但建 PR 失败——这时用 run.py 自动附加的 compare 链接一键开。
