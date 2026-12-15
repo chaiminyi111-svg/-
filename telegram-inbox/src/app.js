@@ -2732,6 +2732,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const scope = statsScope(req);
     const dayStartHour = Number.isFinite(config.dayStartHour) ? config.dayStartHour : 12;
     const options = { ...scope, dayStartHour, resetAt: statsResetInfo(req.user)?.resetAt || null };
+    const reset = statsResetInfo(req.user);
     const leadsToday = getLeadStats(db, 1, options);
     const leadsAll = getLeadTotals(db, scope);
     const leadsByAccount = getLeadStatsByAccount(db, options);
@@ -2799,6 +2800,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({
       generatedAt: new Date().toISOString(),
       dayStartHour,
+      // 大屏上的「统计重置」要显示真正最后一次重置的时间，不能只写死 12:00
+      reset,
       role: req.user.role,
       groupName: groupId ? (getGroup(db, groupId)?.name || "") : "全站",
       leads: {

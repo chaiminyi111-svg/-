@@ -80,6 +80,16 @@ function renderScreenFeatures(features) {
   }
 }
 
+// 组里手动重置过就显示实际重置时间，没重置过才显示每天 12:00 的自动清零点
+function screenResetLabel(data) {
+  const at = data?.reset?.resetAt ? new Date(data.reset.resetAt) : null;
+  if (at && !Number.isNaN(at.getTime())) {
+    const time = at.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+    return `${time} 已重置`;
+  }
+  return `${String(data?.dayStartHour ?? 0).padStart(2, "0")}:00:00`;
+}
+
 function renderScreenKpis(data) {
   const box = $("#screenKpis");
   if (!box) return;
@@ -87,7 +97,7 @@ function renderScreenKpis(data) {
     ["到期日期", data.plan?.expiresAt ? screenDate(data.plan.expiresAt).slice(0, 10) : "长期有效", false],
     ["套餐席位", data.seats?.assigned ? screenNumber(data.seats.assigned) : "—", true],
     ["在用客服", screenNumber(data.seats?.used), true],
-    ["统计重置", `${String(data.dayStartHour ?? 0).padStart(2, "0")}:00:00`, false]
+    ["统计重置", screenResetLabel(data), false]
   ];
   box.replaceChildren();
   for (const [label, value, accent] of cards) {
@@ -136,7 +146,7 @@ function renderScreenLeadCards(data) {
   const cards = [
     ["总共线索/重复线索/有效线索", "Marketing Target", screenPair(all.total, all.duplicate) + "/" + screenNumber(all.valid), true],
     ["今日线索/重复线索/有效线索", "Marketing Target", screenPair(today.total, today.duplicate) + "/" + screenNumber(today.valid), false],
-    ["当日置零", "Target Date", `${String(data.dayStartHour ?? 0).padStart(2, "0")}:00:00`, false]
+    ["当日置零", "Target Date", screenResetLabel(data), false]
   ];
   box.replaceChildren();
   for (const [title, sub, value, primary] of cards) {
