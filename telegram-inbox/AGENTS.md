@@ -702,3 +702,15 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 视角规则：分组视角取「本组重置」和「全站重置」里较新的那条；超管的全站视角只看全站重置。`/api/stats/groups` 里每组用自己组的记录，「未分组」行用全站记录。
 - UI：统计弹窗右上角 `#statsReset`「重置今日统计」、数据大屏头部 `#screenReset`「重置今日」，都只在 `isAdminUser()`（组长 + 超管）时显示；重置后弹窗显示"今日统计已重置：HH:MM · 谁"，统计页副标题追加同样提示。
 - 测试：`test/stats-reset.test.js`（权限隔离、只影响今天、7 天桶保留昨天、线索统计、跨天失效）。
+
+## Telegram 遥控桥（`ops/telegram-bridge`）
+
+手机上给 bot 发指令就能查状态、看日志、重启服务，不用开电脑。
+
+- 代码在仓库 `ops/telegram-bridge/bridge.js`（纯 Node，无依赖），部署在 `/opt/-/telegram-bridge/bridge.js`，systemd 单元 `telegram-bridge`，以 `inbox` 用户运行。
+- 凭证只在 `/etc/telegram-bridge.env`（600 root）：`BRIDGE_BOT_TOKEN`、`BRIDGE_OPS_CODE`、`OPENHANDS_REPO/BRANCH`。**bot 必须是专用新 bot**——客服台的 Telegram 渠道用的是 `getUpdates` 长轮询，同一个 token 再挂一个轮询方会互相抢更新（409 Conflict）。
+- 白名单在 `/opt/-/telegram-bridge/allowed.txt`（一行一个 Telegram 数字 user id），每条消息现读，改完不用重启；空文件时只回复对方 id 不放行。
+- 指令：`/status`（服务+机器+账号+在聊会话）、`/logs [n]`、`/stats`（今日进人/收/发，含重置提示）、`/ask <任务>`（调 Cloud API 起会话）、`/restart <确认码>`、`/id`。非 `/` 开头的文本等同 `/ask`。
+- `/restart` 靠 `/etc/sudoers.d/telegram-bridge` 只放行 `systemctl restart telegram-inbox` 一条；读日志靠把 `inbox` 加进 `systemd-journal` 组。
+- `/ask` 需要 `/etc/telegram-bridge.env` 里的 `OPENHANDS_API_KEY`（未配置时只回提示，不会报错）。
+- 自检：`sudo -u inbox node /opt/-/telegram-bridge/bridge.js --selftest`，不需要 bot token 就能验证各指令输出。
