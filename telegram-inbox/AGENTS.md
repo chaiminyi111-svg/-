@@ -733,4 +733,5 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 仓库是 monorepo（`telegram-inbox/`、`cloudchat-*`），agent 的工作区是 `/opt/-/agent/app/telegram-inbox`，克隆整体在 `/opt/-/agent/app`。
 - agent 流程：开 `agent/<描述>` 分支 → 提交 → `git push -u origin HEAD`；禁止直接推 `feat/snapchat-channel` 或 `main`。
 - 硬拦截：`/opt/-/agent/hooks/pre-push`（root 所有，工作区 `core.hooksPath` 指向它）拒绝推送 `main`/`master`/`feat/snapchat-channel`，只放行 `agent/*`。agent 用户改不了这个文件，但能用 `git -c core.hooksPath=` 绕过——是护栏不是牢笼。
-- 自动开 PR 靠根目录的 `.github/workflows/agent-pr.yml`（**必须在仓库根**，放子目录 GitHub 不认）。若仓库没开 "Allow GitHub Actions to create and approve pull requests"，工作流会跑但建 PR 失败——这时用 run.py 自动附加的 compare 链接一键开。
+- 自动开 PR 靠根目录的 `.github/workflows/agent-pr.yml`（**必须在仓库根**，放子目录 GitHub 不认）。前提是仓库设置里勾了 "Allow GitHub Actions to create and approve pull requests"，否则工作流会跑但建 PR 失败；失败时工作流会把错误推到 `agent-pr-error` 分支。run.py 另外还会在总结里附 compare 链接兜底。
+- 分支保护用规则集（Settings → 规则集）：`main` 已保护，推上去会被 GitHub 拒绝（`GH013: Changes must be made through a pull request`）。`feat/snapchat-channel` 当时**没**加进规则集，测试提交直接推进去了——加保护时两个 pattern 都要配。
