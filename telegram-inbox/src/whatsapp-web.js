@@ -5,7 +5,7 @@ const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
 const proxySupport = require("./proxy");
 const { applyPendingOutbound, getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   messagePreview,
   nowIso,
@@ -617,7 +617,7 @@ function createWhatsAppWebService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(
