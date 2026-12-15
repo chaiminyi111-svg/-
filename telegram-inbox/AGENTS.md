@@ -732,4 +732,5 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - `ssh` 只读 `~/.ssh`，agent 的家目录是 `/home/agent`，配置必须放那儿；`/opt/-/agent/.ssh` 不会被读取。
 - 仓库是 monorepo（`telegram-inbox/`、`cloudchat-*`），agent 的工作区是 `/opt/-/agent/app/telegram-inbox`，克隆整体在 `/opt/-/agent/app`。
 - agent 流程：开 `agent/<描述>` 分支 → 提交 → `git push -u origin HEAD`；禁止直接推 `feat/snapchat-channel` 或 `main`。
+- 硬拦截：`/opt/-/agent/hooks/pre-push`（root 所有，工作区 `core.hooksPath` 指向它）拒绝推送 `main`/`master`/`feat/snapchat-channel`，只放行 `agent/*`。agent 用户改不了这个文件，但能用 `git -c core.hooksPath=` 绕过——是护栏不是牢笼。
 - 自动开 PR 靠根目录的 `.github/workflows/agent-pr.yml`（**必须在仓库根**，放子目录 GitHub 不认）。若仓库没开 "Allow GitHub Actions to create and approve pull requests"，工作流会跑但建 PR 失败——这时用 run.py 自动附加的 compare 链接一键开。
