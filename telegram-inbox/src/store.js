@@ -902,6 +902,46 @@ function getConversationMessagesForExport(db, conversationId) {
   ).all(conversationId).map(toPublicMessage);
 }
 
+// 批量物理删除会话。两种模式二选一：按 id 列表（勾选），或按 created_at 早于某天（一键清理昨日之前）。
+// groupId 非空时限定只看该分组（组长只删本组）；为 null 表示超管删全站。
+// 消息表对 conversations 是 ON DELETE CASCADE，删会话即级联清空消息。
+function deleteConversationsBulk(db, { groupId, ids, beforeDate }) {
+  const conditions = [];
+  const params = [];
+
+  if (groupId !== null && groupId !== undefined) {
+    conditions.push("c.group_id = ?");
+    params.push(Number(groupId));
+  }
+  if (Array.isArray(ids) && ids.length) {
+    const cleanIds = ids.map(Number).filter(Number.isInteger).filter(id => id > 0);
+    if (!cleanIds.length) return { deleted: [] };
+    conditions.push(`c.id IN (${cleanIds.map(() => "?").join(",")})`);
+    params.push(...cleanIds);
+  } else if (beforeDate) {
+    // created_at 早于当天 0 点的会话都算"这一批之前"
+    conditions.push("c.created_at < ?");
+    params.push(`${String(beforeDate).slice(0, 10)}T00:00:00`);
+  } else {
+    return { deleted: [] };
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const rows = db.prepare(
+    `SELECT c.id, c.title, c.channel, c.telegram_chat_id
+     FROM conversations c ${where}
+     ORDER BY c.id ASC`
+  ).all(...params);
+
+  if (!rows.length) return { deleted: [] };
+
+  const idsToDelete = rows.map(row => row.id);
+  const placeholders = idsToDelete.map(() => "?").join(",");
+  db.prepare(`DELETE FROM conversations WHERE id IN (${placeholders})`).run(...idsToDelete);
+
+  return { deleted: rows };
+}
+
 module.exports = {
   CONVERSATION_SELECT,
   applyPendingOutbound,
@@ -915,6 +955,7 @@ module.exports = {
   refreshConversationPreview,
   softDeleteMessage,
   getConversationMessagesForExport,
+  deleteConversationsBulk,
   getLatestAiSuggestion,
   getAiSuggestionById,
   updateAiSuggestionStatus,

@@ -177,7 +177,9 @@ const state = {
   composing: false,
   expiring: false,
   alerts: new Map(),
-  alertsDismissed: false
+  alertsDismissed: false,
+  bulkSelect: false,
+  bulkSelected: new Set()
 };
 
 class ApiError extends Error {
@@ -387,6 +389,7 @@ function showInbox() {
   $("#accountsBtn").hidden = !isGroupLeaderUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
+  $("#bulkBar").hidden = !isAdminUser();
   $("#passwordBtn").hidden = false;
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
@@ -836,6 +839,22 @@ function buildConversationItem(conversation) {
   avatar.className = "avatar";
   avatar.style.setProperty("--hue", hueFor(conversation.title));
   avatar.textContent = initials(conversation.title);
+
+  // 勾选模式下每行前加一个复选框；点击复选框不会触发打开会话（事件委托到行）
+  if (state.bulkSelect) {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "bulk-check";
+    box.checked = state.bulkSelected.has(conversation.id);
+    box.setAttribute("aria-label", `勾选 ${conversation.title || "这个会话"}`);
+    box.addEventListener("click", event => event.stopPropagation());
+    box.addEventListener("change", event => {
+      event.stopPropagation();
+      toggleConversationSelected(conversation.id);
+    });
+    item.prepend(box);
+    if (box.checked) item.classList.add("bulk-selected");
+  }
 
   const main = document.createElement("div");
   main.className = "conversation-main";
@@ -1384,6 +1403,11 @@ function dropOptimisticMessage(id, conversationId) {
 
 async function selectConversation(id) {
   if (!id) return;
+  // 勾选模式下点击会话行 = 勾选/取消，而不是打开会话
+  if (state.bulkSelect) {
+    toggleConversationSelected(id);
+    return;
+  }
   if (state.activeId === id) {
     updateConversationSelection();
     document.body.classList.add("mobile-chat-open");
@@ -2257,6 +2281,112 @@ async function deleteActiveConversation() {
     showToast(error.message, "error");
   } finally {
     button.disabled = false;
+  }
+}
+
+// ===== 组长工作台：勾选批量删除 + 一键清理昨日之前 =====
+
+// 本地时区"昨天"的日期串（yyyy-mm-dd），比当天 0 点更早的会话都属于"昨日之前"
+function yesterdayDate() {
+  const date = new Date();
+  date.setDate(date.getDate() - 1);
+  const pad = n => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function exitBulkSelect() {
+  state.bulkSelect = false;
+  state.bulkSelected.clear();
+  conversationNodeCache.clear();
+  teamSectionCache.clear();
+  renderBulkSelectFooter();
+  renderConversationList();
+}
+
+function toggleBulkSelect() {
+  state.bulkSelect = !state.bulkSelect;
+  if (!state.bulkSelect) state.bulkSelected.clear();
+  // 勾选态变了要重建行（行内是否加复选框由 state.bulkSelect 决定）
+  conversationNodeCache.clear();
+  teamSectionCache.clear();
+  renderBulkSelectFooter();
+  renderConversationList();
+}
+
+function toggleConversationSelected(id) {
+  if (state.bulkSelected.has(id)) state.bulkSelected.delete(id);
+  else state.bulkSelected.add(id);
+  renderBulkSelectFooter();
+  updateConversationItemSelected(id);
+}
+
+function renderBulkSelectFooter() {
+  const footer = $("#bulkSelectFooter");
+  const count = state.bulkSelected.size;
+  $("#bulkSelectCount").textContent = `已选 ${count} 个`;
+  footer.hidden = !state.bulkSelect;
+  $("#bulkSelectDelete").disabled = count === 0;
+  $("#bulkBar").classList.toggle("active", state.bulkSelect);
+  const toggle = $("#toggleSelectBtn");
+  toggle.textContent = state.bulkSelect ? "取消勾选" : "勾选";
+  toggle.title = state.bulkSelect ? "退出勾选模式" : "进入勾选模式，批量删除会话";
+}
+
+function updateConversationItemSelected(id) {
+  const item = document.querySelector(`#conversationList .conversation-item[data-conversation-id="${CSS.escape(String(id))}"]`);
+  if (!item) return;
+  const box = item.querySelector(".bulk-check");
+  if (box) box.checked = state.bulkSelected.has(id);
+  item.classList.toggle("bulk-selected", state.bulkSelected.has(id));
+}
+
+function cleanOldConversations() {
+  const beforeDate = yesterdayDate();
+  const confirmed = window.confirm(
+    `删除「${beforeDate}」之前创建的所有会话吗？\n\n` +
+    "只会删除工作台里的会话和消息，不会删除客户手机上的聊天记录。\n" +
+    "删除后无法恢复。"
+  );
+  if (!confirmed) return;
+  bulkDelete({ beforeDate });
+}
+
+function deleteBulkSelected() {
+  const ids = [...state.bulkSelected];
+  if (!ids.length) return;
+  const confirmed = window.confirm(
+    `确定删除选中的 ${ids.length} 个会话吗？\n\n删除后无法恢复。`
+  );
+  if (!confirmed) return;
+  bulkDelete({ ids });
+}
+
+async function bulkDelete(payload) {
+  const button = $("#bulkSelectDelete");
+  const cleanBtn = $("#cleanOldBtn");
+  button.disabled = true;
+  cleanBtn.disabled = true;
+  try {
+    const data = await api("/api/conversations/bulk-delete", { method: "POST", body: payload });
+    // 服务端已逐条广播 conversation.removed，前端会实时移除；再拉一次列表兜底
+    if (state.bulkSelect) exitBulkSelect();
+    await loadConversations({ silent: true });
+    if (state.activeId && !state.conversations.some(item => item.id === state.activeId)) {
+      state.threadToken += 1;
+      forgetThread(state.activeId);
+      state.activeId = null;
+      state.active = null;
+      state.messages = [];
+      document.body.classList.remove("mobile-chat-open");
+      renderChatHeader();
+      renderMessages();
+    }
+    showToast(`已删除 ${data.deleted} 个会话`, "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
+    cleanBtn.disabled = false;
   }
 }
 
@@ -8191,6 +8321,12 @@ function bindEvents() {
   });
 
   $("#deleteConversationBtn").addEventListener("click", deleteActiveConversation);
+
+  // 组长工作台聊天栏：一键清理昨日之前的会话 + 勾选批量删除
+  $("#toggleSelectBtn").addEventListener("click", toggleBulkSelect);
+  $("#cleanOldBtn").addEventListener("click", cleanOldConversations);
+  $("#bulkSelectCancel").addEventListener("click", exitBulkSelect);
+  $("#bulkSelectDelete").addEventListener("click", deleteBulkSelected);
   $("#customerClose").addEventListener("click", () => { $("#customerPanel").hidden = true; });
   $("#tagForm").addEventListener("submit", event => {
     event.preventDefault();

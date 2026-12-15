@@ -64,6 +64,7 @@ const {
   listMessages,
   getMessageById,
   softDeleteMessage,
+  deleteConversationsBulk,
   listCannedReplies,
   getCannedReplyById,
   getStats,
@@ -2162,6 +2163,36 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       conversation: summary
     });
     res.json({ ok: true, conversation: summary });
+  });
+
+  // 批量删除：组长删本组，超管删全站。两种模式二选一：
+  // ① body.ids 勾选指定会话；② body.beforeDate 一键清理"这一批之前"（created_at 早于当天 0 点）。
+  app.post("/api/conversations/bulk-delete", requireAdmin, (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const beforeDate = typeof req.body?.beforeDate === "string" ? req.body.beforeDate.trim() : "";
+    if (!ids.length && !beforeDate) {
+      return jsonError(res, 400, "请选择要删除的会话，或指定日期");
+    }
+    const groupId = scopedGroupId(req.user);
+    const { deleted } = deleteConversationsBulk(db, {
+      groupId,
+      ids: ids.length ? ids : undefined,
+      beforeDate: beforeDate || undefined
+    });
+    for (const conversation of deleted) {
+      audit(db, req.user.id, "conversation.deleted", "conversation", conversation.id, JSON.stringify({
+        title: conversation.title,
+        channel: conversation.channel,
+        chatId: conversation.telegram_chat_id,
+        bulk: true
+      }));
+      broadcaster?.broadcast({
+        type: "conversation.removed",
+        conversationId: conversation.id,
+        conversation: toConversationSummary(conversation)
+      });
+    }
+    res.json({ ok: true, deleted: deleted.length });
   });
 
   app.get("/api/conversations/:id/ai-suggestion", requireAuth, (req, res) => {
