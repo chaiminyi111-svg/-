@@ -19,6 +19,13 @@ const config = {
   appDir: process.env.APP_DIR || "/opt/-/telegram-inbox",
   unit: process.env.APP_UNIT || "telegram-inbox",
   healthUrl: process.env.APP_HEALTH_URL || "http://127.0.0.1:3000/api/health",
+  agentPython: process.env.AGENT_PYTHON || "/opt/-/agent/venv/bin/python",
+  agentRunner: process.env.AGENT_RUNNER || "/opt/-/agent/run.py",
+  agentEnvFile: process.env.AGENT_ENV_FILE || "/opt/-/agent/agent.env",
+  agentWorkspace: process.env.AGENT_WORKSPACE || "/opt/-/agent/app",
+  agentRunsDir: process.env.AGENT_RUNS_DIR || "/opt/-/agent/runs",
+  backupDir: process.env.BACKUP_DIR || "/opt/-/backups",
+  askTimeoutMs: Number(process.env.AGENT_TIMEOUT_MS || 20 * 60 * 1000),
   openhands: {
     key: process.env.OPENHANDS_API_KEY || "",
     base: (process.env.OPENHANDS_BASE_URL || "https://app.all-hands.dev").replace(/\/+$/, ""),
@@ -32,8 +39,9 @@ const HELP = [
   "/status 服务、机器、渠道状态",
   "/logs [行数] 最近日志，默认 30 行",
   "/stats 今日进人、收发消息",
-  "/ask <任务> 起一个 OpenHands 会话去干活",
-  "/restart <确认码> 重启客服台",
+  "/ask <任务> 让服务器上的 agent 改代码（会跑测试）",
+  "/deploy <确认码> 把 agent 改好的代码部署上线（带备份和回滚）",
+  "/restart <确认码> 只重启，不动代码",
   "/id 看自己的 Telegram id",
   "",
   "直接发一句话就等于 /ask"
@@ -105,6 +113,7 @@ async function sh(command, args = [], timeout = 20000) {
   } catch (error) {
     return {
       ok: false,
+      killed: error.killed === true || error.signal != null,
       out: String(error.stdout || "").trim(),
       err: String(error.stderr || error.message || "").trim()
     };
@@ -218,54 +227,109 @@ async function cmdRestart(args) {
   ].join("\n");
 }
 
+function agentConfigured() {
+  try {
+    return /^LLM_MODEL=.+\S/m.test(fs.readFileSync(config.agentEnvFile, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 async function cmdAsk(text) {
   const task = String(text || "").trim();
   if (!task) return "用法：/ask 给统计页的导出按钮加个日期范围";
-  if (!config.openhands.key) {
-    return "还没配 OPENHANDS_API_KEY，/ask 暂时用不了。先试试 /status、/logs、/stats。";
+  if (!agentConfigured()) {
+    return `本机 agent 还没配模型：把 LLM_MODEL / LLM_API_KEY 写进 ${config.agentEnvFile} 再试。`;
   }
-  if (!config.openhands.repo) {
-    return "还没配 OPENHANDS_REPO，/ask 不知道去哪个仓库干活。";
-  }
-  const prompt = [
-    task,
-    "",
-    "（这条指令来自 Telegram，作者是系统管理员。做完用中文简要总结：改了哪些文件、测试结果；需要上线的话说明要部署什么。）"
-  ].join("\n");
 
-  const res = await fetch(`${config.openhands.base}/api/v1/app-conversations`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${config.openhands.key}`,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({
-      initial_message: { content: [{ type: "text", text: prompt }] },
-      selected_repository: config.openhands.repo,
-      selected_branch: config.openhands.branch
-    })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) return `起会话失败（${res.status}）：${data.detail || data.message || "未知错误"}`;
-
-  let conversationId = data.app_conversation_id || "";
-  const startTaskId = data.id;
-  for (let i = 0; !conversationId && startTaskId && i < 20; i += 1) {
-    await sleep(3000);
-    const status = await fetch(`${config.openhands.base}/api/v1/app-conversations/start-tasks?ids=${startTaskId}`, {
-      headers: { authorization: `Bearer ${config.openhands.key}` }
-    }).then(r => r.json()).catch(() => ({}));
-    const item = (status.items || [])[0];
-    if (item?.app_conversation_id) conversationId = item.app_conversation_id;
-    if (item?.status === "ERROR") return `起会话失败：${item.detail || "启动任务出错"}`;
+  const taskFile = path.join("/tmp", `tb-task-${Date.now()}.txt`);
+  fs.writeFileSync(taskFile, task, { mode: 0o644 });
+  try {
+    const result = await sh(
+      "sudo",
+      ["-n", "-u", "agent", config.agentPython, config.agentRunner, "--task-file", taskFile],
+      config.askTimeoutMs
+    );
+    if (result.ok) return result.out || "(agent 没有输出)";
+    if (result.killed) {
+      return `跑了 ${Math.round(config.askTimeoutMs / 60000)} 分钟还没结束，已掐掉。日志在 ${config.agentRunsDir}。`;
+    }
+    return `跑挂了：\n${(result.err || result.out || "没有输出").slice(-3000)}`;
+  } finally {
+    try {
+      fs.unlinkSync(taskFile);
+    } catch {
+      /* 临时文件删不掉不影响结果 */
+    }
   }
-  if (!conversationId) return "会话已提交，但还没拿到 id，稍后到 OpenHands 里看。";
-  return [
-    "已经在干活了",
-    `${config.openhands.base}/canvas/conversations/${conversationId}`,
-    "",
-    "它跑在独立沙箱里，改完会给你总结；上线还是走我这边部署。"
-  ].join("\n");
+}
+
+async function cmdDeploy(args) {
+  if (!config.opsCode) return "没配确认码（BRIDGE_OPS_CODE），部署被禁用。";
+  if (String(args[0] || "") !== config.opsCode) return "部署需要确认码：/deploy <6 位码>";
+
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const backup = path.join(config.backupDir, `deploy-${stamp}`);
+  const steps = [];
+
+  async function rollback(reason) {
+    await sh("rsync", ["-a", `${backup}/src/`, `${config.appDir}/src/`], 60000);
+    await sh("rsync", ["-a", `${backup}/public/`, `${config.appDir}/public/`], 60000);
+    await sh("cp", ["-a", `${backup}/server.js`, `${config.appDir}/server.js`]);
+    await sh("cp", ["-a", `${backup}/package.json`, `${config.appDir}/package.json`]);
+    await sh("sudo", ["-n", "/usr/bin/systemctl", "restart", config.unit], 60000);
+    await sleep(5000);
+    const health = await fetch(config.healthUrl, { signal: AbortSignal.timeout(5000) })
+      .then(r => r.json())
+      .catch(() => null);
+    return `${reason}
+
+已回滚到部署前（${backup}）
+服务：${health?.ok ? "正常" : "还没起来，看 /logs"}`;
+  }
+
+  await sh("mkdir", ["-p", backup]);
+  const copied = await sh(
+    "cp",
+    ["-a", ...["src", "public", "server.js", "package.json"].map(name => path.join(config.appDir, name)), backup],
+    120000
+  );
+  if (!copied.ok) return `备份失败，没敢动生产：${copied.err || copied.out}`;
+  steps.push(`备份 ${backup}`);
+
+  const syncs = [
+    ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/src/`, `${config.appDir}/src/`],
+    ["-a", "--delete", "--exclude", "downloads", `${config.agentWorkspace}/public/`, `${config.appDir}/public/`],
+    ["-a", `${config.agentWorkspace}/server.js`, `${config.appDir}/server.js`],
+    ["-a", `${config.agentWorkspace}/package.json`, `${config.appDir}/package.json`]
+  ];
+  for (const argv of syncs) {
+    const result = await sh("rsync", argv, 120000);
+    if (!result.ok) return rollback(`同步失败：${result.err || result.out}`);
+  }
+  steps.push("代码已同步");
+
+  const lockSame = await sh("cmp", [
+    "-s",
+    `${config.agentWorkspace}/package-lock.json`,
+    `${config.appDir}/package-lock.json`
+  ]);
+  if (!lockSame.ok) {
+    const install = await sh("/usr/bin/npm", ["ci", "--no-audit", "--no-fund"], 300000);
+    if (!install.ok) return rollback(`依赖安装失败：${(install.err || install.out).slice(-800)}`);
+    await sh("cp", ["-a", `${config.agentWorkspace}/package-lock.json`, `${config.appDir}/package-lock.json`]);
+    steps.push("依赖已重装");
+  }
+
+  const restart = await sh("sudo", ["-n", "/usr/bin/systemctl", "restart", config.unit], 60000);
+  if (!restart.ok) return rollback(`重启失败：${restart.err || restart.out}`);
+  await sleep(5000);
+  const health = await fetch(config.healthUrl, { signal: AbortSignal.timeout(5000) })
+    .then(r => r.json())
+    .catch(() => null);
+  if (!health?.ok) return rollback("重启后健康检查没通过");
+  steps.push(`健康检查正常（版本 ${health.version}）`);
+  return ["已部署", ...steps].join("\n");
 }
 
 async function handleUpdate(update) {
@@ -313,6 +377,9 @@ async function handleUpdate(update) {
       return;
     case "/ask":
       await send(chatId, await cmdAsk(rest));
+      return;
+    case "/deploy":
+      await send(chatId, await cmdDeploy(args));
       return;
     case "/restart":
       await send(chatId, await cmdRestart(args));
@@ -363,10 +430,26 @@ async function selfTest() {
   console.log(await cmdRestart([]));
   console.log("=== /ask（空）===");
   console.log(await cmdAsk(""));
+  console.log("=== /ask 模型是否配好 ===");
+  console.log(agentConfigured() ? "已配置" : "未配置");
+  console.log("=== /deploy（不给码）===");
+  console.log(await cmdDeploy([]));
 }
 
-if (process.argv.includes("--selftest")) {
+const argv = process.argv.slice(2);
+
+if (argv.includes("--selftest")) {
   selfTest().catch(error => {
+    console.error(error);
+    process.exit(1);
+  });
+} else if (argv[0] === "--deploy") {
+  cmdDeploy(argv.slice(1)).then(text => console.log(text)).catch(error => {
+    console.error(error);
+    process.exit(1);
+  });
+} else if (argv[0] === "--ask") {
+  cmdAsk(argv.slice(1).join(" ")).then(text => console.log(text)).catch(error => {
     console.error(error);
     process.exit(1);
   });

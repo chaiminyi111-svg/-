@@ -714,3 +714,12 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - `/restart` 靠 `/etc/sudoers.d/telegram-bridge` 只放行 `systemctl restart telegram-inbox` 一条；读日志靠把 `inbox` 加进 `systemd-journal` 组。
 - `/ask` 需要 `/etc/telegram-bridge.env` 里的 `OPENHANDS_API_KEY`（未配置时只回提示，不会报错）。
 - 自检：`sudo -u inbox node /opt/-/telegram-bridge/bridge.js --selftest`，不需要 bot token 就能验证各指令输出。
+
+### 本机 agent 与部署（Plan B）
+
+- `/opt/-/agent/`：`venv`（openhands-sdk 1.71.1 + openhands-tools）、`app/`（生产快照的 git 仓库，baseline 提交，无远端）、`agent.env`（模型配置，640 agent:agent）、`runs/`（每次任务的日志）。
+- 权限：agent 用户**读不到** `/opt/-/telegram-inbox/data`（700）和 `.env`（600）；桥接（inbox）通过 `/etc/sudoers.d/telegram-agent` 只能以 agent 身份执行 `run.py`，没有 root。
+- `/ask` = `sudo -u agent venv/bin/python /opt/-/agent/run.py --task-file ...`，20 分钟超时；`--check` 验模型连通性+工具调用，`--dry-run` 只装载 SDK 不请求模型。
+- `/deploy <确认码>`：先 `cp -a` 备份 `src public server.js package.json` 到 `/opt/-/backups/deploy-<时间戳>`，再 rsync 工作区到生产（`public/` 排除 `downloads`），`package-lock.json` 变了才 `npm ci`，最后重启 + 健康检查，失败自动回滚。
+- `run.py` 里 `os.chdir("/opt/-/agent")` 必须在导入 SDK 之前：SDK 的 pydantic settings 会读当前目录的 `.env`，在生产目录下会因权限不足炸掉。
+- 模型要求：**必须支持 function calling**。实测 Pollinations 免费端点（`text.pollinations.ai/openai`）带 `tools` 会直接报 `Invalid model or alias`，agent 跑不起来；它还有「每网络 45 秒一次」的免费限流。

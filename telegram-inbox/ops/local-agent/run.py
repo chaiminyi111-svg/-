@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""本机 agent：在服务器上直接改代码、跑测试，把总结打到 stdout。
+
+模型配置读 /opt/-/agent/agent.env（LLM_MODEL / LLM_API_KEY / LLM_BASE_URL）。
+--check 只做一次模型连通性和工具调用自检，不启动 agent。
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ENV_FILE = Path(os.environ.get("AGENT_ENV_FILE", "/opt/-/agent/agent.env"))
+RUNS_DIR = Path(os.environ.get("AGENT_RUNS_DIR", "/opt/-/agent/runs"))
+WORKSPACE = os.environ.get("AGENT_WORKSPACE", "/opt/-/agent/app")
+
+PROJECT_CONTEXT = """你在 ailis 客服台的代码仓库里干活。
+
+环境事实：
+- 代码在 {workspace}，是 git 仓库（有一个 baseline 提交），没有远端，不要 git push。
+- 技术栈：Node 24 + Express + node:sqlite（DatabaseSync），前端是原生 JS（public/app.js）。
+- 测试命令：npm test（node --test）。改完必须跑相关测试，全绿才算完成。
+- AGENTS.md 里有项目结构和历史决策，动手前先读相关章节。
+- data/、.env、node_modules 你读不到也不需要动；数据库在 /opt/-/telegram-inbox/data/inbox.db，属于生产数据，只读都不碰。
+- 不要重启或部署生产服务（那是 /deploy 的活），你只负责把代码改对、测通。
+
+工作方式：
+- 先看清楚再改，改动尽量小，别顺手重构无关代码。
+- 中文注释，风格跟现有代码保持一致。
+- 完成后用中文给一段总结：改了哪些文件、为什么这么改、测试跑没跑过、要不要部署。
+"""
+
+
+def load_env(path: Path) -> dict:
+    data = {}
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            data[key.strip()] = value.strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+    return data
+
+
+def resolve_config() -> dict:
+    merged = {**load_env(ENV_FILE), **{k: v for k, v in os.environ.items() if k.startswith("LLM_")}}
+    return {
+        "model": merged.get("LLM_MODEL", "").strip(),
+        "api_key": merged.get("LLM_API_KEY", "").strip(),
+        "base_url": merged.get("LLM_BASE_URL", "").strip() or None,
+    }
+
+
+def check(config: dict) -> int:
+    from litellm import completion
+
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "run_shell",
+            "description": "执行一条 shell 命令",
+            "parameters": {
+                "type": "object",
+                "properties": {"cmd": {"type": "string"}},
+                "required": ["cmd"],
+            },
+        },
+    }]
+    started = time.time()
+    try:
+        response = completion(
+            model=config["model"],
+            api_key=config["api_key"] or None,
+            base_url=config["base_url"],
+            messages=[{"role": "user", "content": "请调用 run_shell 工具执行 ls"}],
+            tools=tools,
+            timeout=90,
+        )
+    except Exception as error:  # noqa: BLE001 - 自检要原样报错
+        print(f"模型调用失败：{type(error).__name__}: {error}")
+        return 2
+
+    message = response.choices[0].message
+    calls = [call.function.name for call in (getattr(message, "tool_calls", None) or [])]
+    print(f"模型：{config['model']}  base_url：{config['base_url'] or '默认'}  耗时：{time.time() - started:.1f}s")
+    print(f"回复：{(message.content or '')[:200]}")
+    print(f"tool_calls：{calls or '无'}")
+    if not calls:
+        print("⚠️ 模型没返回工具调用，agent 循环大概率跑不起来（多半是不支持 function calling）")
+        return 3
+    print("✅ 模型支持工具调用，可以跑 agent")
+    return 0
+
+
+def summarize(conversation) -> tuple[str, int]:
+    events = getattr(getattr(conversation, "state", None), "events", None) or []
+    texts, tool_calls = [], 0
+    for event in events:
+        source = getattr(event, "source", "")
+        if getattr(event, "tool_name", None):
+            tool_calls += 1
+        if source != "assistant":
+            continue
+        message = getattr(event, "llm_message", None)
+        for part in getattr(message, "content", None) or []:
+            text = getattr(part, "text", None)
+            if text:
+                texts.append(text)
+    return (texts[-1] if texts else "(没拿到总结)"), tool_calls
+
+
+def dry_run(config: dict, workspace: str) -> int:
+    """只构造 agent，不发模型请求，用来验证 SDK 接口和工具装载。"""
+    from openhands.sdk import LLM, Agent, Conversation, Tool
+    from openhands.tools.file_editor import FileEditorTool
+    from openhands.tools.task_tracker import TaskTrackerTool
+    from openhands.tools.terminal import TerminalTool
+
+    llm = LLM(model=config["model"], api_key=config["api_key"] or None, base_url=config["base_url"])
+    agent = Agent(
+        llm=llm,
+        tools=[
+            Tool(name=TerminalTool.name),
+            Tool(name=FileEditorTool.name),
+            Tool(name=TaskTrackerTool.name),
+        ],
+    )
+    conversation = Conversation(agent=agent, workspace=workspace)
+    print(f"模型：{config['model']}")
+    print(f"工作区：{workspace}")
+    print(f"工具：{[tool.name for tool in agent.tools]}")
+    print(f"会话对象：{type(conversation).__name__}")
+    print("✅ SDK 装载正常（没有调用模型）")
+    return 0
+
+
+def run_agent(config: dict, task: str, workspace: str) -> int:
+    from openhands.sdk import LLM, Agent, Conversation, Tool
+    from openhands.tools.file_editor import FileEditorTool
+    from openhands.tools.task_tracker import TaskTrackerTool
+    from openhands.tools.terminal import TerminalTool
+
+    prompt = f"{PROJECT_CONTEXT.format(workspace=workspace)}\n\n任务：\n{task}"
+
+    llm = LLM(model=config["model"], api_key=config["api_key"] or None, base_url=config["base_url"])
+    agent = Agent(
+        llm=llm,
+        tools=[
+            Tool(name=TerminalTool.name),
+            Tool(name=FileEditorTool.name),
+            Tool(name=TaskTrackerTool.name),
+        ],
+    )
+    conversation = Conversation(agent=agent, workspace=workspace)
+    started = time.time()
+    conversation.send_message(prompt)
+    conversation.run()
+
+    summary, tool_calls = summarize(conversation)
+    elapsed = time.time() - started
+
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = RUNS_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}.json"
+    metrics = getattr(getattr(conversation, "state", None), "stats", None)
+    try:
+        log_path.write_text(json.dumps({
+            "task": task,
+            "summary": summary,
+            "tool_calls": tool_calls,
+            "seconds": round(elapsed, 1),
+            "model": config["model"],
+            "metrics": str(metrics),
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - 日志写不进去不影响主流程
+        pass
+
+    print(f"{summary}\n\n—— {tool_calls} 次工具调用 · {elapsed / 60:.1f} 分钟 · 日志 {log_path.name}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task")
+    parser.add_argument("--task-file")
+    parser.add_argument("--workspace", default=WORKSPACE)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    # SDK 的 pydantic settings 会读当前目录下的 .env，切到干净目录再导入
+    os.chdir(os.environ.get("AGENT_CWD", "/opt/-/agent"))
+
+    config = resolve_config()
+    if not config["model"]:
+        print(f"没配 LLM_MODEL，先写 {ENV_FILE}")
+        return 1
+    if args.check:
+        return check(config)
+    if args.dry_run:
+        return dry_run(config, args.workspace)
+
+    if args.task_file:
+        task = Path(args.task_file).read_text(encoding="utf-8")
+    elif args.task:
+        task = args.task
+    else:
+        task = sys.stdin.read()
+    if not task.strip():
+        print("任务是空的")
+        return 1
+
+    return run_agent(config, task.strip(), args.workspace)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
