@@ -282,6 +282,17 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(row);
   }
 
+  // FB 抓不到昵称时，组长可以自己把号改成一个认得出来的名字
+  function rename(user, id, label) {
+    const row = rowById(id);
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
+    const next = String(label || "").trim().slice(0, 60);
+    if (!next) throw new AccountError("名字不能为空", "INVALID_INPUT");
+    db.prepare("UPDATE channel_accounts SET label = ?, updated_at = ? WHERE id = ?").run(next, nowIso(), id);
+    return serialize(rowById(id));
+  }
+
   function setGroup(user, id, groupId) {
     const row = rowById(id);
     if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
@@ -716,6 +727,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     list,
     listForGroup,
     setGroup,
+    rename,
     setProxy,
     testProxy,
     checkProxyEgress,

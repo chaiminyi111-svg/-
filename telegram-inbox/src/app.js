@@ -1992,6 +1992,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         audit(db, req.user.id, "account.proxy", "channel_account", id, account.proxy?.configured ? "set" : "cleared");
         return res.json({ account });
       }
+      if (typeof req.body?.label === "string") {
+        const renamed = await accounts.rename(req.user, id, req.body.label);
+        audit(db, req.user.id, "account.rename", "channel_account", id, renamed.label);
+        return res.json({ account: renamed });
+      }
       const account = await accounts.setGroup(req.user, id, req.body?.groupId);
       audit(db, req.user.id, "account.group", "channel_account", id, String(account.groupId || ""));
       res.json({ account });

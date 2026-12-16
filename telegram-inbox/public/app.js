@@ -8512,6 +8512,24 @@ function accountStatusLabel(account) {
 // 两步验证密码输入框会被轮询重渲染冲掉，先记住用户已经敲进去的内容
 const pendingAccountPasswords = new Map();
 
+async function renameAccount(account) {
+  const current = account.displayName || account.label || "";
+  const next = window.prompt("这个号叫什么？（大屏、会话列表都会显示这个名字）", current);
+  if (next === null) return;
+  const label = next.trim();
+  if (!label) {
+    showToast("名字不能为空", "error");
+    return;
+  }
+  try {
+    await api(`/api/accounts/${account.id}`, { method: "PATCH", body: { label } });
+    showToast("已改名", "success");
+    await loadAdminChannels();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
 // 卡上显示的可复制身份：优先主页链接，其次 @用户名 / 手机号
 function accountHandleText(account) {
   const me = account.status?.me || {};
@@ -8658,6 +8676,13 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       openAccountQr(account.id, account.displayName || account.label || "", account.status?.me?.username || "")
     );
     actions.appendChild(qrAction);
+    const renameAction = document.createElement("button");
+    renameAction.type = "button";
+    renameAction.className = "mini-button";
+    renameAction.textContent = "改名";
+    renameAction.title = "抓不到平台昵称时，自己起个认得出来的名字";
+    renameAction.addEventListener("click", () => renameAccount(account));
+    actions.appendChild(renameAction);
     const addAction = (label, action, danger = false) => {
       const button = document.createElement("button");
       button.className = "mini-button" + (danger ? " danger" : "");

@@ -913,3 +913,31 @@ test("看门狗查出口：代理连不上时静默跳过，不抛错", async t 
   const changed = await accounts.checkProxyEgress();
   assert.deepEqual(changed, [], "代理不通不该产生告警，也不该让看门狗崩");
 });
+
+test("抓不到昵称的号可以自己改名，别组的号改不动", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  // facebook 渠道没在测试配置里开启，直接建行，只测改名
+  const now = nowIso();
+  const fbId = Number(ctx.db.prepare(
+    `INSERT INTO channel_accounts (channel, owner_id, label, session_path, group_id, created_at, updated_at)
+     VALUES ('facebook', ?, 'Facebook 账号', ?, ?, ?, ?)`
+  ).run(ctx.leader.id, "fb-session", ctx.groupId, now, now).lastInsertRowid);
+  const fb = { id: fbId };
+  const renamed = await accounts.rename(ctx.leader, fb.id, "  Emily Carter  ");
+  assert.equal(renamed.label, "Emily Carter", "改名去掉首尾空格");
+  assert.equal(
+    ctx.db.prepare("SELECT label FROM channel_accounts WHERE id = ?").get(fb.id).label,
+    "Emily Carter"
+  );
+
+  assert.throws(() => accounts.rename(ctx.leader, fb.id, "   "), /名字不能为空/);
+
+  const outsider = { id: 999, role: "admin", groupId: 12345 };
+  assert.throws(() => accounts.rename(outsider, fb.id, "抢号"), /分组|权限/);
+});
