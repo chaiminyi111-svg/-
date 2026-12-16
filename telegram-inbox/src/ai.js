@@ -78,6 +78,21 @@ function isAfterHours(settings, date = new Date()) {
   return !working;
 }
 
+// 免费公共接口（Pollinations 这类）不接受 system 角色，带了会被路由到不存在的模型直接 400，
+// 所以把系统提示并进第一条用户消息里
+function mergeSystemMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const system = list
+    .filter(item => item?.role === "system")
+    .map(item => String(item.content || ""))
+    .filter(Boolean)
+    .join("\n\n");
+  const rest = list.filter(item => item?.role !== "system");
+  if (!system) return list;
+  if (!rest.length) return [{ role: "user", content: system }];
+  return [{ ...rest[0], content: `${system}\n\n${rest[0].content}` }, ...rest.slice(1)];
+}
+
 function completionUrl(baseUrl) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   return /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
@@ -367,7 +382,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
           headers,
           body: JSON.stringify({
             model,
-            messages,
+            messages: publicEndpoint ? mergeSystemMessages(messages) : messages,
             temperature: options.temperature ?? temperature,
             max_tokens: options.maxTokens ?? 600
           }),
@@ -403,7 +418,13 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
           return send(attempt + 1);
         }
         if (response.status === 402 || response.status === 429) {
-          throw new AIError("免费 AI 接口限流，请稍后再试，或改用本地 Ollama", "AI_RATE_LIMIT");
+          const wait = String(data?.error?.message || "").match(/retry after\s*(\d+)\s*s/i);
+          throw new AIError(
+            wait
+              ? `免费 AI 接口限流，约 ${wait[1]} 秒后再试，或改用本地 Ollama`
+              : "免费 AI 接口限流，请稍后再试，或改用本地 Ollama",
+            "AI_RATE_LIMIT"
+          );
         }
         throw new AIError(`AI 接口请求失败（HTTP ${response.status}）`, "AI_HTTP");
       }
@@ -719,6 +740,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
 
 module.exports = {
   AIError,
+  mergeSystemMessages,
   AI_MODES,
   DEFAULT_SYSTEM_PROMPT,
   createAIService,
