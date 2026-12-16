@@ -751,6 +751,7 @@ async function loadConversations(options = {}) {
     const data = await api(`/api/conversations?${params.toString()}`);
     state.conversations = data.items;
     state.counts = data.counts || {};
+    state.slaMinutes = Number(data.slaMinutes || 0);
     renderConversationList();
     renderCounts();
     scheduleSidebarStats();
@@ -779,6 +780,18 @@ async function loadConversations(options = {}) {
 }
 
 function renderCounts() {
+  const counts = state.counts || {};
+  if ($("#filterUnread")) $("#filterUnread").textContent = counts.unread ?? 0;
+  if ($("#filterPending")) $("#filterPending").textContent = counts.unanswered ?? 0;
+  if ($("#filterTimeout")) $("#filterTimeout").textContent = counts.overdue ?? 0;
+  document.querySelectorAll(".quick-filters .quick-filter").forEach(button => {
+    const value = button.dataset.filter === "unread" ? counts.unread
+      : button.dataset.filter === "pending" ? counts.unanswered
+        : button.dataset.filter === "timeout" ? counts.overdue
+          : 0;
+    button.classList.toggle("hot", Number(value || 0) > 0);
+  });
+
   $("#countMine").textContent = state.counts.mine ?? 0;
   $("#countUnassigned").textContent = state.counts.unassigned ?? 0;
   $("#countAll").textContent = state.counts.all ?? 0;
@@ -1369,9 +1382,82 @@ function pruneConversationCaches(alive) {
   }
 }
 
+const QUICK_FILTER_KEY = "ailis.quickFilter";
+const QUICK_FILTERS = [
+  { key: "all", label: "全部" },
+  { key: "unread", label: "未读" },
+  { key: "pending", label: "待处理" },
+  { key: "timeout", label: "超时" }
+];
+
+function quickFilter() {
+  if (state.quickFilter === undefined) {
+    try {
+      state.quickFilter = localStorage.getItem(QUICK_FILTER_KEY) || "all";
+    } catch {
+      state.quickFilter = "all";
+    }
+    if (!QUICK_FILTERS.some(item => item.key === state.quickFilter)) state.quickFilter = "all";
+  }
+  return state.quickFilter;
+}
+
+function quickFilterLabel() {
+  const found = QUICK_FILTERS.find(item => item.key === quickFilter());
+  return found ? found.label : "全部";
+}
+
+function setQuickFilter(key) {
+  state.quickFilter = key;
+  try {
+    localStorage.setItem(QUICK_FILTER_KEY, key);
+  } catch {}
+  syncQuickFilters();
+  renderConversationList();
+}
+
+function syncQuickFilters() {
+  const current = quickFilter();
+  document.querySelectorAll(".quick-filters .quick-filter").forEach(button => {
+    const active = button.dataset.filter === current;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function conversationIsUnread(conversation) {
+  return Number(conversation.unreadCount || 0) > 0;
+}
+
+function conversationIsPending(conversation) {
+  return conversation.status === "open" && conversation.lastMessageDirection === "in";
+}
+
+// 派了单但超过 SLA 还没人回 —— 最容易丢客户的，单独拎出来
+function conversationIsOverdue(conversation) {
+  const sla = Number(state.slaMinutes || 0);
+  if (!sla || !conversation.assignedAt || conversation.firstResponseAt) return false;
+  return Date.now() - new Date(conversation.assignedAt).getTime() > sla * 60000;
+}
+
+function visibleConversations() {
+  const items = state.conversations || [];
+  switch (quickFilter()) {
+    case "unread":
+      return items.filter(conversationIsUnread);
+    case "pending":
+      return items.filter(conversationIsPending);
+    case "timeout":
+      return items.filter(conversationIsOverdue);
+    default:
+      return items;
+  }
+}
+
 function renderConversationListNow() {
   const list = $("#conversationList");
   const alive = new Set();
+  const items = visibleConversations();
 
   if (!state.conversations.length) {
     list.replaceChildren();
@@ -1389,15 +1475,25 @@ function renderConversationListNow() {
     return;
   }
 
+  if (!items.length) {
+    list.replaceChildren();
+    conversationNodeCache.clear();
+    teamSectionCache.clear();
+    $("#listEmpty").hidden = false;
+    $("#listEmptyText").textContent = `没有符合「${quickFilterLabel()}」的会话，点上面的「全部」看所有会话。`;
+    updateDocumentTitle();
+    return;
+  }
+
   $("#listEmpty").hidden = true;
 
-  const itemNodes = items => items.map(conversation => {
+  const itemNodes = rows => rows.map(conversation => {
     alive.add(String(conversation.id));
     return conversationItemNode(conversation);
   });
 
   const teams = new Map();
-  for (const conversation of state.conversations) {
+  for (const conversation of items) {
     const team = conversationTeam(conversation);
     if (!teams.has(team.key)) teams.set(team.key, { ...team, items: [] });
     teams.get(team.key).items.push(conversation);
@@ -1406,7 +1502,7 @@ function renderConversationListNow() {
 
   if (isAdminUser() && dayGroupingOn()) {
     const days = new Map();
-    for (const conversation of state.conversations) {
+    for (const conversation of items) {
       const day = conversationDay(conversation);
       if (!days.has(day.key)) days.set(day.key, { ...day, items: [] });
       days.get(day.key).items.push(conversation);
@@ -1452,7 +1548,7 @@ function renderConversationListNow() {
     return;
   }
 
-  syncChildren(list, itemNodes(state.conversations));
+  syncChildren(list, itemNodes(items));
   pruneConversationCaches(alive);
   updateConversationSelection();
   updateDocumentTitle();
@@ -8501,6 +8597,10 @@ function bindEvents() {
   $("#deleteConversationBtn").addEventListener("click", deleteActiveConversation);
 
   // 组长工作台聊天栏：一键清理昨日之前的会话 + 勾选批量删除
+  document.querySelectorAll(".quick-filters .quick-filter").forEach(button => {
+    button.addEventListener("click", () => setQuickFilter(button.dataset.filter));
+  });
+  syncQuickFilters();
   $("#dayGroupBtn")?.addEventListener("click", toggleDayGrouping);
   syncDayGroupButton();
   $("#toggleSelectBtn").addEventListener("click", toggleBulkSelect);

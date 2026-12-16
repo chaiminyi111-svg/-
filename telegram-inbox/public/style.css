@@ -1065,6 +1065,46 @@ textarea {
 }
 .bulk-btn.active { box-shadow: inset 0 0 0 1px var(--ui-accent); }
 
+/* 会话快速筛选：未读 / 待处理 / 超时 */
+.quick-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 16px 10px;
+  flex-wrap: wrap;
+}
+.quick-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.quick-filter:hover { background: var(--ui-soft-2, rgba(0, 0, 0, .06)); }
+.quick-filter span {
+  min-width: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 9px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.quick-filter.active {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.quick-filter.hot span { background: #ffd9d9; color: #c0392b; }
+
 .conversation-list {
   flex: 1 1 auto;
   min-height: 0;

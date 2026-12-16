@@ -189,6 +189,13 @@
           <button class="scope-tab active" type="button" data-scope="all">全部 <span id="countAll">0</span></button>
         </div>
 
+        <div class="quick-filters" role="group" aria-label="快速筛选">
+          <button class="quick-filter active" type="button" data-filter="all">全部</button>
+          <button class="quick-filter" type="button" data-filter="unread">未读 <span id="filterUnread">0</span></button>
+          <button class="quick-filter" type="button" data-filter="pending">待处理 <span id="filterPending">0</span></button>
+          <button class="quick-filter" type="button" data-filter="timeout">超时 <span id="filterTimeout">0</span></button>
+        </div>
+
         <div id="bulkAssignBar" class="bulk-assign-bar" hidden>
           <button id="bulkAssignBtn" class="bulk-assign-btn" type="button">一键派单 <span id="bulkAssignCount">0</span></button>
           <span id="bulkAssignLoads" class="bulk-assign-loads"></span>
