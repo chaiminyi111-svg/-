@@ -1589,6 +1589,24 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(bareRow.username, "facebook.com/profile.php?id=61594910314508", "没昵称就给可复制的主页地址");
     assert.equal(bareRow.promoteUrl, "https://www.facebook.com/profile.php?id=61594910314508");
 
+    // 每个号一条落地页：地址不可猜、重复拿不变、客户打开能看到二维码和加好友链接
+    assert.match(bareRow.landingUrl, /\/a\/[0-9a-f]{10}$/, "统计员要拿到落地页地址");
+    const landingPath = bareRow.landingUrl.replace(/^https?:\/\/[^/]+/, "");
+    const landingPage = await fetch(base + landingPath);
+    assert.equal(landingPage.status, 200);
+    const landingHtml = await landingPage.text();
+    assert.match(landingHtml, /profile\.php\?id=61594910314508/, "落地页里要有加好友链接");
+    assert.match(landingHtml, /data:image\/png;base64,/, "落地页里要有二维码");
+
+    const landingAgain = await apiRequest(base, `/api/accounts/${fbBare.lastInsertRowid}/landing`, { cookie: viewerCookie });
+    assert.equal(landingAgain.response.status, 200);
+    assert.equal(landingAgain.data.url, bareRow.landingUrl, "同一个号每次拿到同一条落地页");
+    assert.equal(
+      (await fetch(base + "/a/0000000000")).status,
+      404,
+      "猜不到别的号的落地页"
+    );
+
     db.prepare("DELETE FROM channel_accounts WHERE id IN (?, ?, ?)")
       .run(inserted.lastInsertRowid, fbInserted.lastInsertRowid, fbBare.lastInsertRowid);
     db.prepare("UPDATE users SET group_id = NULL WHERE id = ?").run(viewerRow.id);

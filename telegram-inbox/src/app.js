@@ -24,6 +24,8 @@ const {
   hashPassword
 } = require("./auth");
 const { audit, withTransaction } = require("./db");
+const { channelLabel } = require("./accounts");
+const landing = require("./landing");
 const { createOutboundPlaceholder, markOutboundFailed, serializeSend } = require("./outbound");
 
 // 渠道回执超过这个时间就先给前端一个"已发出"，后台补真实 id
@@ -405,6 +407,16 @@ function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
 
 function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
   const site = createSiteService({ db });
+  // 落地页地址按号缓存：屏幕接口每 30 秒调一次，只在第一次生成 slug
+  const landingUrlFor = (req, accountId, target) => {
+    const slug = landing.ensureSlug(db, accountId);
+    if (!slug) return "";
+    if (target) {
+      db.prepare("UPDATE channel_accounts SET landing_target = ? WHERE id = ? AND COALESCE(landing_target, '') <> ?")
+        .run(target, accountId, target);
+    }
+    return landing.landingUrl(requestOrigin(req, config), slug);
+  };
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.trustProxy ? 1 : false);
@@ -1964,6 +1976,59 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   }));
 
+  // 统计员拿到的是落地页地址，不是号本身的链接：客户点开先看二维码，再加好友
+  app.get("/api/accounts/:id/landing", requireAuth, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "账号编号不正确");
+    const visible = req.user.role === "viewer" ? accounts.listForGroup(req.user) : accounts.list(req.user);
+    const account = visible.find(item => Number(item.id) === Number(id));
+    if (!account) return jsonError(res, 404, "账号不存在或不在你的分组里");
+    const target = accountAddTarget(account);
+    if (!target) {
+      return res.status(400).json({
+        error: "这个号还没拿到可用的用户名，先补上再生成落地页",
+        needHandle: true,
+        channel: account.channel,
+        channelLabel: account.channelLabel
+      });
+    }
+    const slug = landing.ensureSlug(db, account.id);
+    db.prepare("UPDATE channel_accounts SET landing_target = ? WHERE id = ?").run(target, account.id);
+    res.json({
+      url: landing.landingUrl(requestOrigin(req, config), slug),
+      slug,
+      target,
+      channel: account.channel,
+      channelLabel: account.channelLabel,
+      label: account.label || "",
+      displayName: account.displayName || "",
+      online: Boolean(account.status?.running)
+    });
+  }));
+
+  // 客户看到的落地页：二维码 + 一键打开对应 App
+  app.get("/a/:slug", asyncRoute(async (req, res) => {
+    const account = landing.findBySlug(db, req.params.slug);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Robots-Tag", "noindex");
+    if (!account) return res.status(404).type("html").send(landing.renderMissingPage());
+    const target = account.landing_target || "";
+    if (!target) return res.status(404).type("html").send(landing.renderMissingPage());
+    let qrDataUrl = "";
+    try {
+      qrDataUrl = await shareCardQrDataUrl(target);
+    } catch {
+      qrDataUrl = "";
+    }
+    res.type("html").send(landing.renderLandingPage({
+      name: account.display_name || account.label || "",
+      channelLabel: channelLabel(account.channel),
+      target,
+      qrDataUrl
+    }));
+  }));
+
   app.post("/api/accounts", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     try {
@@ -2840,6 +2905,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         channel: account.channel,
         channelLabel: account.channelLabel,
         label: account.label || "",
+        landingUrl: promoteUrl ? landingUrlFor(req, account.id, promoteUrl) : "",
         // Facebook 没有 @用户名：有昵称用昵称，没有就把主页地址摆出来，统计员才复制得走
         username: handle || displayName ||
           (account.channel === "facebook"

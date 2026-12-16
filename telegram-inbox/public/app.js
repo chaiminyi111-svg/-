@@ -3843,7 +3843,7 @@ async function loadViewerAccounts() {
   if (!rows.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 8;
+    cell.colSpan = 9;
     cell.className = "stats-empty";
     cell.textContent = data.groupName === "全站"
       ? "你的账号还没加入分组，先让管理员把你加到分组，再来看推广账号。"
@@ -3884,6 +3884,41 @@ async function loadViewerAccounts() {
     channel.textContent = [account.channelLabel, account.groupName].filter(Boolean).join(" · ");
     nameCell.append(name, channel);
 
+    // 落地页：客户点开先看二维码再加好友，统计员直接复制去投广告
+    const landingCell = document.createElement("td");
+    landingCell.className = "landing-cell";
+    if (account.landingUrl) {
+      const short = account.landingUrl.replace(/^https?:\/\//, "");
+      const link = document.createElement("span");
+      link.className = "landing-short";
+      link.textContent = short;
+      link.title = account.landingUrl;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "mini-button";
+      copyBtn.textContent = "复制";
+      copyBtn.title = `复制 ${account.landingUrl}`;
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(account.landingUrl);
+          copyBtn.textContent = "已复制";
+          setTimeout(() => { copyBtn.textContent = "复制"; }, 1500);
+        } catch {
+          showToast("复制失败，请手动选中复制", "error");
+        }
+      });
+      landingCell.append(copyBtn, link);
+      if (!account.online) {
+        landingCell.classList.add("is-idle");
+        landingCell.title = "这个号还没上号，客户点开也加不上";
+      }
+    } else {
+      landingCell.textContent = "—";
+      landingCell.title = "这个号还没拿到可用的用户名";
+    }
+    row.appendChild(nameCell);
+    row.appendChild(landingCell);
+
     const statusCell = document.createElement("td");
     statusCell.textContent = account.online
       ? (account.idle7d ? "在线（7 天没进人）" : "在线")
@@ -3897,7 +3932,6 @@ async function loadViewerAccounts() {
       account.leadsTotal,
       account.duplicateTotal
     ];
-    row.appendChild(nameCell);
     for (const value of values) {
       const cell = document.createElement("td");
       cell.textContent = typeof value === "string" ? value : Number(value || 0).toLocaleString("zh-CN");
@@ -8530,6 +8564,21 @@ function accountStatusLabel(account) {
 // 两步验证密码输入框会被轮询重渲染冲掉，先记住用户已经敲进去的内容
 const pendingAccountPasswords = new Map();
 
+async function copyLandingUrl(account, button) {
+  try {
+    const data = await api(`/api/accounts/${account.id}/landing`);
+    await navigator.clipboard.writeText(data.url);
+    showToast("落地页已复制", "success");
+    if (button) {
+      const original = button.textContent;
+      button.textContent = "已复制";
+      setTimeout(() => { button.textContent = original; }, 1500);
+    }
+  } catch (error) {
+    showToast(error.message || "生成落地页失败", "error");
+  }
+}
+
 async function renameAccount(account) {
   const current = account.displayName || account.label || "";
   const next = window.prompt("这个号叫什么？（大屏、会话列表都会显示这个名字）", current);
@@ -8701,6 +8750,13 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     renameAction.title = "抓不到平台昵称时，自己起个认得出来的名字";
     renameAction.addEventListener("click", () => renameAccount(account));
     actions.appendChild(renameAction);
+    const landingAction = document.createElement("button");
+    landingAction.type = "button";
+    landingAction.className = "mini-button";
+    landingAction.textContent = "落地页";
+    landingAction.title = "复制这个号的落地页地址，客户点开看二维码再加好友";
+    landingAction.addEventListener("click", () => copyLandingUrl(account, landingAction));
+    actions.appendChild(landingAction);
     const addAction = (label, action, danger = false) => {
       const button = document.createElement("button");
       button.className = "mini-button" + (danger ? " danger" : "");
