@@ -351,10 +351,13 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     }
   }
 
+  // 侧栏头像的 aria-label 改版很勤，选不中就退回 c_user cookie + 页面标题，
+  // 至少能拿到主页 id，二维码和「复制账号」才做得出来。
   async function loggedInAs() {
     if (!page) return null;
+    let name = "";
+    let href = "";
     try {
-      // 侧栏头像入口的 href 就是账号主页：/me/、/profile.php?id=… 或 /用户名
       const info = await page.evaluate(selector => {
         const node = document.querySelector(selector);
         if (!node) return null;
@@ -364,23 +367,67 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
           href: anchor?.getAttribute("href") || ""
         };
       }, selectors.accountName);
-      if (!info) return null;
-      const path = String(info.href || "").replace(/^https?:\/\/[^/]+/, "");
-      const idMatch = path.match(/profile\.php\?id=(\d+)/) || path.match(/^\/(\d{5,})\/?$/);
-      const userMatch = path.match(/^\/([A-Za-z0-9.]{3,50})\/?$/);
-      const username = !idMatch && userMatch ? userMatch[1] : "";
-      const id = idMatch ? idMatch[1] : "";
-      return {
-        name: info.name || "",
-        id,
-        username,
-        url: id ? `https://www.facebook.com/profile.php?id=${id}`
-          : username ? `https://www.facebook.com/${username}`
-          : ""
-      };
+      if (info) {
+        name = info.name || "";
+        href = info.href || "";
+      }
     } catch {
-      return null;
+      /* 选不中就往下走 */
     }
+    if (!href || !name) {
+      try {
+        const found = await page.evaluate(() => {
+          const anchor = document.querySelector('a[href$="/me/"], a[href*="profile.php?id="]');
+          if (!anchor) return null;
+          return {
+            href: anchor.getAttribute("href") || "",
+            name: (anchor.getAttribute("aria-label") || anchor.querySelector("img")?.getAttribute("alt") || "").trim()
+          };
+        });
+        if (found) {
+          href = href || found.href;
+          name = name || found.name;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    let cUser = "";
+    try {
+      const cookies = await context.cookies();
+      cUser = cookies.find(cookie => cookie.name === "c_user" && cookie.value)?.value || "";
+    } catch {
+      /* ignore */
+    }
+    if (!name) {
+      try {
+        name = await page.evaluate(() => {
+          const og = document.querySelector('meta[property="og:title"]')?.getAttribute("content") || "";
+          const heading = document.querySelector("h1")?.textContent || "";
+          return (og || heading).trim();
+        });
+      } catch {
+        /* ignore */
+      }
+      name = String(name || "").replace(/\s*[|·-]\s*(Messenger|Facebook).*$/i, "").trim();
+      if (/^(messenger|facebook|chats?|messages?|消息|聊天)$/i.test(name)) name = "";
+    }
+    if (!href && cUser) href = `/profile.php?id=${cUser}`;
+    if (!href && !name) return null;
+    const path = String(href || "").replace(/^https?:\/\/[^/]+/, "");
+    const idMatch = path.match(/profile\.php\?id=(\d+)/) || path.match(/^\/(\d{5,})\/?$/) ||
+      (cUser ? [null, cUser] : null);
+    const userMatch = path.match(/^\/([A-Za-z0-9.]{3,50})\/?$/);
+    const username = !idMatch && userMatch ? userMatch[1] : "";
+    const id = idMatch ? idMatch[1] : "";
+    return {
+      name,
+      id,
+      username,
+      url: id ? `https://www.facebook.com/profile.php?id=${id}`
+        : username ? `https://www.facebook.com/${username}`
+        : ""
+    };
   }
 
   // 后台标签页会被 Chrome 冻结，JS 定时器和渲染几乎停摆（实测读一次列表要 17 秒）。

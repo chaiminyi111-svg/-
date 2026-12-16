@@ -734,6 +734,22 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
   const viewerQrMissing = await httpRequest(base, "/api/accounts/999999/add-link", { cookie: viewerCookie });
   assert.equal(viewerQrMissing.response.status, 404, "不在本组的号拿不到二维码");
 
+  // Facebook 抓不到用户名时，用主页数字 id 也要能出二维码/复制链接
+  const leaderUserId = ctx.db.prepare("SELECT id FROM users WHERE username = 'team_leader'").get().id;
+  const fbAccount = ctx.db.prepare(
+    `INSERT INTO channel_accounts (channel, owner_id, label, session_path, group_id, created_at, updated_at)
+     VALUES ('facebook', ?, 'Facebook 账号', ?, ?, ?, ?)`
+  ).run(leaderUserId, "fb-session", ctx.groupId, nowIso(), nowIso());
+  const fbId = Number(fbAccount.lastInsertRowid);
+  const fbMissingHandle = await httpRequest(base, `/api/accounts/${fbId}/add-link`, { cookie: leaderCookie });
+  assert.equal(fbMissingHandle.response.status, 400, "没有主页 id 时提示手动填用户名");
+  assert.equal(fbMissingHandle.data.needHandle, true);
+  ctx.db.prepare("UPDATE channel_accounts SET external_id = ? WHERE id = ?").run("100012345678901", fbId);
+  const fbQr = await httpRequest(base, `/api/accounts/${fbId}/add-link`, { cookie: leaderCookie });
+  assert.equal(fbQr.response.status, 200, JSON.stringify(fbQr.data));
+  assert.equal(fbQr.data.url, "https://www.facebook.com/profile.php?id=100012345678901", "FB 用主页 id 拼加号链接");
+  assert.match(fbQr.data.qrDataUrl, /^data:image\/png;base64,/, "FB 也能出二维码");
+
   const assign = await httpRequest(base, `/api/conversations/${accountUnassigned}`, {
     method: "PATCH", cookie: leaderCookie,
     body: { assigneeId: Number(carol.lastInsertRowid) }

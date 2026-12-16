@@ -143,7 +143,13 @@ function accountAddTarget(account, overrideHandle = "") {
     return telegramHandle ? `https://t.me/${telegramHandle}` : "";
   }
   if (channel === "facebook") {
-    if (me.url) return String(me.url);
+    if (me.url) {
+      const url = String(me.url);
+      return /^https?:/i.test(url) ? url : `https://www.facebook.com${url.startsWith("/") ? "" : "/"}${url}`;
+    }
+    // Facebook 抓不到用户名时，用数字主页 id 也能生成链接：profile.php?id=…
+    const numericId = candidates.find(value => /^\d{5,}$/.test(value));
+    if (numericId) return `https://www.facebook.com/profile.php?id=${numericId}`;
     return plainHandle ? `https://www.facebook.com/${plainHandle}` : "";
   }
   return "";
@@ -1940,6 +1946,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         channel: account.channel,
         channelLabel: account.channelLabel
       });
+    }
+    // 手动填过的用户名记下来，下次不用再填（统计员只读，不落库）
+    const handle = String(req.query.handle || "").trim().replace(/^@/, "");
+    if (handle && !account.externalId && (req.user.role === "admin" || req.user.role === "super_admin")) {
+      db.prepare("UPDATE channel_accounts SET external_id = ?, updated_at = ? WHERE id = ?")
+        .run(handle, new Date().toISOString(), account.id);
     }
     const qrDataUrl = await shareCardQrDataUrl(url);
     res.json({

@@ -1572,7 +1572,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(fbRow.nickname, "Emily Carter");
     assert.equal(
       fbRow.promoteUrl,
-      "https://www.facebook.com/100012345678901",
+      "https://www.facebook.com/profile.php?id=100012345678901",
       "FB 号要给出主页链接，统计员才推广得出去"
     );
 

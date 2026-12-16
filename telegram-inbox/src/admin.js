@@ -257,6 +257,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
       `SELECT a.id, a.channel, a.label, a.display_name, a.external_id,
               COUNT(c.id) AS conversation_count,
               SUM(CASE WHEN c.id IS NOT NULL AND c.assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned_count,
+              SUM(COALESCE(c.unread_count, 0)) AS unread_count,
               MAX(c.last_message_at) AS last_message_at
        FROM channel_accounts a
        LEFT JOIN conversations c ON c.account_id = a.id
@@ -271,6 +272,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
       externalId: row.external_id || "",
       conversationCount: Number(row.conversation_count || 0),
       unassignedCount: Number(row.unassigned_count || 0),
+      unreadCount: Number(row.unread_count || 0),
       lastMessageAt: row.last_message_at || null
     }));
 
