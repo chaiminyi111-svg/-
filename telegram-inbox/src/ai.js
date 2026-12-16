@@ -426,7 +426,14 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
             "AI_RATE_LIMIT"
           );
         }
-        throw new AIError(`AI 接口请求失败（HTTP ${response.status}）`, "AI_HTTP");
+        // 把上游的原话带上，不然只看到「HTTP 400」根本查不出是模型名不对还是参数不对
+        const detail = String(
+          data?.error?.message || data?.error?.code || data?.message || ""
+        ).trim().slice(0, 160);
+        throw new AIError(
+          `AI 接口请求失败（HTTP ${response.status}）${detail ? "：" + detail : ""}`,
+          "AI_HTTP"
+        );
       }
       const content = extractContent(data).trim();
       if (!content) throw new AIError("AI 返回了空内容", "AI_EMPTY");
