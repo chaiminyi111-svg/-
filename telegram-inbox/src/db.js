@@ -96,6 +96,16 @@ CREATE INDEX IF NOT EXISTS idx_conversations_last_message ON conversations(last_
 CREATE INDEX IF NOT EXISTS idx_conversations_assignee ON conversations(assignee_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
 
+CREATE TABLE IF NOT EXISTS media_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+
 CREATE TABLE IF NOT EXISTS canned_replies (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,

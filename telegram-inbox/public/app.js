@@ -124,6 +124,7 @@ const state = {
   filters: { scope: "all", status: "all", q: "" },
   mode: "shared",
   cannedReplies: [],
+  assets: [],
   editingCannedId: null,
   customerTags: [],
   customerDirty: false,
@@ -4288,6 +4289,133 @@ async function saveCustomerProfile() {
   } finally {
     button.disabled = false;
     button.textContent = "保存资料";
+  }
+}
+
+/* ---------- 素材库 ---------- */
+async function openAssetsModal() {
+  if (!state.active) {
+    showToast("先选择一个会话", "error");
+    return;
+  }
+  $("#assetsModal").hidden = false;
+  await loadAssets();
+}
+
+async function loadAssets() {
+  const grid = $("#assetsGrid");
+  if (!grid) return;
+  try {
+    const data = await api("/api/assets");
+    state.assets = data.items || [];
+  } catch (error) {
+    showToast(error.message, "error");
+    return;
+  }
+  renderAssets();
+}
+
+function assetIcon(mime) {
+  if (String(mime).startsWith("image/")) return "";
+  if (mime === "application/pdf") return "📄";
+  if (String(mime).includes("word")) return "📝";
+  if (String(mime).includes("sheet") || String(mime).includes("excel")) return "📊";
+  if (String(mime).includes("zip")) return "🗜️";
+  if (String(mime).startsWith("video/")) return "🎬";
+  return "📎";
+}
+
+function renderAssets() {
+  const grid = $("#assetsGrid");
+  if (!grid) return;
+  grid.replaceChildren();
+  if (!state.assets.length) {
+    const empty = document.createElement("div");
+    empty.className = "canned-empty";
+    empty.textContent = "还没有素材。点「上传素材」把报价单、产品图存进来。";
+    grid.appendChild(empty);
+    return;
+  }
+  for (const asset of state.assets) {
+    const item = document.createElement("div");
+    item.className = "asset-item";
+    item.title = `${asset.name} · ${formatBytes(asset.size)}`;
+    const thumb = document.createElement("div");
+    thumb.className = "asset-thumb";
+    if (String(asset.mime).startsWith("image/")) {
+      const img = document.createElement("img");
+      img.src = asset.url;
+      img.alt = asset.name;
+      img.loading = "lazy";
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = assetIcon(asset.mime);
+    }
+    const name = document.createElement("div");
+    name.className = "asset-name";
+    name.textContent = asset.name;
+    item.append(thumb, name);
+    item.addEventListener("click", () => sendAsset(asset));
+
+    const canDelete = isAdminUser() || asset.uploadedBy === state.me.id;
+    if (canDelete) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "asset-del";
+      del.textContent = "×";
+      del.title = "删除素材";
+      del.addEventListener("click", async event => {
+        event.stopPropagation();
+        if (!window.confirm(`删除素材「${asset.name}」？`)) return;
+        try {
+          await api(`/api/assets/${asset.id}`, { method: "DELETE" });
+          state.assets = state.assets.filter(row => row.id !== asset.id);
+          renderAssets();
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      });
+      item.appendChild(del);
+    }
+    grid.appendChild(item);
+  }
+}
+
+async function sendAsset(asset) {
+  try {
+    const response = await fetch(asset.url, { credentials: "same-origin" });
+    if (!response.ok) throw new Error("素材下载失败");
+    const blob = await response.blob();
+    $("#assetsModal").hidden = true;
+    await uploadAttachment(new File([blob], asset.name, { type: asset.mime || blob.type }));
+  } catch (error) {
+    showToast(error.message || "素材发送失败", "error");
+  }
+}
+
+async function uploadAssetFile(file) {
+  if (!file) return;
+  if (file.size > 12 * 1024 * 1024) {
+    showToast("素材不能超过 12MB", "error");
+    return;
+  }
+  const hint = $("#assetsHint");
+  if (hint) hint.textContent = "上传中…";
+  try {
+    const response = await fetch(`/api/assets?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "上传失败");
+    await loadAssets();
+    showToast("素材已上传", "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (hint) hint.textContent = "支持图片、PDF、Word、Excel、txt、zip、mp4，单个不超过 12MB";
   }
 }
 
@@ -8921,6 +9049,13 @@ function bindEvents() {
   });
   $("#cannedBtn").addEventListener("click", openCannedModal);
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
+  $("#assetsBtn").addEventListener("click", openAssetsModal);
+  $("#assetsClose").addEventListener("click", () => { $("#assetsModal").hidden = true; });
+  $("#assetsUpload").addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    uploadAssetFile(file);
+  });
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
 
