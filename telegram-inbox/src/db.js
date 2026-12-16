@@ -96,6 +96,14 @@ CREATE INDEX IF NOT EXISTS idx_conversations_last_message ON conversations(last_
 CREATE INDEX IF NOT EXISTS idx_conversations_assignee ON conversations(assignee_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
 
+CREATE TABLE IF NOT EXISTS conversation_links (
+      a_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      b_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (a_id, b_id)
+    );
+
 CREATE TABLE IF NOT EXISTS conversation_comments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

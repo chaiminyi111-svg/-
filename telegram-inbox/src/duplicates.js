@@ -132,7 +132,35 @@ function duplicateConversationIds(db, groupId) {
   return [...duplicateReport(db, groupId).byConversationId.keys()];
 }
 
+// 同一个客户在同一分组里、同一个渠道下的其它会话（多号接待同一个人的情况）
+function relatedConversations(db, conversationId) {
+  const rows = collectRows(db);
+  const target = rows.find(row => Number(row.id) === Number(conversationId));
+  if (!target) return { identity: null, items: [] };
+  const groupId = effectiveGroupId(target);
+  const family = channelFamily(target.channel);
+  const identity = contactIdentity(target);
+  const items = rows
+    .filter(row => Number(row.id) !== Number(target.id))
+    .filter(row => effectiveGroupId(row) === groupId)
+    .filter(row => channelFamily(row.channel) === family && contactIdentity(row) === identity)
+    .map(row => ({
+      id: row.id,
+      channel: channelFamily(row.channel),
+      title: row.title || "",
+      username: row.username || "",
+      status: row.status,
+      accountLabel: accountLabel(row),
+      lastMessageAt: row.last_message_at || row.created_at || null
+    }));
+  return {
+    identity: { key: identity, family, name: target.title || target.username || remoteKeyOf(target.telegram_chat_id) },
+    items
+  };
+}
+
 module.exports = {
+  relatedConversations,
   remoteKeyOf,
   channelFamily,
   contactIdentity,

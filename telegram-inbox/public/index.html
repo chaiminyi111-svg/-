@@ -338,6 +338,17 @@
               </div>
               <div id="followUpStatus" class="muted-hint">还没设置跟进提醒</div>
             </div>
+            <div class="customer-related">
+              <div class="customer-related-head">
+                <strong>同一客户</strong>
+                <span id="relatedHint" class="muted-hint">同一客户在别的号、别的渠道上的会话</span>
+              </div>
+              <ul id="relatedList" class="related-list"></ul>
+              <div class="related-add">
+                <select id="relatedTarget" aria-label="选择要关联的会话"></select>
+                <button id="relatedAddBtn" class="ghost" type="button">关联</button>
+              </div>
+            </div>
             <div class="customer-actions">
               <span id="customerDirtyHint" class="muted-hint">修改后记得保存</span>
               <button id="saveCustomerBtn" class="primary" type="button">保存资料</button>
