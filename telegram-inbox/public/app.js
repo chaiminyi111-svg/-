@@ -3890,7 +3890,7 @@ async function loadViewerAccounts() {
       : (account.loginRequired ? "待登录" : "离线");
 
     const values = [
-      account.nickname || "—",
+      account.nickname || account.label || "—",
       account.groupName || "—",
       account.leadsToday,
       account.duplicateToday,
