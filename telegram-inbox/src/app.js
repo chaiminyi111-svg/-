@@ -109,7 +109,7 @@ const {
   registerWithInvite
 } = require("./groups");
 const { getGroupPlan, agentLimitFor, viewerLimitFor, describePlan } = require("./plans");
-const { duplicateReport } = require("./duplicates");
+const { duplicateReport, relatedConversations } = require("./duplicates");
 const { createSiteService } = require("./site");
 
 const VERSION = require("../package.json").version;
@@ -3003,6 +3003,68 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   app.get("/api/canned-replies", requireAuth, (req, res) => {
     res.json({ items: listCannedReplies(db) });
+  });
+
+  // ---------- 同一客户档案：自动认出的同客户会话 + 手动关联的跨渠道会话 ----------
+  const toLinkedConversation = row => ({
+    id: row.id,
+    channel: row.channel,
+    title: row.title,
+    username: row.username,
+    status: row.status,
+    accountLabel: row.account_label || row.account_display_name || "",
+    lastMessageAt: row.last_message_at || row.created_at || null,
+    manual: true
+  });
+
+  app.get("/api/conversations/:id/related", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id || !accessibleConversation(req, id)) return jsonError(res, 404, "会话不存在");
+    const auto = relatedConversations(db, id);
+    const linked = db.prepare(
+      `SELECT c.id, c.channel, c.title, c.username, c.status, c.created_at, c.last_message_at,
+              a.label AS account_label, a.display_name AS account_display_name
+         FROM conversation_links l
+         JOIN conversations c ON c.id = l.b_id
+         LEFT JOIN channel_accounts a ON a.id = c.account_id
+        WHERE l.a_id = ?
+        ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`
+    ).all(id)
+      .filter(row => accessibleConversation(req, row.id))
+      .map(toLinkedConversation);
+    res.json({
+      identity: auto.identity,
+      auto: auto.items.filter(item => accessibleConversation(req, item.id)),
+      linked
+    });
+  });
+
+  app.post("/api/conversations/:id/links", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    const targetId = parseId(req.body?.targetId);
+    if (!id || !accessibleConversation(req, id)) return jsonError(res, 404, "会话不存在");
+    if (!targetId || !accessibleConversation(req, targetId)) return jsonError(res, 404, "要关联的会话不存在");
+    if (id === targetId) return jsonError(res, 400, "不能和自己关联");
+    if (req.user.role === "viewer") return jsonError(res, 403, "统计员只能查看");
+    const now = nowIso();
+    const insert = db.prepare(
+      "INSERT OR IGNORE INTO conversation_links (a_id, b_id, created_by, created_at) VALUES (?, ?, ?, ?)"
+    );
+    insert.run(id, targetId, req.user.id, now);
+    insert.run(targetId, id, req.user.id, now);
+    audit(db, req.user.id, "conversation.linked", "conversation", id, String(targetId));
+    res.status(201).json({ ok: true });
+  });
+
+  app.delete("/api/conversations/:id/links/:targetId", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    const targetId = parseId(req.params.targetId);
+    if (!id || !accessibleConversation(req, id)) return jsonError(res, 404, "会话不存在");
+    if (req.user.role === "viewer") return jsonError(res, 403, "统计员只能查看");
+    const remove = db.prepare("DELETE FROM conversation_links WHERE (a_id = ? AND b_id = ?) OR (a_id = ? AND b_id = ?)");
+    remove.run(id, targetId, targetId, id);
+    audit(db, req.user.id, "conversation.unlinked", "conversation", id, String(targetId));
+    res.json({ ok: true });
   });
 
   // ---------- 内部备注：客户看不到的组内讨论 ----------

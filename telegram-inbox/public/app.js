@@ -300,6 +300,8 @@ const state = {
   },
   aiPrefs: null,
   aiSuggestion: null,
+  related: { auto: [], linked: [] },
+  relatedFor: null,
   telegramConfigured: false,
   whatsappConfigured: false,
   whatsappWebConfigured: false,
@@ -4398,6 +4400,127 @@ function renderCustomerPanel() {
 
   renderFollowUpBlock(conversation);
   renderTagList();
+  loadRelatedConversations(conversation.id);
+}
+
+/* ---------- 同一客户：别的号 / 别的渠道上的会话 ---------- */
+async function loadRelatedConversations(conversationId) {
+  const list = $("#relatedList");
+  if (!list) return;
+  if (state.relatedFor !== conversationId) {
+    state.relatedFor = conversationId;
+    state.related = { auto: [], linked: [] };
+    list.replaceChildren();
+  }
+  try {
+    const data = await api(`/api/conversations/${conversationId}/related`);
+    if (state.active?.id !== conversationId) return;
+    state.related = { auto: data.auto || [], linked: data.linked || [] };
+    renderRelatedConversations();
+  } catch {
+    state.related = { auto: [], linked: [] };
+    renderRelatedConversations();
+  }
+}
+
+function relatedEntryLabel(item) {
+  const name = item.title || item.username || `会话 ${item.id}`;
+  const account = item.accountLabel ? ` · ${item.accountLabel}` : "";
+  const when = item.lastMessageAt ? ` · ${conversationTime(item.lastMessageAt)}` : "";
+  return `${name}${account}${when}`;
+}
+
+function renderRelatedConversations() {
+  const list = $("#relatedList");
+  if (!list || !state.active) return;
+  const items = [
+    ...state.related.auto.map(item => ({ ...item, manual: false })),
+    ...state.related.linked.map(item => ({ ...item, manual: true }))
+  ];
+  list.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "related-empty";
+    empty.textContent = "暂时只有这一个会话";
+    list.appendChild(empty);
+  }
+  for (const item of items) {
+    const row = document.createElement("li");
+    const channel = document.createElement("span");
+    channel.className = "related-channel";
+    channel.textContent = item.channel === "whatsapp" ? "WhatsApp" : item.channel === "facebook" ? "Facebook" : "Telegram";
+    const name = document.createElement("span");
+    name.className = "related-name";
+    name.textContent = relatedEntryLabel(item);
+    name.title = name.textContent;
+    const actions = document.createElement("span");
+    actions.className = "related-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "ghost";
+    open.textContent = "打开";
+    open.addEventListener("click", () => selectConversation(item.id));
+    actions.appendChild(open);
+    if (item.manual) {
+      const unlink = document.createElement("button");
+      unlink.type = "button";
+      unlink.className = "ghost";
+      unlink.textContent = "取消关联";
+      unlink.addEventListener("click", () => unlinkConversation(item.id));
+      actions.appendChild(unlink);
+    }
+    row.append(channel, name, actions);
+    list.appendChild(row);
+  }
+  renderRelatedPicker(items);
+}
+
+function renderRelatedPicker(items) {
+  const select = $("#relatedTarget");
+  if (!select) return;
+  const taken = new Set([state.active?.id, ...items.map(item => item.id)]);
+  const options = (state.conversations || [])
+    .filter(conversation => !taken.has(conversation.id))
+    .slice(0, 60);
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = options.length ? "选择要关联的会话…" : "没有可关联的会话";
+  select.appendChild(placeholder);
+  for (const conversation of options) {
+    const option = document.createElement("option");
+    option.value = String(conversation.id);
+    const name = conversation.title || conversation.username || `会话 ${conversation.id}`;
+    const account = conversation.accountLabel ? ` · ${conversation.accountLabel}` : "";
+    option.textContent = `${name}${account}`;
+    select.appendChild(option);
+  }
+}
+
+async function linkConversation() {
+  const select = $("#relatedTarget");
+  const targetId = Number(select?.value);
+  if (!state.active || !targetId) {
+    showToast("先选一个会话", "error");
+    return;
+  }
+  try {
+    await api(`/api/conversations/${state.active.id}/links`, { method: "POST", body: { targetId } });
+    showToast("已关联，以后在这个客户档案里都能看到", "success");
+    await loadRelatedConversations(state.active.id);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function unlinkConversation(targetId) {
+  if (!state.active) return;
+  try {
+    await api(`/api/conversations/${state.active.id}/links/${targetId}`, { method: "DELETE" });
+    await loadRelatedConversations(state.active.id);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 function renderTagList() {
@@ -9381,6 +9504,7 @@ function bindEvents() {
   });
   $("#customerNotes").addEventListener("input", markCustomerDirty);
   $("#saveCustomerBtn").addEventListener("click", saveCustomerProfile);
+  $("#relatedAddBtn").addEventListener("click", linkConversation);
   $("#followUpSave").addEventListener("click", () => {
     const value = $("#followUpAt").value;
     if (!value) {
