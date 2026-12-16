@@ -38,6 +38,149 @@ function aiModeLabel(code) {
   return AI_MODE_LABELS[code] || "自动回复";
 }
 
+/* ---------- 客户地区 / 当地时间 ---------- */
+// 语言先给一个默认地区，WhatsApp 有手机号时以号段为准（更准）
+const LANGUAGE_REGIONS = {
+  lo: { country: "老挝", tz: "Asia/Vientiane" },
+  th: { country: "泰国", tz: "Asia/Bangkok" },
+  vi: { country: "越南", tz: "Asia/Ho_Chi_Minh" },
+  km: { country: "柬埔寨", tz: "Asia/Phnom_Penh" },
+  my: { country: "缅甸", tz: "Asia/Yangon" },
+  ms: { country: "马来西亚", tz: "Asia/Kuala_Lumpur" },
+  id: { country: "印尼", tz: "Asia/Jakarta" },
+  tl: { country: "菲律宾", tz: "Asia/Manila" },
+  fil: { country: "菲律宾", tz: "Asia/Manila" },
+  zh: { country: "中国", tz: "Asia/Shanghai" },
+  ja: { country: "日本", tz: "Asia/Tokyo" },
+  ko: { country: "韩国", tz: "Asia/Seoul" },
+  hi: { country: "印度", tz: "Asia/Kolkata" },
+  bn: { country: "孟加拉", tz: "Asia/Dhaka" },
+  ne: { country: "尼泊尔", tz: "Asia/Kathmandu" },
+  si: { country: "斯里兰卡", tz: "Asia/Colombo" },
+  ur: { country: "巴基斯坦", tz: "Asia/Karachi" },
+  ar: { country: "中东（阿拉伯语区）", tz: "Asia/Dubai" },
+  fa: { country: "伊朗", tz: "Asia/Tehran" },
+  tr: { country: "土耳其", tz: "Europe/Istanbul" },
+  ru: { country: "俄罗斯", tz: "Europe/Moscow" },
+  de: { country: "德国", tz: "Europe/Berlin" },
+  fr: { country: "法国", tz: "Europe/Paris" },
+  es: { country: "西班牙语区", tz: "Europe/Madrid" },
+  pt: { country: "葡语区", tz: "America/Sao_Paulo" },
+  en: { country: "英语区", tz: "" }
+};
+
+// 号段表按长度倒序排，匹配时取最长前缀
+const PHONE_REGIONS = [
+  { code: "852", country: "中国香港", tz: "Asia/Hong_Kong" },
+  { code: "853", country: "中国澳门", tz: "Asia/Macau" },
+  { code: "855", country: "柬埔寨", tz: "Asia/Phnom_Penh" },
+  { code: "856", country: "老挝", tz: "Asia/Vientiane" },
+  { code: "880", country: "孟加拉", tz: "Asia/Dhaka" },
+  { code: "886", country: "中国台湾", tz: "Asia/Taipei" },
+  { code: "960", country: "马尔代夫", tz: "Indian/Maldives" },
+  { code: "966", country: "沙特", tz: "Asia/Riyadh" },
+  { code: "971", country: "阿联酋", tz: "Asia/Dubai" },
+  { code: "972", country: "以色列", tz: "Asia/Jerusalem" },
+  { code: "977", country: "尼泊尔", tz: "Asia/Kathmandu" },
+  { code: "998", country: "乌兹别克斯坦", tz: "Asia/Tashkent" },
+  { code: "20", country: "埃及", tz: "Africa/Cairo" },
+  { code: "27", country: "南非", tz: "Africa/Johannesburg" },
+  { code: "31", country: "荷兰", tz: "Europe/Amsterdam" },
+  { code: "33", country: "法国", tz: "Europe/Paris" },
+  { code: "34", country: "西班牙", tz: "Europe/Madrid" },
+  { code: "39", country: "意大利", tz: "Europe/Rome" },
+  { code: "44", country: "英国", tz: "Europe/London" },
+  { code: "49", country: "德国", tz: "Europe/Berlin" },
+  { code: "52", country: "墨西哥", tz: "America/Mexico_City" },
+  { code: "55", country: "巴西", tz: "America/Sao_Paulo" },
+  { code: "60", country: "马来西亚", tz: "Asia/Kuala_Lumpur" },
+  { code: "61", country: "澳大利亚", tz: "Australia/Sydney" },
+  { code: "62", country: "印尼", tz: "Asia/Jakarta" },
+  { code: "63", country: "菲律宾", tz: "Asia/Manila" },
+  { code: "64", country: "新西兰", tz: "Pacific/Auckland" },
+  { code: "65", country: "新加坡", tz: "Asia/Singapore" },
+  { code: "66", country: "泰国", tz: "Asia/Bangkok" },
+  { code: "81", country: "日本", tz: "Asia/Tokyo" },
+  { code: "82", country: "韩国", tz: "Asia/Seoul" },
+  { code: "84", country: "越南", tz: "Asia/Ho_Chi_Minh" },
+  { code: "86", country: "中国", tz: "Asia/Shanghai" },
+  { code: "90", country: "土耳其", tz: "Europe/Istanbul" },
+  { code: "91", country: "印度", tz: "Asia/Kolkata" },
+  { code: "92", country: "巴基斯坦", tz: "Asia/Karachi" },
+  { code: "94", country: "斯里兰卡", tz: "Asia/Colombo" },
+  { code: "95", country: "缅甸", tz: "Asia/Yangon" },
+  { code: "98", country: "伊朗", tz: "Asia/Tehran" },
+  { code: "7", country: "俄罗斯", tz: "Europe/Moscow" },
+  { code: "1", country: "美国 / 加拿大", tz: "America/New_York" }
+].sort((a, b) => b.code.length - a.code.length);
+
+function regionFromPhone(chatId) {
+  const remote = String(chatId || "").split("@")[0].replace(/\D/g, "");
+  if (remote.length < 8) return null;
+  const hit = PHONE_REGIONS.find(item => remote.startsWith(item.code));
+  return hit ? { country: hit.country, tz: hit.tz, source: "phone" } : null;
+}
+
+function customerRegion(conversation) {
+  if (!conversation) return null;
+  if (String(conversation.channel || "").startsWith("whatsapp")) {
+    const byPhone = regionFromPhone(conversation.chatId);
+    if (byPhone) return byPhone;
+  }
+  const code = String(conversation.detectedLanguage || "").toLowerCase();
+  const hit = LANGUAGE_REGIONS[code] || LANGUAGE_REGIONS[code.split("-")[0]];
+  if (hit) return { country: hit.country, tz: hit.tz, source: "language" };
+  return null;
+}
+
+function formatLocalTime(tz, date = new Date()) {
+  if (!tz) return "";
+  try {
+    return new Intl.DateTimeFormat("zh-CN", {
+      timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false
+    }).format(date);
+  } catch {
+    return "";
+  }
+}
+
+function utcOffsetLabel(tz, date = new Date()) {
+  if (!tz) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(date);
+    const name = parts.find(part => part.type === "timeZoneName")?.value || "";
+    return name.replace("GMT", "UTC");
+  } catch {
+    return "";
+  }
+}
+
+// 客户语言 + 所在地区 + 客户当地时间，例如：老挝语 · 老挝 UTC+7 · 当地 20:35
+function customerClockText(conversation) {
+  const language = conversation?.detectedLanguage ? languageName(conversation.detectedLanguage) : "";
+  const region = customerRegion(conversation);
+  if (!region) return language ? `客户语言：${language}` : "";
+  const offset = utcOffsetLabel(region.tz);
+  const local = formatLocalTime(region.tz);
+  const place = [region.country, offset].filter(Boolean).join(" ");
+  return `客户语言：${language || "未识别"} · ${place}${local ? ` · 当地 ${local}` : ""}`;
+}
+
+function customerClockTitle(conversation) {
+  const region = customerRegion(conversation);
+  if (!region) return "客户语言由入站消息自动识别";
+  return region.source === "phone"
+    ? "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间"
+    : "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
+}
+
+function refreshCustomerClock() {
+  const badge = $("#chatLanguage");
+  if (!badge || badge.hidden || !state.active) return;
+  const text = customerClockText(state.active);
+  if (text) badge.textContent = text;
+}
+
 function languageName(code) {
   if (!code) return "";
   const normalized = String(code).replace("_", "-");
@@ -335,6 +478,9 @@ async function enterInbox() {
   if (!state.accountStatusTimer) {
     state.accountStatusTimer = setInterval(refreshAccountStatus, 60000);
   }
+  if (!state.customerClockTimer) {
+    state.customerClockTimer = setInterval(refreshCustomerClock, 30000);
+  }
 }
 
 function roleLabel(role) {
@@ -363,6 +509,12 @@ function applyRoleScope() {
   document.querySelector(".scope-tabs")?.classList.toggle("agent", !isAdmin);
   const screenReset = $("#screenReset");
   if (screenReset) screenReset.hidden = !isAdmin;
+  // 删除会话只有超管能做，组长连按钮都不显示
+  const superAdmin = isSuperAdminUser();
+  const cleanOldBtn = $("#cleanOldBtn");
+  if (cleanOldBtn) cleanOldBtn.hidden = !superAdmin;
+  const bulkDeleteBtn = $("#bulkSelectDelete");
+  if (bulkDeleteBtn) bulkDeleteBtn.hidden = !superAdmin;
   if (!isAdmin && state.filters.scope !== "mine") state.filters.scope = "mine";
   $$(".scope-tab").forEach(tab => tab.classList.toggle("active", tab.dataset.scope === state.filters.scope));
 }
@@ -2274,9 +2426,11 @@ function renderChatHeader() {
     typeLabel + " · ID " + displayId;
 
   const language = $("#chatLanguage");
-  if (conversation.detectedLanguage) {
+  const clockText = customerClockText(conversation);
+  if (clockText) {
     language.hidden = false;
-    language.textContent = `客户语言：${languageName(conversation.detectedLanguage)}`;
+    language.textContent = clockText;
+    language.title = customerClockTitle(conversation);
   } else {
     language.hidden = true;
     language.textContent = "";
@@ -2632,6 +2786,10 @@ function updateConversationItemSelected(id) {
 }
 
 function cleanOldConversations() {
+  if (!isSuperAdminUser()) {
+    showToast("只有超级管理员可以删除会话", "error");
+    return;
+  }
   const beforeDate = yesterdayDate();
   const confirmed = window.confirm(
     `删除「${beforeDate}」之前创建的所有会话吗？\n\n` +
@@ -2643,6 +2801,10 @@ function cleanOldConversations() {
 }
 
 function deleteBulkSelected() {
+  if (!isSuperAdminUser()) {
+    showToast("只有超级管理员可以删除会话", "error");
+    return;
+  }
   const ids = [...state.bulkSelected];
   if (!ids.length) return;
   const confirmed = window.confirm(
