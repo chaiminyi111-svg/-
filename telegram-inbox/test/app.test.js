@@ -1218,7 +1218,7 @@ test("Telegram support inbox end-to-end API", async t => {
     insertMessage(aOld, "A组老消息");
     insertMessage(bOld, "B组老消息");
 
-    // 组长只能删本组：用超管在 /api/users 建一个组长，再以组长身份调批量删除
+    // 组长没有删除权限（删除只归超管），这里用超管建一个组长来验证
     const leaderRes = await apiRequest(base, "/api/users", {
       method: "POST",
       cookie: adminCookie,
@@ -1240,42 +1240,41 @@ test("Telegram support inbox end-to-end API", async t => {
     });
     assert.equal(denied.response.status, 403, JSON.stringify(denied.data));
 
-    // 无参数报 400
+    // 组长没有删除权限：按日期、按勾选都拦掉，本组也不行
+    for (const body of [{}, { beforeDate: "2025-01-01" }, { ids: [aOld] }, { ids: [aNew, bOld, loose] }]) {
+      const deniedLeader = await apiRequest(base, "/api/conversations/bulk-delete", {
+        method: "POST", cookie: leaderCookie, body
+      });
+      assert.equal(deniedLeader.response.status, 403, JSON.stringify(deniedLeader.data));
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aOld).c, 1, "组长删不动");
+
+    // 超管：无参数报 400
     const empty = await apiRequest(base, "/api/conversations/bulk-delete", {
-      method: "POST", cookie: leaderCookie, body: {}
+      method: "POST", cookie: adminCookie, body: {}
     });
     assert.equal(empty.response.status, 400, JSON.stringify(empty.data));
 
-    // 组长按 beforeDate 一键清理：只删本组的"昨日之前"，B 组和未分组的客户不受影响
-    const before = await apiRequest(base, "/api/conversations/bulk-delete", {
-      method: "POST", cookie: leaderCookie, body: { beforeDate: "2025-01-01" }
-    });
-    assert.equal(before.response.status, 200, JSON.stringify(before.data));
-    assert.equal(before.data.deleted, 1, "组长只删本组昨日之前的会话");
-    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aOld).c, 0);
-    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(aOld).c, 0, "消息级联清空");
-    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c === 1, "B 组会话不受影响");
-    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(loose).c === 1, "未分组会话不受影响");
-    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c === 1, "昨日之后的会话保留");
-
-    // 组长按 ids 勾选：只能删本组的
-    const byIds = await apiRequest(base, "/api/conversations/bulk-delete", {
-      method: "POST", cookie: leaderCookie, body: { ids: [aNew, bOld, loose] }
-    });
-    assert.equal(byIds.response.status, 200, JSON.stringify(byIds.data));
-    assert.equal(byIds.data.deleted, 1, "组长勾选的其它组会话不删");
-    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c, 0);
-    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c === 1);
-
-    // 超管不传 groupId：按 beforeDate 全站清理
+    // 超管按 beforeDate 一键清理：全站"昨日之前"，昨日的都清掉，今天的不动
     const superBefore = await apiRequest(base, "/api/conversations/bulk-delete", {
       method: "POST", cookie: adminCookie, body: { beforeDate: "2025-01-01" }
     });
     assert.equal(superBefore.response.status, 200, JSON.stringify(superBefore.data));
-    assert.equal(superBefore.data.deleted, 2, "超管删全站昨日之前");
-    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(bOld).c, 0);
-    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(loose).c, 0);
+    assert.equal(superBefore.data.deleted, 3, "超管删全站昨日之前");
+    for (const id of [aOld, bOld, loose]) {
+      assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(id).c, 0);
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(aOld).c, 0, "消息级联清空");
     assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(bOld).c, 0, "消息级联清空");
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c === 1, "昨日之后的会话保留");
+
+    // 超管按 ids 勾选：跨组也能删
+    const byIds = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: { ids: [aNew] }
+    });
+    assert.equal(byIds.response.status, 200, JSON.stringify(byIds.data));
+    assert.equal(byIds.data.deleted, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c, 0);
 
     // 清理用到的临时数据和账号
     db.prepare("DELETE FROM conversations WHERE id IN (?, ?, ?, ?)").run(aOld, aNew, bOld, loose);

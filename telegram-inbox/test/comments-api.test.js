@@ -113,3 +113,47 @@ test("内部备注：@ 到同事会带上提醒名单", async t => {
   assert.equal(plain.status, 201);
   assert.equal(colleagueId > 0, true);
 });
+
+test("删除会话：组长没有权限，只有超管能删", async t => {
+  const { call, db, conversationId } = await start(t);
+  const { hashPassword } = require("../src/auth");
+  const now = new Date().toISOString();
+  const groupId = Number(db.prepare(
+    "INSERT INTO groups (name, created_at, updated_at) VALUES ('华东一组', ?, ?)"
+  ).run(now, now).lastInsertRowid);
+  db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+     VALUES ('leader', '组长', ?, 'admin', 1, ?, ?, ?)`
+  ).run(hashPassword("leader-pass-123"), groupId, now, now);
+
+  const base = call("GET", "/api/auth/me");
+  const me = await (await base).json();
+  assert.equal(me.user.role, "super_admin");
+
+  const login = await fetch(new URL("/api/auth/login", (await base).url).toString(), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "leader", password: "leader-pass-123" })
+  });
+  assert.equal(login.status, 200);
+  const leaderCookie = login.headers.getSetCookie()[0].split(";")[0];
+
+  const asLeader = await fetch(new URL("/api/conversations/bulk-delete", (await base).url).toString(), {
+    method: "POST",
+    headers: { cookie: leaderCookie, "content-type": "application/json" },
+    body: JSON.stringify({ ids: [conversationId] })
+  });
+  assert.equal(asLeader.status, 403, "组长不该能批量删除");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversations").get().n, 1, "会话还在");
+
+  const single = await fetch(new URL(`/api/conversations/${conversationId}`, (await base).url).toString(), {
+    method: "DELETE",
+    headers: { cookie: leaderCookie }
+  });
+  assert.equal(single.status, 403, "组长也不该能单个删除");
+
+  const asSuper = await call("POST", "/api/conversations/bulk-delete", { ids: [conversationId] });
+  assert.equal(asSuper.status, 200);
+  const payload = await asSuper.json();
+  assert.equal(payload.deleted, 1);
+});
