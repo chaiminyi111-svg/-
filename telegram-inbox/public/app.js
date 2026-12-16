@@ -3862,6 +3862,24 @@ async function loadViewerAccounts() {
     name.title = "生成加号二维码";
     name.textContent = account.username || account.nickname || account.label || `#${account.id}`;
     name.addEventListener("click", () => openAccountQr(account.id, name.textContent, account.username || ""));
+    const copyValue = account.promoteUrl || account.username || "";
+    if (copyValue) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "mini-button";
+      copyBtn.textContent = "复制";
+      copyBtn.title = `复制 ${copyValue}`;
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(copyValue);
+          copyBtn.textContent = "已复制";
+          setTimeout(() => { copyBtn.textContent = "复制"; }, 1500);
+        } catch {
+          showToast("复制失败，点账号名出二维码", "error");
+        }
+      });
+      nameCell.appendChild(copyBtn);
+    }
     const channel = document.createElement("span");
     channel.textContent = [account.channelLabel, account.groupName].filter(Boolean).join(" · ");
     nameCell.append(name, channel);
