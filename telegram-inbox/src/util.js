@@ -217,6 +217,7 @@ function toCannedReply(row) {
     id: row.id,
     title: row.title,
     content: row.content,
+    category: row.category || "",
     createdBy: row.created_by,
     createdByName: row.created_by_name || "",
     createdAt: row.created_at,

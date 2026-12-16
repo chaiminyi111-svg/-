@@ -363,7 +363,8 @@
           </div>
 
           <form id="composer" class="composer">
-            <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行" autocomplete="off"></textarea>
+            <div id="slashPicker" class="slash-picker" hidden></div>
+            <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行；输入 / 调出快捷回复" autocomplete="off"></textarea>
             <div class="composer-actions">
               <label id="replyLanguageWrap" class="reply-language" hidden>
                 <span>回复语言</span>
@@ -773,6 +774,7 @@
       <div class="canned-layout">
         <div class="canned-list-wrap">
           <div class="section-label">已有回复</div>
+          <div id="cannedCategoryFilter" class="canned-category-filter"></div>
           <div id="cannedList" class="canned-list"></div>
         </div>
 
@@ -783,9 +785,16 @@
             <input id="cannedTitle" maxlength="40" required placeholder="例如：报价说明">
           </label>
           <label>
+            分类（可选）
+            <input id="cannedCategory" maxlength="20" placeholder="例如：报价 / 售后 / 物流">
+          </label>
+          <label>
             内容
             <textarea id="cannedContent" rows="5" maxlength="2000" required placeholder="点击插入后可以直接发送给客户……"></textarea>
           </label>
+          <p class="canned-var-hint">
+            可用变量：<code>{客户名}</code> <code>{账号}</code> <code>{客服}</code> <code>{日期}</code>，插入时自动替换。
+          </p>
           <div class="canned-form-actions">
             <button id="cannedCancel" class="ghost" type="button" hidden>取消编辑</button>
             <button class="primary" type="submit">保存</button>
