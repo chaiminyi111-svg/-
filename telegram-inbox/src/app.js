@@ -2981,6 +2981,100 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ items: listCannedReplies(db) });
   });
 
+  // ---------- 素材库：报价单、产品图这些反复要发的文件 ----------
+  const assetsDir = path.join(config.dataDir || path.join(config.root, "data"), "assets");
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const ASSET_MAX_BYTES = 12 * 1024 * 1024;
+  const ASSET_MIME_EXT = {
+    "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif",
+    "application/pdf": "pdf",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "text/plain": "txt",
+    "application/zip": "zip",
+    "video/mp4": "mp4"
+  };
+
+  const toAsset = row => row && {
+    id: row.id,
+    name: row.name,
+    mime: row.mime,
+    size: Number(row.size || 0),
+    uploadedBy: row.uploaded_by,
+    uploadedByName: row.uploaded_by_name || "",
+    createdAt: row.created_at,
+    url: `/api/assets/${row.id}/file`
+  };
+
+  app.get("/api/assets", requireAuth, (req, res) => {
+    const rows = db.prepare(
+      `SELECT a.*, u.display_name AS uploaded_by_name
+         FROM media_assets a
+         LEFT JOIN users u ON u.id = a.uploaded_by
+        ORDER BY a.id DESC
+        LIMIT 200`
+    ).all();
+    res.json({ items: rows.map(toAsset) });
+  });
+
+  app.post(
+    "/api/assets",
+    requireAuth,
+    express.raw({ type: () => true, limit: ASSET_MAX_BYTES }),
+    (req, res) => {
+      if (!isAdminRole(req.user.role) && req.user.role !== "agent") {
+        return jsonError(res, 403, "没有上传素材的权限");
+      }
+      const buffer = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!buffer || !buffer.length) return jsonError(res, 400, "没有收到文件内容");
+      if (buffer.length > ASSET_MAX_BYTES) return jsonError(res, 413, "素材不能超过 12MB");
+      const mime = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      const extension = ASSET_MIME_EXT[mime];
+      if (!extension) return jsonError(res, 415, "只支持图片、PDF、Word、Excel、txt、zip、mp4");
+      const rawName = String(req.query.name || "").trim().slice(0, 120);
+      if (!rawName) return jsonError(res, 400, "缺少素材名称");
+      const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${extension}`;
+      fs.writeFileSync(path.join(assetsDir, filename), buffer);
+      const now = nowIso();
+      const result = db.prepare(
+        `INSERT INTO media_assets (name, mime, size, filename, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(rawName, mime, buffer.length, filename, req.user.id, now);
+      const row = db.prepare("SELECT * FROM media_assets WHERE id = ?").get(Number(result.lastInsertRowid));
+      audit(db, req.user.id, "asset.uploaded", "media_asset", row.id, JSON.stringify({ name: rawName }));
+      res.status(201).json({ asset: toAsset(row) });
+    }
+  );
+
+  app.get("/api/assets/:id/file", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    const row = id ? db.prepare("SELECT * FROM media_assets WHERE id = ?").get(id) : null;
+    if (!row) return res.status(404).type("text/plain").send("素材不存在");
+    const fullPath = path.join(assetsDir, row.filename);
+    if (!fs.existsSync(fullPath)) return res.status(404).type("text/plain").send("素材文件丢失");
+    res.setHeader("Content-Type", row.mime || "application/octet-stream");
+    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(row.name)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.sendFile(fullPath);
+  });
+
+  app.delete("/api/assets/:id", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    const row = id ? db.prepare("SELECT * FROM media_assets WHERE id = ?").get(id) : null;
+    if (!row) return jsonError(res, 404, "素材不存在");
+    if (!isAdminRole(req.user.role) && row.uploaded_by !== req.user.id) {
+      return jsonError(res, 403, "只能删除自己上传的素材");
+    }
+    db.prepare("DELETE FROM media_assets WHERE id = ?").run(id);
+    try {
+      fs.unlinkSync(path.join(assetsDir, row.filename));
+    } catch {}
+    audit(db, req.user.id, "asset.deleted", "media_asset", id, JSON.stringify({ name: row.name }));
+    res.json({ ok: true });
+  });
+
   app.post("/api/canned-replies", requireAuth, (req, res) => {
     const title = String(req.body?.title || "").trim();
     const content = String(req.body?.content || "").trim();

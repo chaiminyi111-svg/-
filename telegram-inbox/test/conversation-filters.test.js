@@ -124,3 +124,24 @@ test("快捷回复：分类字段、变量替换、输入 / 调出", () => {
   assert.ok(html.includes('id="slashPicker"'));
   assert.ok(html.includes('id="cannedCategory"'));
 });
+
+test("素材库：表和接口都在，前端入口也挂上了", () => {
+  const db = seed();
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
+    assert.ok(tables.includes("media_assets"), "缺 media_assets 表");
+    const columns = db.prepare("PRAGMA table_info(media_assets)").all().map(row => row.name);
+    for (const column of ["name", "mime", "size", "filename", "uploaded_by"]) {
+      assert.ok(columns.includes(column), `media_assets 缺 ${column}`);
+    }
+  } finally {
+    db.close();
+  }
+  const server = fs.readFileSync(path.join(__dirname, "..", "src", "app.js"), "utf8");
+  for (const route of ['"/api/assets"', '"/api/assets/:id/file"', '"/api/assets/:id"']) {
+    assert.ok(server.includes(route), `缺路由 ${route}`);
+  }
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.ok(html.includes('id="assetsBtn"'));
+  assert.ok(html.includes('id="assetsModal"'));
+});

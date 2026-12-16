@@ -371,6 +371,7 @@
                 <select id="replyLanguage" aria-label="回复语言"></select>
               </label>
               <button id="attachBtn" class="ghost" type="button">附件</button>
+              <button id="assetsBtn" class="ghost" type="button" title="常用报价单、产品图，一键发送">素材</button>
               <button id="cannedBtn" class="ghost" type="button">快捷回复</button>
               <span id="charCount">0 / 4096</span>
               <button id="sendBtn" class="primary" type="submit">发送</button>
@@ -758,6 +759,26 @@
         <div id="statsTeamDaily" class="team-daily"></div>
         <div id="statsDuplicates" class="duplicate-list"></div>
       </div>
+    </div>
+  </div>
+
+  <div id="assetsModal" class="modal" hidden>
+    <div class="modal-card assets-card" role="dialog" aria-modal="true" aria-labelledby="assetsModalTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="assetsModalTitle">素材库</h3>
+          <p>报价单、产品图这些反复要发的文件，点一下直接发到当前会话。</p>
+        </div>
+        <button id="assetsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="assets-toolbar">
+        <label class="mini-button">
+          上传素材
+          <input id="assetsUpload" type="file" hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,.mp4">
+        </label>
+        <span id="assetsHint" class="muted-hint">支持图片、PDF、Word、Excel、txt、zip、mp4，单个不超过 12MB</span>
+      </div>
+      <div id="assetsGrid" class="assets-grid"></div>
     </div>
   </div>
 
