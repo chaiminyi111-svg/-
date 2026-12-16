@@ -351,6 +351,13 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     }
   }
 
+  // 主页标题是 "昵称 | Facebook"，拿不到 og:title 时会只剩站名，这种当没抓到
+  function cleanProfileName(raw) {
+    const name = String(raw || "").replace(/\s*\|\s*Facebook.*$/i, "").trim();
+    if (/^(facebook|messenger|meta|log ?in|sign ?up|登录|注册|chats?|messages?|profile|首页)$/i.test(name)) return "";
+    return name;
+  }
+
   // messenger 页面标题只有 "Messenger"，昵称得开个临时标签页去主页拿一次
   async function fetchProfileName(profileId) {
     let tab;
@@ -360,8 +367,11 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
         waitUntil: "domcontentloaded",
         timeout: 20000
       });
+      const og = await tab
+        .evaluate(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") || "")
+        .catch(() => "");
       const title = await tab.title();
-      return String(title || "").replace(/\s*\|\s*Facebook.*$/i, "").trim();
+      return cleanProfileName(og || title);
     } catch {
       return "";
     } finally {
@@ -427,8 +437,7 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
       } catch {
         /* ignore */
       }
-      name = String(name || "").replace(/\s*[|·-]\s*(Messenger|Facebook).*$/i, "").trim();
-      if (/^(messenger|facebook|chats?|messages?|消息|聊天)$/i.test(name)) name = "";
+      name = cleanProfileName(String(name || "").replace(/\s*[|·-]\s*(Messenger|Facebook).*$/i, ""));
     }
     if (!href && cUser) href = `/profile.php?id=${cUser}`;
     if (!href && !name) return null;
