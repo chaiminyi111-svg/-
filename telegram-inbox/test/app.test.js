@@ -1576,8 +1576,21 @@ test("Telegram support inbox end-to-end API", async t => {
       "FB 号要给出主页链接，统计员才推广得出去"
     );
 
-    db.prepare("DELETE FROM channel_accounts WHERE id IN (?, ?)")
-      .run(inserted.lastInsertRowid, fbInserted.lastInsertRowid);
+    // 连昵称都没抓到的 FB 号：账号列要退成可复制的主页地址，不能只显示备注
+    const fbBare = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json,
+          external_id, created_at, updated_at)
+       VALUES ('facebook', 1, ?, 'Facebook 账号', ?, '{}', '61594910314508', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo-fb-bare"), stamp, stamp);
+    const bareRows = (await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie })).data.rows;
+    const bareRow = bareRows.find(entry => entry.id === Number(fbBare.lastInsertRowid));
+    assert.ok(bareRow, "没有昵称的 FB 号也要出现在列表里");
+    assert.equal(bareRow.username, "facebook.com/profile.php?id=61594910314508", "没昵称就给可复制的主页地址");
+    assert.equal(bareRow.promoteUrl, "https://www.facebook.com/profile.php?id=61594910314508");
+
+    db.prepare("DELETE FROM channel_accounts WHERE id IN (?, ?, ?)")
+      .run(inserted.lastInsertRowid, fbInserted.lastInsertRowid, fbBare.lastInsertRowid);
     db.prepare("UPDATE users SET group_id = NULL WHERE id = ?").run(viewerRow.id);
     db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
   });

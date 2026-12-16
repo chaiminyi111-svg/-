@@ -2834,14 +2834,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         ? `@${status.me.username}`
         : (/^@/.test(account.label || "") ? account.label : "");
       const displayName = account.displayName || status.me?.name || "";
+      const promoteUrl = accountAddTarget(account);
       return {
         id: account.id,
         channel: account.channel,
         channelLabel: account.channelLabel,
         label: account.label || "",
-        // Facebook 没有 @用户名，用主页昵称 / 备注占位，别让统计员只看到一条横线
-        username: handle || displayName || (account.channel === "facebook" ? account.label || "" : account.externalId || ""),
-        promoteUrl: accountAddTarget(account),
+        // Facebook 没有 @用户名：有昵称用昵称，没有就把主页地址摆出来，统计员才复制得走
+        username: handle || displayName ||
+          (account.channel === "facebook"
+            ? (promoteUrl ? promoteUrl.replace(/^https?:\/\/(www\.)?/, "") : account.label || "")
+            : account.externalId || ""),
+        promoteUrl,
         nickname: displayName,
         groupName: account.groupName || "",
         online,
