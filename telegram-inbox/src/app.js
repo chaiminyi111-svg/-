@@ -2984,14 +2984,16 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.post("/api/canned-replies", requireAuth, (req, res) => {
     const title = String(req.body?.title || "").trim();
     const content = String(req.body?.content || "").trim();
+    const category = String(req.body?.category || "").trim();
     if (!title || title.length > 40) return jsonError(res, 400, "标题需为 1-40 个字符");
     if (!content || content.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
+    if (category.length > 20) return jsonError(res, 400, "分类不能超过 20 个字符");
 
     const now = nowIso();
     const result = db.prepare(
-      `INSERT INTO canned_replies (title, content, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)`
-    ).run(title, content, req.user.id, now, now);
+      `INSERT INTO canned_replies (title, content, category, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(title, content, category || null, req.user.id, now, now);
     const row = getCannedReplyById(db, Number(result.lastInsertRowid));
     audit(db, req.user.id, "canned_reply.created", "canned_reply", row.id, JSON.stringify({ title }));
     res.status(201).json({ reply: toCannedReply(row) });
@@ -3007,12 +3009,15 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     const nextTitle = req.body?.title !== undefined ? String(req.body.title).trim() : target.title;
     const nextContent = req.body?.content !== undefined ? String(req.body.content).trim() : target.content;
+    const nextCategory = req.body?.category !== undefined ? String(req.body.category || "").trim() : (target.category || "");
     if (!nextTitle || nextTitle.length > 40) return jsonError(res, 400, "标题需为 1-40 个字符");
     if (!nextContent || nextContent.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
+    if (nextCategory.length > 20) return jsonError(res, 400, "分类不能超过 20 个字符");
 
-    db.prepare("UPDATE canned_replies SET title = ?, content = ?, updated_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE canned_replies SET title = ?, content = ?, category = ?, updated_at = ? WHERE id = ?").run(
       nextTitle,
       nextContent,
+      nextCategory || null,
       nowIso(),
       id
     );

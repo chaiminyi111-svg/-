@@ -103,3 +103,24 @@ test("跟进提醒：列建好了，摘要能带出来，到点会计数", () =>
     db.close();
   }
 });
+
+test("快捷回复：分类字段、变量替换、输入 / 调出", () => {
+  const { toCannedReply } = require("../src/util");
+  const db = seed();
+  try {
+    const columns = db.prepare("PRAGMA table_info(canned_replies)").all().map(row => row.name);
+    assert.ok(columns.includes("category"), "canned_replies 缺 category 列");
+    assert.equal(toCannedReply({ id: 1, title: "t", content: "c", category: "报价" }).category, "报价");
+  } finally {
+    db.close();
+  }
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /function applyCannedVariables/, "缺少变量替换");
+  for (const variable of ["客户名", "账号", "客服", "日期"]) {
+    assert.ok(app.includes(`{${variable}}`), `缺少变量 ${variable}`);
+  }
+  assert.match(app, /function slashQuery/, "缺少输入 / 调出");
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.ok(html.includes('id="slashPicker"'));
+  assert.ok(html.includes('id="cannedCategory"'));
+});

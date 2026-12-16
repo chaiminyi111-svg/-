@@ -315,6 +315,8 @@ async function enterInbox() {
   if (isGroupLeaderUser()) await loadUsers();
   await Promise.all([
     loadTranslateConfig(),
+    // 输入框打 / 要用到话术列表，进页面先悄悄拉一份
+    loadCannedReplies().catch(() => {}),
     loadAiPreferences(),
     loadConversations(),
     loadSidebarStats(),
@@ -4290,6 +4292,129 @@ async function saveCustomerProfile() {
 }
 
 /* ---------- Canned replies ---------- */
+const CANNED_VARIABLE_HELP = "{客户名} {账号} {客服} {日期}";
+
+// 插入话术前把变量换成当前会话的真实信息
+function applyCannedVariables(text, conversation = state.active) {
+  const customer = conversation?.title || "亲";
+  const account = conversation?.accountLabel || conversation?.accountName || "";
+  const agent = state.me?.displayName || state.me?.username || "";
+  const today = new Date();
+  const date = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+  return String(text || "")
+    .replace(/\{客户名\}/g, customer)
+    .replace(/\{账号\}/g, account)
+    .replace(/\{客服\}/g, agent)
+    .replace(/\{日期\}/g, date);
+}
+
+function cannedCategories() {
+  const seen = new Set();
+  for (const reply of state.cannedReplies) {
+    if (reply.category) seen.add(reply.category);
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b, "zh-CN"));
+}
+
+function renderCannedCategoryFilter() {
+  const box = $("#cannedCategoryFilter");
+  if (!box) return;
+  const categories = cannedCategories();
+  box.replaceChildren();
+  if (!categories.length) return;
+  const current = state.cannedCategory || "all";
+  const make = (value, label) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.className = value === current ? "active" : "";
+    button.addEventListener("click", () => {
+      state.cannedCategory = value;
+      renderCannedReplies();
+    });
+    return button;
+  };
+  box.append(make("all", "全部"), ...categories.map(name => make(name, name)));
+}
+
+/* ---------- 输入框里打 / 直接挑快捷回复 ---------- */
+function slashQuery(input) {
+  const caret = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, caret);
+  const match = before.match(/(?:^|\n)\/([^\n]{0,20})$/);
+  return match ? { query: match[1], start: caret - match[1].length - 1 } : null;
+}
+
+function slashMatches(query) {
+  const q = query.trim().toLowerCase();
+  return state.cannedReplies
+    .filter(reply => !q
+      || String(reply.title || "").toLowerCase().includes(q)
+      || String(reply.category || "").toLowerCase().includes(q)
+      || String(reply.content || "").toLowerCase().includes(q))
+    .slice(0, 8);
+}
+
+function hideSlashPicker() {
+  const picker = $("#slashPicker");
+  if (picker) picker.hidden = true;
+  state.slashIndex = 0;
+  state.slashToken = null;
+}
+
+function renderSlashPicker() {
+  const input = $("#messageInput");
+  const picker = $("#slashPicker");
+  if (!input || !picker) return;
+  const found = slashQuery(input);
+  if (!found) {
+    hideSlashPicker();
+    return;
+  }
+  const matches = slashMatches(found.query);
+  state.slashToken = found;
+  picker.replaceChildren();
+  if (!matches.length) {
+    const empty = document.createElement("div");
+    empty.className = "slash-picker-empty";
+    empty.textContent = "没有匹配的快捷回复，回车照常发送";
+    picker.appendChild(empty);
+    picker.hidden = false;
+    return;
+  }
+  if (state.slashIndex >= matches.length) state.slashIndex = 0;
+  matches.forEach((reply, index) => {
+    const item = document.createElement("div");
+    item.className = "slash-picker-item" + (index === state.slashIndex ? " active" : "");
+    const title = document.createElement("strong");
+    title.textContent = reply.title;
+    const preview = document.createElement("span");
+    preview.textContent = (reply.category ? `[${reply.category}] ` : "") + reply.content.replace(/\s+/g, " ").slice(0, 60);
+    item.append(title, preview);
+    item.addEventListener("mousedown", event => {
+      event.preventDefault();
+      insertSlashReply(reply);
+    });
+    picker.appendChild(item);
+  });
+  picker.hidden = false;
+}
+
+function insertSlashReply(reply) {
+  const input = $("#messageInput");
+  const token = state.slashToken;
+  if (!input || !token) return;
+  const text = applyCannedVariables(reply.content);
+  input.value = input.value.slice(0, token.start) + text + input.value.slice(token.start + 1 + token.query.length);
+  const caret = token.start + text.length;
+  input.setSelectionRange(caret, caret);
+  hideSlashPicker();
+  updateCharCount();
+  autoResize(input);
+  scheduleDraftSave();
+  input.focus();
+}
+
 async function openCannedModal() {
   if (!state.active) {
     showToast("先选择一个会话", "error");
@@ -4321,6 +4446,12 @@ async function loadCannedReplies() {
 function renderCannedReplies() {
   const list = $("#cannedList");
   list.replaceChildren();
+  renderCannedCategoryFilter();
+
+  const category = state.cannedCategory || "all";
+  const replies = category === "all"
+    ? state.cannedReplies
+    : state.cannedReplies.filter(reply => (reply.category || "") === category);
 
   if (!state.cannedReplies.length) {
     const empty = document.createElement("div");
@@ -4330,7 +4461,15 @@ function renderCannedReplies() {
     return;
   }
 
-  for (const reply of state.cannedReplies) {
+  if (!replies.length) {
+    const empty = document.createElement("div");
+    empty.className = "canned-empty";
+    empty.textContent = `「${category}」分类下还没有话术。`;
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const reply of replies) {
     const item = document.createElement("div");
     item.className = "canned-item";
 
@@ -4339,7 +4478,14 @@ function renderCannedReplies() {
     const title = document.createElement("strong");
     title.textContent = reply.title;
     const meta = document.createElement("span");
-    meta.textContent = reply.createdByName || "团队";
+    if (reply.category) {
+      const chip = document.createElement("em");
+      chip.className = "canned-category-chip";
+      chip.textContent = reply.category;
+      meta.appendChild(chip);
+      meta.appendChild(document.createTextNode(" "));
+    }
+    meta.appendChild(document.createTextNode(reply.createdByName || "团队"));
     head.append(title, meta);
 
     const content = document.createElement("p");
@@ -4380,7 +4526,8 @@ function renderCannedReplies() {
 function insertCannedReply(reply) {
   const input = $("#messageInput");
   const current = input.value.trimEnd();
-  input.value = current ? `${current}\n${reply.content}` : reply.content;
+  const text = applyCannedVariables(reply.content);
+  input.value = current ? `${current}\n${text}` : text;
   updateCharCount();
   autoResize(input);
   $("#cannedModal").hidden = true;
@@ -4393,6 +4540,7 @@ function editCannedReply(reply) {
   $("#cannedFormTitle").textContent = "编辑快捷回复";
   $("#cannedTitle").value = reply.title;
   $("#cannedContent").value = reply.content;
+  if ($("#cannedCategory")) $("#cannedCategory").value = reply.category || "";
   $("#cannedCancel").hidden = false;
   $("#cannedError").hidden = true;
   $("#cannedTitle").focus();
@@ -4417,13 +4565,14 @@ async function saveCannedReply(event) {
   }
 
   const editing = state.editingCannedId;
+  const category = ($("#cannedCategory")?.value || "").trim();
   const button = event.target.querySelector('button[type="submit"]');
   button.disabled = true;
 
   try {
     await api(editing ? `/api/canned-replies/${editing}` : "/api/canned-replies", {
       method: editing ? "PATCH" : "POST",
-      body: { title, content }
+      body: { title, content, category }
     });
     showToast(editing ? "快捷回复已更新" : "快捷回复已创建", "success");
     resetCannedForm();
@@ -8782,13 +8931,40 @@ function bindEvents() {
     updateCharCount();
     autoResize(input);
     scheduleDraftSave();
+    if (state.cannedReplies.length) renderSlashPicker();
   });
   input.addEventListener("compositionstart", () => { state.composing = true; });
   input.addEventListener("compositionend", () => { state.composing = false; });
   window.addEventListener("paste", handlePastedFile, true);
   bindChatFileDrop();
   input.addEventListener("keydown", event => {
+    const picker = $("#slashPicker");
+    const pickerOpen = picker && !picker.hidden;
+    if (pickerOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const count = picker.querySelectorAll(".slash-picker-item").length;
+      if (count) {
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        state.slashIndex = (state.slashIndex + step + count) % count;
+        renderSlashPicker();
+      }
+      return;
+    }
+    if (pickerOpen && event.key === "Escape") {
+      event.preventDefault();
+      hideSlashPicker();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !state.composing && !event.isComposing) {
+      if (pickerOpen) {
+        const matches = slashMatches(state.slashToken?.query || "");
+        if (matches.length) {
+          event.preventDefault();
+          insertSlashReply(matches[state.slashIndex] || matches[0]);
+          return;
+        }
+        hideSlashPicker();
+      }
       event.preventDefault();
       $("#composer").requestSubmit();
     }
