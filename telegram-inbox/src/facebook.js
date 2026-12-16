@@ -351,6 +351,24 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     }
   }
 
+  // messenger 页面标题只有 "Messenger"，昵称得开个临时标签页去主页拿一次
+  async function fetchProfileName(profileId) {
+    let tab;
+    try {
+      tab = await context.newPage();
+      await tab.goto(`https://www.facebook.com/profile.php?id=${profileId}`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20000
+      });
+      const title = await tab.title();
+      return String(title || "").replace(/\s*\|\s*Facebook.*$/i, "").trim();
+    } catch {
+      return "";
+    } finally {
+      await tab?.close().catch(() => {});
+    }
+  }
+
   // 侧栏头像的 aria-label 改版很勤，选不中就退回 c_user cookie + 页面标题，
   // 至少能拿到主页 id，二维码和「复制账号」才做得出来。
   async function loggedInAs() {
@@ -414,6 +432,10 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
     }
     if (!href && cUser) href = `/profile.php?id=${cUser}`;
     if (!href && !name) return null;
+    if (!name) {
+      const profileId = String(href || "").match(/profile\.php\?id=(\d+)/)?.[1] || cUser;
+      if (profileId) name = await fetchProfileName(profileId);
+    }
     const path = String(href || "").replace(/^https?:\/\/[^/]+/, "");
     const idMatch = path.match(/profile\.php\?id=(\d+)/) || path.match(/^\/(\d{5,})\/?$/) ||
       (cUser ? [null, cUser] : null);
