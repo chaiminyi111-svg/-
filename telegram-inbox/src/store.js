@@ -159,9 +159,11 @@ function getConversationCounts(db, options = {}) {
             SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) AS unread,
             SUM(CASE WHEN status = 'open' AND last_message_direction = 'in' THEN 1 ELSE 0 END) AS unanswered,
             SUM(CASE WHEN ? IS NOT NULL AND status = 'open' AND first_response_at IS NULL
-                       AND assigned_at IS NOT NULL AND assigned_at < ? THEN 1 ELSE 0 END) AS overdue
+                       AND assigned_at IS NOT NULL AND assigned_at < ? THEN 1 ELSE 0 END) AS overdue,
+            SUM(CASE WHEN status != 'closed' AND follow_up_at IS NOT NULL AND follow_up_at <= ?
+                     THEN 1 ELSE 0 END) AS followUpDue
      FROM conversations c${whereSql}`
-  ).get(overdueCutoff, overdueCutoff, ...params);
+  ).get(overdueCutoff, overdueCutoff, new Date().toISOString(), ...params);
 
   return {
     all: Number(row.total || 0),
@@ -171,7 +173,8 @@ function getConversationCounts(db, options = {}) {
     closed: Number(row.closed || 0),
     unread: Number(row.unread || 0),
     unanswered: Number(row.unanswered || 0),
-    overdue: Number(row.overdue || 0)
+    overdue: Number(row.overdue || 0),
+    followUpDue: Number(row.followUpDue || 0)
   };
 }
 

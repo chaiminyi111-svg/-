@@ -218,6 +218,8 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
   ensureColumn(db, "messages", "language", "TEXT");
   ensureColumn(db, "messages", "translated_body", "TEXT");
+  ensureColumn(db, "conversations", "follow_up_at", "TEXT");
+  ensureColumn(db, "conversations", "follow_up_note", "TEXT");
   ensureColumn(db, "messages", "translation_language", "TEXT");
   ensureColumn(db, "messages", "delivery_status", "TEXT");
   ensureColumn(db, "messages", "delivery_updated_at", "TEXT");

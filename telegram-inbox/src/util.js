@@ -186,6 +186,8 @@ function toConversationSummary(row) {
     unreadCount: Number(row.unread_count || 0),
     tags: parseTags(row.tags_json),
     notes: row.notes || "",
+    followUpAt: row.follow_up_at || null,
+    followUpNote: row.follow_up_note || "",
     assigneeAiAllowed: Boolean(row.assignee_ai_allowed),
     assigneeAiEnabled: Boolean(row.assignee_ai_enabled),
     assigneeAiMode: row.assignee_ai_mode || "auto",

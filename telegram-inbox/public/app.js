@@ -755,6 +755,7 @@ async function loadConversations(options = {}) {
     renderConversationList();
     renderCounts();
     scheduleSidebarStats();
+    checkFollowUpDue();
 
     if (state.activeId) {
       const active = data.items.find(item => item.id === state.activeId);
@@ -784,11 +785,13 @@ function renderCounts() {
   if ($("#filterUnread")) $("#filterUnread").textContent = counts.unread ?? 0;
   if ($("#filterPending")) $("#filterPending").textContent = counts.unanswered ?? 0;
   if ($("#filterTimeout")) $("#filterTimeout").textContent = counts.overdue ?? 0;
+  if ($("#filterFollowUp")) $("#filterFollowUp").textContent = counts.followUpDue ?? 0;
   document.querySelectorAll(".quick-filters .quick-filter").forEach(button => {
     const value = button.dataset.filter === "unread" ? counts.unread
       : button.dataset.filter === "pending" ? counts.unanswered
         : button.dataset.filter === "timeout" ? counts.overdue
-          : 0;
+          : button.dataset.filter === "followup" ? counts.followUpDue
+            : 0;
     button.classList.toggle("hot", Number(value || 0) > 0);
   });
 
@@ -928,6 +931,14 @@ function buildConversationItem(conversation) {
     dup.textContent = `重复 ×${conversation.duplicateAccounts || conversation.duplicateCount || 2}`;
     dup.title = `同一个客户在 ${conversation.duplicateAccounts || conversation.duplicateCount} 个号上都开了会话`;
     meta.appendChild(dup);
+  }
+  if (conversation.followUpAt) {
+    const due = conversationFollowUpDue(conversation);
+    const chip = document.createElement("span");
+    chip.className = "followup-chip" + (due ? " due" : "");
+    chip.textContent = `⏰ ${followUpShort(conversation.followUpAt)}`;
+    chip.title = conversation.followUpNote || "跟进提醒";
+    meta.appendChild(chip);
   }
   const status = document.createElement("span");
   status.className = "status-chip " + conversation.status;
@@ -1173,7 +1184,7 @@ function conversationSignature(conversation) {
     conversation.lastMessageDirection, conversation.unreadCount, conversation.status,
     conversation.assigneeId, conversation.assigneeName, conversation.groupId,
     conversation.duplicate, conversation.duplicateAccounts, conversation.duplicateCount,
-    conversation.tags
+    conversation.tags, conversation.followUpAt, conversation.followUpNote
   ]);
 }
 
@@ -1387,7 +1398,8 @@ const QUICK_FILTERS = [
   { key: "all", label: "全部" },
   { key: "unread", label: "未读" },
   { key: "pending", label: "待处理" },
-  { key: "timeout", label: "超时" }
+  { key: "timeout", label: "超时" },
+  { key: "followup", label: "待跟进" }
 ];
 
 function quickFilter() {
@@ -1433,6 +1445,11 @@ function conversationIsPending(conversation) {
   return conversation.status === "open" && conversation.lastMessageDirection === "in";
 }
 
+function conversationFollowUpDue(conversation) {
+  if (!conversation.followUpAt || conversation.status === "closed") return false;
+  return new Date(conversation.followUpAt).getTime() <= Date.now();
+}
+
 // 派了单但超过 SLA 还没人回 —— 最容易丢客户的，单独拎出来
 function conversationIsOverdue(conversation) {
   const sla = Number(state.slaMinutes || 0);
@@ -1449,6 +1466,8 @@ function visibleConversations() {
       return items.filter(conversationIsPending);
     case "timeout":
       return items.filter(conversationIsOverdue);
+    case "followup":
+      return items.filter(conversationFollowUpDue);
     default:
       return items;
   }
@@ -4077,6 +4096,101 @@ function renderTeamDaily() {
   }
 }
 
+/* ---------- 跟进提醒 ---------- */
+const FOLLOW_UP_SEEN_KEY = "ailis.followUpSeen";
+
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function toLocalInputValue(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function followUpShort(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const today = new Date();
+  const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const diffDays = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - dayStart) / 86400000);
+  if (diffDays === 0) return `今天 ${time}`;
+  if (diffDays === 1) return `明天 ${time}`;
+  if (diffDays === -1) return `昨天 ${time}`;
+  return `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+}
+
+function renderFollowUpBlock(conversation) {
+  const at = $("#followUpAt");
+  const note = $("#followUpNote");
+  const status = $("#followUpStatus");
+  if (!at || !note || !status) return;
+  if (document.activeElement !== at) at.value = conversation.followUpAt ? toLocalInputValue(conversation.followUpAt) : "";
+  if (document.activeElement !== note) note.value = conversation.followUpNote || "";
+  const due = conversationFollowUpDue(conversation);
+  status.classList.toggle("due", due);
+  status.textContent = conversation.followUpAt
+    ? `${due ? "已到点：" : "已设置："}${followUpShort(conversation.followUpAt)}${conversation.followUpNote ? ` · ${conversation.followUpNote}` : ""}`
+    : "还没设置跟进提醒";
+}
+
+async function saveFollowUp(value) {
+  if (!state.active) return;
+  try {
+    const data = await api(`/api/conversations/${state.active.id}`, {
+      method: "PATCH",
+      body: { followUpAt: value, followUpNote: $("#followUpNote")?.value || "" }
+    });
+    state.active = data.conversation;
+    const index = state.conversations.findIndex(item => item.id === data.conversation.id);
+    if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...data.conversation };
+    renderFollowUpBlock(state.active);
+    renderConversationList();
+    showToast(value ? "已设置跟进提醒" : "已清除跟进提醒", "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+function followUpPresetValue(preset) {
+  const now = new Date();
+  if (preset === "2h") return new Date(now.getTime() + 2 * 3600 * 1000);
+  if (preset === "tomorrow") {
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0);
+    return tomorrow;
+  }
+  return new Date(now.getTime() + 3 * 24 * 3600 * 1000);
+}
+
+// 到点的跟进在本地弹一次，同一个提醒只提醒一次
+function checkFollowUpDue() {
+  const due = (state.conversations || []).filter(conversationFollowUpDue);
+  if (!due.length) return;
+  let seen = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(FOLLOW_UP_SEEN_KEY) || "{}");
+  } catch {
+    seen = {};
+  }
+  const fresh = due.filter(item => seen[item.id] !== item.followUpAt);
+  if (!fresh.length) return;
+  for (const item of fresh) seen[item.id] = item.followUpAt;
+  try {
+    localStorage.setItem(FOLLOW_UP_SEEN_KEY, JSON.stringify(seen));
+  } catch {}
+  playNotificationSound();
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  for (const item of fresh.slice(0, 3)) {
+    new Notification(`该跟进了：${item.title || "客户"}`, {
+      body: item.followUpNote || "你设置的跟进提醒到点了",
+      tag: `followup-${item.id}`,
+      icon: "/agent-icon.png"
+    });
+  }
+}
+
 /* ---------- Customer profile ---------- */
 function renderCustomerPanel() {
   const conversation = state.active;
@@ -4090,6 +4204,7 @@ function renderCustomerPanel() {
     if (hint) hint.textContent = "标签和备注仅团队可见";
   }
 
+  renderFollowUpBlock(conversation);
   renderTagList();
 }
 
@@ -8614,6 +8729,31 @@ function bindEvents() {
   });
   $("#customerNotes").addEventListener("input", markCustomerDirty);
   $("#saveCustomerBtn").addEventListener("click", saveCustomerProfile);
+  $("#followUpSave").addEventListener("click", () => {
+    const value = $("#followUpAt").value;
+    if (!value) {
+      showToast("先选一个跟进时间", "error");
+      return;
+    }
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) {
+      showToast("跟进时间格式不对", "error");
+      return;
+    }
+    saveFollowUp(at.toISOString());
+  });
+  $("#followUpClear").addEventListener("click", () => {
+    $("#followUpAt").value = "";
+    $("#followUpNote").value = "";
+    saveFollowUp(null);
+  });
+  document.querySelectorAll(".follow-up-presets button").forEach(button => {
+    button.addEventListener("click", () => {
+      const at = followUpPresetValue(button.dataset.preset);
+      $("#followUpAt").value = toLocalInputValue(at.toISOString());
+      saveFollowUp(at.toISOString());
+    });
+  });
 
   $("#attachBtn").addEventListener("click", () => {
     if (!canAttachInConversation(state.active)) {

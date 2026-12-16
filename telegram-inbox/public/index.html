@@ -194,6 +194,7 @@
           <button class="quick-filter" type="button" data-filter="unread">未读 <span id="filterUnread">0</span></button>
           <button class="quick-filter" type="button" data-filter="pending">待处理 <span id="filterPending">0</span></button>
           <button class="quick-filter" type="button" data-filter="timeout">超时 <span id="filterTimeout">0</span></button>
+          <button class="quick-filter" type="button" data-filter="followup">待跟进 <span id="filterFollowUp">0</span></button>
         </div>
 
         <div id="bulkAssignBar" class="bulk-assign-bar" hidden>
@@ -320,6 +321,21 @@
                 内部备注
                 <textarea id="customerNotes" rows="3" maxlength="2000" placeholder="记录客户需求、报价、跟进进度……"></textarea>
               </label>
+            </div>
+            <div class="follow-up-block">
+              <div class="section-label">跟进提醒</div>
+              <div class="follow-up-row">
+                <input id="followUpAt" type="datetime-local" aria-label="跟进时间">
+                <input id="followUpNote" maxlength="200" placeholder="提醒内容，例如：问报价是否满意" autocomplete="off">
+                <button id="followUpSave" class="ghost" type="button">设置</button>
+                <button id="followUpClear" class="ghost" type="button">清除</button>
+              </div>
+              <div class="follow-up-presets">
+                <button type="button" data-preset="2h">2 小时后</button>
+                <button type="button" data-preset="tomorrow">明天 10 点</button>
+                <button type="button" data-preset="3d">3 天后</button>
+              </div>
+              <div id="followUpStatus" class="muted-hint">还没设置跟进提醒</div>
             </div>
             <div class="customer-actions">
               <span id="customerDirtyHint" class="muted-hint">修改后记得保存</span>
