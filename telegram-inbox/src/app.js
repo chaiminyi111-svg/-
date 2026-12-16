@@ -2505,7 +2505,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const hasStatus = Object.prototype.hasOwnProperty.call(body, "status");
     const hasNotes = Object.prototype.hasOwnProperty.call(body, "notes");
     const hasTags = Object.prototype.hasOwnProperty.call(body, "tags");
-    if (!hasAssignee && !hasStatus && !hasNotes && !hasTags) {
+    const hasFollowUp = Object.prototype.hasOwnProperty.call(body, "followUpAt")
+      || Object.prototype.hasOwnProperty.call(body, "followUpNote");
+    if (!hasAssignee && !hasStatus && !hasNotes && !hasTags && !hasFollowUp) {
       return jsonError(res, 400, "没有需要更新的字段");
     }
 
@@ -2587,6 +2589,33 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       }
       sets.push("tags_json = ?");
       params.push(JSON.stringify(nextTags));
+    }
+
+    if (hasFollowUp) {
+      let nextFollowUpAt = null;
+      if (Object.prototype.hasOwnProperty.call(body, "followUpAt")) {
+        const raw = body.followUpAt;
+        if (raw === null || raw === "") {
+          nextFollowUpAt = null;
+        } else {
+          const at = new Date(String(raw));
+          if (Number.isNaN(at.getTime())) return jsonError(res, 400, "跟进时间格式不正确");
+          const maxAhead = Date.now() + 365 * 24 * 3600 * 1000;
+          if (at.getTime() > maxAhead) return jsonError(res, 400, "跟进时间最多只能排一年后");
+          nextFollowUpAt = at.toISOString();
+        }
+        sets.push("follow_up_at = ?");
+        params.push(nextFollowUpAt);
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "followUpNote")) {
+        const note = String(body.followUpNote ?? "").trim();
+        if (note.length > 200) return jsonError(res, 400, "跟进备注不能超过 200 个字符");
+        sets.push("follow_up_note = ?");
+        params.push(note);
+      }
+      if (!nextFollowUpAt) {
+        sets.push("follow_up_note = NULL");
+      }
     }
 
     sets.push("updated_at = ?");

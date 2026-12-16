@@ -5454,3 +5454,35 @@ body.image-viewer-open { overflow: hidden; }
 }
 
 .group-create-body label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ui-modal-muted, var(--muted)); }
+
+/* 跟进提醒 */
+.follow-up-block { margin: 10px 0 4px; }
+.follow-up-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.follow-up-row input[type="datetime-local"] { flex: 0 0 auto; }
+.follow-up-row input:not([type]) { flex: 1 1 160px; min-width: 120px; }
+.follow-up-presets { display: flex; gap: 6px; margin-top: 6px; }
+.follow-up-presets button {
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.follow-up-presets button:hover { border-color: var(--ui-accent); color: var(--ui-accent); }
+#followUpStatus { display: block; margin-top: 6px; }
+#followUpStatus.due { color: #c0392b; font-weight: 700; }
+.followup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, .12);
+  color: #0a6ebd;
+  font-size: 10px;
+  font-weight: 700;
+}
+.followup-chip.due { background: #ffe0e0; color: #c0392b; }

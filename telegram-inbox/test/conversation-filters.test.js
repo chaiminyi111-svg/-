@@ -81,3 +81,25 @@ test("侧栏筛选条和按日分组都在页面上", () => {
   assert.match(app, /function visibleConversations\(\)/);
   assert.match(app, /state\.slaMinutes = Number\(data\.slaMinutes/);
 });
+
+test("跟进提醒：列建好了，摘要能带出来，到点会计数", () => {
+  const { toConversationSummary } = require("../src/util");
+  const db = seed();
+  try {
+    const columns = db.prepare("PRAGMA table_info(conversations)").all().map(row => row.name);
+    assert.ok(columns.includes("follow_up_at"), "缺 follow_up_at");
+    assert.ok(columns.includes("follow_up_note"), "缺 follow_up_note");
+
+    const past = new Date(Date.now() - 3600000).toISOString();
+    const future = new Date(Date.now() + 3600000).toISOString();
+    db.prepare("UPDATE conversations SET follow_up_at = ?, follow_up_note = ? WHERE id = 1").run(past, "问报价");
+    db.prepare("UPDATE conversations SET follow_up_at = ? WHERE id = 2").run(future);
+
+    const summary = toConversationSummary(db.prepare("SELECT * FROM conversations WHERE id = 1").get());
+    assert.equal(summary.followUpAt, past);
+    assert.equal(summary.followUpNote, "问报价");
+    assert.equal(getConversationCounts(db, {}).followUpDue, 1, "只有过期的那条算待跟进");
+  } finally {
+    db.close();
+  }
+});
