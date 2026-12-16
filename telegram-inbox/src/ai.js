@@ -632,6 +632,69 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     }
   }
 
+  // 手动要草稿：客服点「AI 草稿」时立刻生成一条，不受自动回复模式限制
+  const draftCooldown = new Map();
+  const DRAFT_COOLDOWN_MS = 3000;
+
+  async function draftFor(conversationId, options = {}) {
+    if (!configured()) {
+      throw new AIError("AI 还没配置，先去「管理 → AI」填接口地址和 Key", "AI_NOT_CONFIGURED");
+    }
+    const conversation = getConversationById(db, conversationId);
+    if (!conversation) throw new AIError("会话不存在", "AI_NOT_FOUND");
+
+    const last = draftCooldown.get(conversationId) || 0;
+    if (Date.now() - last < DRAFT_COOLDOWN_MS) {
+      throw new AIError("刚生成过，缓两秒再点", "AI_TOO_FAST");
+    }
+
+    const context = db.prepare(
+      `SELECT direction, sender_name, body, translated_body
+       FROM messages WHERE conversation_id = ?
+       ORDER BY created_at DESC, id DESC LIMIT ?`
+    ).all(conversationId, Math.min(Math.max(Number(maxContext) || 12, 2), 40)).reverse();
+    if (!context.length) throw new AIError("这个会话还没有消息，没东西可参考", "AI_NO_CONTEXT");
+
+    draftCooldown.set(conversationId, Date.now());
+    const requester = options.user || {};
+    const agent = {
+      id: requester.id || null,
+      display_name: requester.displayName || requester.username || "客服"
+    };
+
+    let reply;
+    try {
+      reply = await requestCompletion(buildPrompt(conversation, agent, context));
+    } catch (error) {
+      draftCooldown.delete(conversationId);
+      logger?.warn("AI 草稿生成失败", error.message);
+      throw error instanceof AIError ? error : new AIError(error.message || "AI 生成草稿失败", "AI_ERROR");
+    }
+
+    const body = reply.slice(0, Math.min(Number(config.maxMessageLength) || 4096, 2000));
+    const latest = db.prepare(
+      "SELECT id FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT 1"
+    ).get(conversationId);
+    const now = nowIso();
+    db.prepare(
+      "UPDATE ai_suggestions SET status = 'dismissed', updated_at = ? WHERE conversation_id = ? AND status = 'pending'"
+    ).run(now, conversationId);
+    const insert = db.prepare(
+      `INSERT INTO ai_suggestions
+         (conversation_id, message_id, agent_id, body, model, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(conversationId, latest?.id || null, agent.id, body, model, now, now);
+    const suggestion = toPublicAiSuggestion(
+      db.prepare("SELECT * FROM ai_suggestions WHERE id = ?").get(Number(insert.lastInsertRowid))
+    );
+    emit({
+      type: "ai.suggestion",
+      conversation: toConversationSummary(getConversationById(db, conversationId)),
+      suggestion
+    });
+    return suggestion;
+  }
+
   function close() {
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -648,6 +711,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     handleInbound,
     resumeQueued,
     processConversation,
+    draftFor,
     close,
     modes: AI_MODES
   };

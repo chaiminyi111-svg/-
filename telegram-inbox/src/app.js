@@ -2220,6 +2220,31 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
+  // 手动要一份 AI 草稿：客服自己点，不用等自动回复
+  app.post("/api/conversations/:id/ai-draft", requireAuth, asyncRoute(async (req, res) => {
+    const id = parseId(req.params.id);
+    const conversation = accessibleConversation(req, id);
+    if (!conversation) return jsonError(res, 404, "会话不存在");
+    if (req.user.role === "viewer") return jsonError(res, 403, "统计员只能查看，不能生成草稿");
+    if (!["admin", "super_admin"].includes(req.user.role) && !req.user.aiAllowed) {
+      return jsonError(res, 403, "还没有 AI 权限，让管理员在「团队」里给你打开");
+    }
+    if (!ai?.draftFor) return jsonError(res, 503, "AI 服务未启用");
+    try {
+      const suggestion = await ai.draftFor(id, { user: req.user });
+      audit(db, req.user.id, "ai.draft_requested", "conversation", id, String(suggestion?.id || ""));
+      res.json({ suggestion });
+    } catch (error) {
+      const status = {
+        AI_NOT_CONFIGURED: 409,
+        AI_TOO_FAST: 429,
+        AI_NO_CONTEXT: 400,
+        AI_NOT_FOUND: 404
+      }[error.code] || 502;
+      jsonError(res, status, error.message || "AI 生成草稿失败");
+    }
+  }));
+
   app.get("/api/conversations/:id/messages", requireAuth, (req, res) => {
     const id = parseId(req.params.id);
     const conversation = accessibleConversation(req, id);

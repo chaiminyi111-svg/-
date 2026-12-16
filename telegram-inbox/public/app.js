@@ -6671,6 +6671,33 @@ function renderAiSuggestion() {
     : messageTime(suggestion.createdAt);
 }
 
+// 手动点「AI 草稿」：按当前对话现写一条，写完还能改
+async function requestAiDraft() {
+  if (!state.active) return;
+  const button = $("#aiDraftBtn");
+  if (button?.disabled) return;
+  if (!state.ai?.configured) {
+    showToast("AI 还没配置，先去「管理 → AI」填接口地址和 Key", "error");
+    return;
+  }
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "生成中…";
+  try {
+    const data = await api(`/api/conversations/${state.active.id}/ai-draft`, { method: "POST" });
+    if (data.suggestion) {
+      state.aiSuggestion = data.suggestion;
+      renderAiSuggestion();
+      showToast("草稿写好了，改完再发", "success");
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
 async function updateAiSuggestion(status) {
   if (!state.active || !state.aiSuggestion) return;
   const suggestion = state.aiSuggestion;
@@ -9423,6 +9450,7 @@ function bindEvents() {
     }
     if (event.key === "Escape") hideMentionPicker();
   });
+  $("#aiDraftBtn").addEventListener("click", requestAiDraft);
   $("#assetsBtn").addEventListener("click", openAssetsModal);
   $("#assetsClose").addEventListener("click", () => { $("#assetsModal").hidden = true; });
   $("#assetsUpload").addEventListener("change", event => {
