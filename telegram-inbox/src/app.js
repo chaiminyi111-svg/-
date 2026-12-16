@@ -2981,6 +2981,72 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ items: listCannedReplies(db) });
   });
 
+  // ---------- 内部备注：客户看不到的组内讨论 ----------
+  const toComment = row => row && {
+    id: row.id,
+    conversationId: row.conversation_id,
+    userId: row.user_id,
+    userName: row.display_name || row.username || "同事",
+    body: row.body,
+    createdAt: row.created_at
+  };
+
+  app.get("/api/conversations/:id/comments", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id || !accessibleConversation(req, id)) return jsonError(res, 404, "会话不存在");
+    const rows = db.prepare(
+      `SELECT c.*, u.display_name, u.username
+         FROM conversation_comments c
+         LEFT JOIN users u ON u.id = c.user_id
+        WHERE c.conversation_id = ?
+        ORDER BY c.id ASC
+        LIMIT 300`
+    ).all(id);
+    res.json({ items: rows.map(toComment) });
+  });
+
+  app.post("/api/conversations/:id/comments", requireAuth, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id || !accessibleConversation(req, id)) return jsonError(res, 404, "会话不存在");
+    if (req.user.role === "viewer") return jsonError(res, 403, "统计员只能查看，不能写内部备注");
+    const body = String(req.body?.body || "").trim();
+    if (!body) return jsonError(res, 400, "备注内容不能为空");
+    if (body.length > 1000) return jsonError(res, 400, "内部备注不能超过 1000 个字符");
+
+    const result = db.prepare(
+      "INSERT INTO conversation_comments (conversation_id, user_id, body, created_at) VALUES (?, ?, ?, ?)"
+    ).run(id, req.user.id, body, nowIso());
+    const row = db.prepare(
+      `SELECT c.*, u.display_name, u.username
+         FROM conversation_comments c
+         LEFT JOIN users u ON u.id = c.user_id
+        WHERE c.id = ?`
+    ).get(Number(result.lastInsertRowid));
+    const comment = toComment(row);
+
+    // @ 到谁，谁收到提醒（按显示名或用户名匹配，忽略大小写）
+    const lowered = body.toLowerCase();
+    const mentioned = db.prepare("SELECT id, display_name, username FROM users WHERE active = 1 AND id != ?")
+      .all(req.user.id)
+      .filter(user => [user.display_name, user.username].filter(Boolean).some(name => {
+        const token = `@${String(name).toLowerCase()}`;
+        const index = lowered.indexOf(token);
+        if (index === -1) return false;
+        const next = lowered.charAt(index + token.length);
+        return !next || /[\s,，。:：;；!！?？、]/.test(next);
+      }))
+      .map(user => user.id);
+
+    broadcaster?.broadcast({
+      type: "comment.created",
+      conversationId: id,
+      conversationTitle: accessibleConversation(req, id)?.title || "",
+      comment,
+      mentions: mentioned
+    });
+    res.status(201).json({ comment });
+  });
+
   // ---------- 素材库：报价单、产品图这些反复要发的文件 ----------
   const assetsDir = path.join(config.dataDir || path.join(config.root, "data"), "assets");
   fs.mkdirSync(assetsDir, { recursive: true });

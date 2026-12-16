@@ -125,6 +125,9 @@ const state = {
   mode: "shared",
   cannedReplies: [],
   assets: [],
+  comments: [],
+  commentsOpen: false,
+  mentionIndex: 0,
   editingCannedId: null,
   customerTags: [],
   customerDirty: false,
@@ -1729,6 +1732,9 @@ async function selectConversation(id) {
   document.body.classList.add("mobile-chat-open");
   $("#chatEmpty").hidden = true;
   $("#chatPanel").hidden = false;
+  state.comments = [];
+  renderComments();
+  if (commentsPanelOpen()) loadComments();
   renderChatHeader();
   renderMessages({ scrollToBottom: Boolean(cached) });
 
@@ -2939,6 +2945,27 @@ function handleRealtime(event) {
     renderStatsReset(state.statsReset);
     scheduleSidebarStats();
     if (!$("#statsModal").hidden) loadStats();
+    return;
+  }
+
+  if (event.type === "comment.created") {
+    const mine = Array.isArray(event.mentions) && event.mentions.includes(state.me?.id);
+    if (state.activeId === event.conversationId) {
+      if (!state.comments.some(item => item.id === event.comment.id)) {
+        state.comments.push(event.comment);
+        renderComments();
+      }
+    }
+    if (mine) {
+      playNotificationSound();
+      showToast(`💬 ${event.comment.userName} 在「${event.conversationTitle || "会话"}」里 @ 了你：${String(event.comment.body).slice(0, 40)}`, "info");
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(`${event.comment.userName} @ 了你`, {
+          body: String(event.comment.body).slice(0, 120),
+          tag: `comment-${event.comment.id}`
+        });
+      }
+    }
     return;
   }
 
@@ -4289,6 +4316,165 @@ async function saveCustomerProfile() {
   } finally {
     button.disabled = false;
     button.textContent = "保存资料";
+  }
+}
+
+/* ---------- 内部备注（客户看不到） ---------- */
+function commentsPanelOpen() {
+  return state.commentsOpen === true;
+}
+
+async function toggleCommentsPanel() {
+  const panel = $("#commentsPanel");
+  if (!panel) return;
+  state.commentsOpen = !commentsPanelOpen();
+  panel.hidden = !state.commentsOpen;
+  if (state.commentsOpen) await loadComments();
+}
+
+async function loadComments() {
+  if (!state.active) return;
+  try {
+    const data = await api(`/api/conversations/${state.active.id}/comments`);
+    state.comments = data.items || [];
+    renderComments();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+function commentBodyNode(body) {
+  const wrap = document.createElement("div");
+  wrap.className = "comment-body";
+  const text = String(body || "");
+  // 把 @某人 高亮出来，方便一眼看到在叫谁
+  const pattern = /(@[^\s@,，。:：;；!！?？、]{1,20})/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) wrap.appendChild(document.createTextNode(text.slice(last, match.index)));
+    const span = document.createElement("span");
+    span.className = "mention";
+    span.textContent = match[0];
+    wrap.appendChild(span);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) wrap.appendChild(document.createTextNode(text.slice(last)));
+  return wrap;
+}
+
+function renderComments() {
+  const list = $("#commentsList");
+  const count = $("#commentsCount");
+  if (count) count.textContent = state.comments.length;
+  if (!list) return;
+  list.replaceChildren();
+  if (!state.comments.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted-hint";
+    empty.textContent = "还没有内部备注。报价底线、客户脾气这些写在对话里，客户看不到。";
+    list.appendChild(empty);
+    return;
+  }
+  for (const comment of state.comments) {
+    const item = document.createElement("div");
+    item.className = "comment-item" + (comment.userId === state.me?.id ? " mine" : "");
+    const meta = document.createElement("div");
+    meta.className = "comment-meta";
+    const who = document.createElement("strong");
+    who.textContent = comment.userName || "同事";
+    const when = document.createElement("span");
+    when.textContent = formatDateTime(comment.createdAt);
+    meta.append(who, when);
+    item.append(meta, commentBodyNode(comment.body));
+    list.appendChild(item);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+function mentionCandidates(query) {
+  const q = String(query || "").toLowerCase();
+  const me = state.me?.id;
+  return (state.users || [])
+    .filter(user => user.id !== me && user.active !== false)
+    .filter(user => !q
+      || String(user.displayName || "").toLowerCase().includes(q)
+      || String(user.username || "").toLowerCase().includes(q))
+    .slice(0, 6);
+}
+
+function hideMentionPicker() {
+  const picker = $("#mentionPicker");
+  if (picker) picker.hidden = true;
+  state.mentionQuery = null;
+}
+
+function renderMentionPicker() {
+  const input = $("#commentInput");
+  const picker = $("#mentionPicker");
+  if (!input || !picker) return;
+  const caret = input.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, caret);
+  const match = before.match(/@([^\s@]{0,12})$/);
+  if (!match) {
+    hideMentionPicker();
+    return;
+  }
+  const candidates = mentionCandidates(match[1]);
+  state.mentionQuery = { start: caret - match[1].length - 1, query: match[1] };
+  picker.replaceChildren();
+  if (!candidates.length) {
+    hideMentionPicker();
+    return;
+  }
+  if (state.mentionIndex >= candidates.length) state.mentionIndex = 0;
+  candidates.forEach((user, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = user.displayName || user.username;
+    if (index === state.mentionIndex) button.style.background = "var(--ui-accent-soft)";
+    button.addEventListener("mousedown", event => {
+      event.preventDefault();
+      insertMention(user);
+    });
+    picker.appendChild(button);
+  });
+  picker.hidden = false;
+}
+
+function insertMention(user) {
+  const input = $("#commentInput");
+  const token = state.mentionQuery;
+  if (!input || !token) return;
+  const name = user.displayName || user.username;
+  const text = `@${name} `;
+  input.value = input.value.slice(0, token.start) + text + input.value.slice(token.start + 1 + token.query.length);
+  const caret = token.start + text.length;
+  input.setSelectionRange(caret, caret);
+  hideMentionPicker();
+  input.focus();
+}
+
+async function submitComment(event) {
+  event.preventDefault();
+  if (!state.active) return;
+  const input = $("#commentInput");
+  const body = input.value.trim();
+  if (!body) return;
+  const button = event.target.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const data = await api(`/api/conversations/${state.active.id}/comments`, {
+      method: "POST",
+      body: { body }
+    });
+    state.comments.push(data.comment);
+    input.value = "";
+    hideMentionPicker();
+    renderComments();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -9049,6 +9235,32 @@ function bindEvents() {
   });
   $("#cannedBtn").addEventListener("click", openCannedModal);
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
+  $("#commentsBtn").addEventListener("click", toggleCommentsPanel);
+  $("#commentForm").addEventListener("submit", submitComment);
+  $("#commentInput").addEventListener("input", renderMentionPicker);
+  $("#commentInput").addEventListener("keydown", event => {
+    const picker = $("#mentionPicker");
+    const open = picker && !picker.hidden;
+    if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const candidates = mentionCandidates(state.mentionQuery?.query || "");
+      if (candidates.length) {
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        state.mentionIndex = (state.mentionIndex + step + candidates.length) % candidates.length;
+        renderMentionPicker();
+      }
+      return;
+    }
+    if (open && (event.key === "Enter" || event.key === "Tab")) {
+      const candidates = mentionCandidates(state.mentionQuery?.query || "");
+      if (candidates.length) {
+        event.preventDefault();
+        insertMention(candidates[state.mentionIndex] || candidates[0]);
+        return;
+      }
+    }
+    if (event.key === "Escape") hideMentionPicker();
+  });
   $("#assetsBtn").addEventListener("click", openAssetsModal);
   $("#assetsClose").addEventListener("click", () => { $("#assetsModal").hidden = true; });
   $("#assetsUpload").addEventListener("change", event => {
