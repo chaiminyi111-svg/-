@@ -412,7 +412,11 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
         data = await response.json();
       } catch {}
       if (!response.ok) {
-        if (publicEndpoint && attempt < maxAttempts && [402, 429, 500, 502, 503, 504].includes(response.status)) {
+        const upstreamDetail = String(data?.error?.message || data?.message || "");
+        // 免费接口偶尔会把请求路由到不存在的模型（Invalid model or alias），这是他们那边抽风，重试通常就好了
+        const flakyRoute = response.status === 400 && /invalid model|model name or alias/i.test(upstreamDetail);
+        if (publicEndpoint && attempt < maxAttempts
+          && ([402, 429, 500, 502, 503, 504].includes(response.status) || flakyRoute)) {
           await sleep(retryDelayMs(response, data, publicMinIntervalMs));
           lastPublicRequestAt = Date.now();
           return send(attempt + 1);
