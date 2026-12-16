@@ -292,6 +292,7 @@
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
               <button id="assigneeQuickBtn" class="ghost" type="button" hidden title="自动挑一个当前接待最少的客服">派给最闲的</button>
+              <button id="commentsBtn" class="ghost" type="button" title="组内讨论，客户看不到">内部备注 <span id="commentsCount">0</span></button>
               <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
             </div>
           </header>
@@ -361,6 +362,21 @@
               <button id="aiDismissSuggestion" class="ghost" type="button">忽略</button>
             </div>
           </div>
+
+          <section id="commentsPanel" class="comments-panel" hidden>
+            <div class="comments-head">
+              <strong>内部备注</strong>
+              <span>只有团队能看到，客户那边不会收到</span>
+            </div>
+            <div id="commentsList" class="comments-list"></div>
+            <form id="commentForm" class="comment-form">
+              <div class="comment-input-wrap">
+                <textarea id="commentInput" rows="2" maxlength="1000" placeholder="讨论这个客户怎么跟……输入 @ 可以叫同事"></textarea>
+                <div id="mentionPicker" class="mention-picker" hidden></div>
+              </div>
+              <button class="primary" type="submit">发送</button>
+            </form>
+          </section>
 
           <form id="composer" class="composer">
             <div id="slashPicker" class="slash-picker" hidden></div>

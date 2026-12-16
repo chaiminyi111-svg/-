@@ -5597,3 +5597,56 @@ body.image-viewer-open { overflow: hidden; }
   display: none;
 }
 .asset-item:hover .asset-del { display: block; }
+
+/* 内部备注 */
+.comments-panel {
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-soft-1, #fafbfc);
+  padding: 8px 14px 10px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.comments-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.comments-head strong { font-size: 12px; }
+.comments-head span { font-size: 11px; color: var(--ui-muted); }
+.comments-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.comment-item {
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.comment-item.mine { border-color: var(--ui-accent); }
+.comment-meta { display: flex; gap: 8px; font-size: 10px; color: var(--ui-muted); margin-bottom: 2px; }
+.comment-body { white-space: pre-wrap; word-break: break-word; }
+.comment-body .mention { color: var(--ui-accent); font-weight: 700; }
+.comment-form { display: flex; gap: 8px; align-items: flex-end; }
+.comment-input-wrap { position: relative; flex: 1; }
+.comment-input-wrap textarea { width: 100%; resize: vertical; }
+.mention-picker {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  min-width: 160px;
+  max-height: 180px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .14);
+  z-index: 20;
+}
+.mention-picker button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mention-picker button:hover { background: var(--ui-accent-soft); }
+#commentsBtn span { font-size: 10px; opacity: .75; }

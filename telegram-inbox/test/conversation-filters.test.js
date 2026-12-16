@@ -145,3 +145,25 @@ test("素材库：表和接口都在，前端入口也挂上了", () => {
   assert.ok(html.includes('id="assetsBtn"'));
   assert.ok(html.includes('id="assetsModal"'));
 });
+
+test("内部备注：表、接口、@提醒都在", () => {
+  const db = seed();
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
+    assert.ok(tables.includes("conversation_comments"), "缺 conversation_comments 表");
+    const columns = db.prepare("PRAGMA table_info(conversation_comments)").all().map(row => row.name);
+    for (const column of ["conversation_id", "user_id", "body", "created_at"]) {
+      assert.ok(columns.includes(column), `conversation_comments 缺 ${column}`);
+    }
+  } finally {
+    db.close();
+  }
+  const server = fs.readFileSync(path.join(__dirname, "..", "src", "app.js"), "utf8");
+  assert.ok(server.includes('"/api/conversations/:id/comments"'));
+  assert.ok(server.includes("comment.created"), "缺少实时推送");
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.ok(html.includes('id="commentsBtn"'));
+  assert.ok(html.includes('id="commentsPanel"'));
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /function renderMentionPicker/);
+});
