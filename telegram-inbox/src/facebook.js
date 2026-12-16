@@ -354,7 +354,9 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
   // 主页标题是 "昵称 | Facebook"，拿不到 og:title 时会只剩站名，这种当没抓到
   function cleanProfileName(raw) {
     const name = String(raw || "").replace(/\s*\|\s*Facebook.*$/i, "").trim();
-    if (/^(facebook|messenger|meta|log ?in|sign ?up|登录|注册|chats?|messages?|profile|首页)$/i.test(name)) return "";
+    if (/^(facebook|messenger|meta|log ?in|sign ?up|登录|注册|chats?|messages?|profile|首页|通知|通知中心|动态|好友|朋友|groups?|watch|marketplace|notifications?|home|feed)$/i.test(name)) {
+      return "";
+    }
     return name;
   }
 
@@ -367,6 +369,9 @@ function createPlaywrightBrowser({ sessionPath, config, logger, account = null }
         waitUntil: "domcontentloaded",
         timeout: 20000
       });
+      // 跳去通知/首页时不认标题，那上面的「通知」不是昵称
+      const landed = String(tab.url() || "");
+      if (!/(profile\.php\?id=|\/me\/|\/\d{6,})/.test(landed)) return "";
       const og = await tab
         .evaluate(() => document.querySelector('meta[property="og:title"]')?.getAttribute("content") || "")
         .catch(() => "");
