@@ -2121,7 +2121,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       mode,
       userId: req.user.id,
       isAdmin: isAdminRole(req.user.role),
-      groupId: scopedGroupId(req.user)
+      groupId: scopedGroupId(req.user),
+      slaMinutes: config.slaFirstResponseMinutes
     });
     const mineWhere = ["assignee_id = ?"];
     const mineParams = [req.user.id];
@@ -2134,7 +2135,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     );
     counts.duplicates = duplicates.reduce((sum, entry) => sum + entry.conversationCount, 0);
     counts.duplicateContacts = duplicates.length;
-    res.json({ ...result, counts, mode });
+    res.json({ ...result, counts, mode, slaMinutes: config.slaFirstResponseMinutes || 0 });
   });
 
   app.get("/api/conversations/:id", requireAuth, (req, res) => {
@@ -2835,7 +2836,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
         : null,
       features: [
         { key: "ai", label: "AI 自动回复", enabled: Boolean(config.aiEnabled && config.aiApiKey) },
-        { key: "translate", label: "自动翻译", enabled: Boolean(config.googleTranslateApiKey) },
+        // 免费通道（google-web / mymemory）不需要 Key，按「翻译服务是否可用」判断
+        { key: "translate", label: "自动翻译", enabled: Boolean(translate?.configured?.()) },
         { key: "media", label: "媒体本地缓存", enabled: true },
         { key: "groups", label: "分组数据隔离", enabled: true },
         { key: "ops", label: "运维巡检", enabled: Boolean(config.opsChatId) }

@@ -146,21 +146,32 @@ function getConversationCounts(db, options = {}) {
     params.push(options.userId);
   }
   const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
+  const slaMinutes = Number(options.slaMinutes) > 0 ? Number(options.slaMinutes) : 0;
+  const overdueCutoff = slaMinutes
+    ? new Date(Date.now() - slaMinutes * 60000).toISOString()
+    : null;
   const row = db.prepare(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned,
             SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
-            SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed
+            SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed,
+            SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) AS unread,
+            SUM(CASE WHEN status = 'open' AND last_message_direction = 'in' THEN 1 ELSE 0 END) AS unanswered,
+            SUM(CASE WHEN ? IS NOT NULL AND status = 'open' AND first_response_at IS NULL
+                       AND assigned_at IS NOT NULL AND assigned_at < ? THEN 1 ELSE 0 END) AS overdue
      FROM conversations c${whereSql}`
-  ).get(...params);
+  ).get(overdueCutoff, overdueCutoff, ...params);
 
   return {
     all: Number(row.total || 0),
     unassigned: Number(row.unassigned || 0),
     open: Number(row.open || 0),
     pending: Number(row.pending || 0),
-    closed: Number(row.closed || 0)
+    closed: Number(row.closed || 0),
+    unread: Number(row.unread || 0),
+    unanswered: Number(row.unanswered || 0),
+    overdue: Number(row.overdue || 0)
   };
 }
 
