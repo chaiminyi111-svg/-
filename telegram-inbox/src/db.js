@@ -268,6 +268,10 @@ function openDatabase(dbPath) {
   ensureColumn(db, "channel_accounts", "egress_ip", "TEXT");
   ensureColumn(db, "channel_accounts", "egress_country", "TEXT");
   ensureColumn(db, "channel_accounts", "egress_checked_at", "TEXT");
+  // 每个号一条对外落地页：slug 不可猜，target 是客户点开后的加好友地址
+  ensureColumn(db, "channel_accounts", "landing_slug", "TEXT");
+  ensureColumn(db, "channel_accounts", "landing_target", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_accounts_landing ON channel_accounts(landing_slug)");
   migrateLeads(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_account ON conversations(account_id)");
   db.exec("UPDATE users SET ai_allowed = 1 WHERE role IN ('admin', 'super_admin')");

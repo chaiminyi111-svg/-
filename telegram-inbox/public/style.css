@@ -5670,3 +5670,21 @@ body.image-viewer-open { overflow: hidden; }
 }
 .mention-picker button:hover { background: var(--ui-accent-soft); }
 #commentsBtn span { font-size: 10px; opacity: .75; }
+
+/* 统计员推广账号表：落地页一列 */
+.landing-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.landing-short {
+  font-size: 11px;
+  color: #3d5a75;
+  word-break: break-all;
+}
+
+.landing-cell.is-idle .landing-short {
+  color: #9aa7b4;
+}
