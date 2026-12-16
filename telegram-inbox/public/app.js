@@ -8512,6 +8512,16 @@ function accountStatusLabel(account) {
 // 两步验证密码输入框会被轮询重渲染冲掉，先记住用户已经敲进去的内容
 const pendingAccountPasswords = new Map();
 
+// 卡上显示的可复制身份：优先主页链接，其次 @用户名 / 手机号
+function accountHandleText(account) {
+  const me = account.status?.me || {};
+  if (me.url) return String(me.url).replace(/^https?:\/\/(www\.)?/, "");
+  if (me.username) return `@${me.username}`;
+  if (/^@/.test(account.label || "")) return account.label;
+  if (account.channel === "facebook") return account.displayName || account.externalId || "";
+  return account.externalId || "";
+}
+
 function renderAccountCards(container, accounts, overview, emptyText) {
   if (!container) return;
   container.replaceChildren();
@@ -8531,10 +8541,14 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       ? "WhatsApp 个人号"
       : account.channel === "telegram_bot" ? "Telegram Bot"
         : account.channel === "facebook" ? "Facebook" : "Telegram 个人号";
-    title.textContent = `${channelName} · ${account.label || account.displayName || "账号"}`;
+    title.textContent = `${channelName} · ${account.displayName || account.label || "账号"}`;
     const status = document.createElement("div");
-    const identity = account.displayName || account.externalId || "";
-    status.textContent = `${identity ? identity + " · " : ""}${accountStatusLabel(account)} · ${stats.conversationCount || 0} 个客户${stats.unassignedCount ? `（${stats.unassignedCount} 待分配）` : ""}`;
+    const handle = accountHandleText(account);
+    const bits = [accountStatusLabel(account), `${stats.conversationCount || 0} 个客户`];
+    if (stats.unassignedCount) bits.push(`${stats.unassignedCount} 待分配`);
+    if (stats.unreadCount) bits.push(`${stats.unreadCount} 条未读`);
+    if (stats.lastMessageAt) bits.push(`最后 ${conversationTime(stats.lastMessageAt)}`);
+    status.textContent = `${handle ? handle + " · " : ""}${bits.join(" · ")}`;
     if (account.status?.error) {
       const error = document.createElement("div");
       error.className = "admin-warning";
@@ -8635,6 +8649,15 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     }
     const actions = document.createElement("div");
     actions.className = "admin-actions";
+    const qrAction = document.createElement("button");
+    qrAction.type = "button";
+    qrAction.className = "mini-button";
+    qrAction.textContent = "加号二维码";
+    qrAction.title = "生成让客户加这个号的二维码，可复制链接";
+    qrAction.addEventListener("click", () =>
+      openAccountQr(account.id, account.displayName || account.label || "", account.status?.me?.username || "")
+    );
+    actions.appendChild(qrAction);
     const addAction = (label, action, danger = false) => {
       const button = document.createElement("button");
       button.className = "mini-button" + (danger ? " danger" : "");
