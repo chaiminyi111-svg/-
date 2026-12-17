@@ -290,6 +290,32 @@ test("deleting an account with conversations is rejected", async t => {
   assert.ok(accounts.get(ctx.admin, row.id));
 });
 
+test("超级管理员能删组长名下的号（连会话一起删）", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const row = await accounts.createAccount(ctx.leader, "whatsapp_web", "组长名下的号");
+  insertConversation(ctx.db, {
+    chatId: `waweb:${row.id}:8613800000002`,
+    channel: "whatsapp_web",
+    accountId: row.id,
+    assigneeId: ctx.alice.id
+  });
+
+  await assert.rejects(
+    () => accounts.remove(ctx.admin, row.id),
+    error => error.code === "CONFLICT",
+    "有会话还是要二次确认"
+  );
+  const result = await accounts.remove(ctx.admin, row.id, { withConversations: true });
+  assert.equal(result.removedConversations, 1);
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE id = ?").get(row.id).c, 0);
+});
+
 test("删除账号可以连会话一起删", async t => {
   const ctx = setup();
   const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
@@ -640,7 +666,7 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
     method: "POST", cookie: adminCookie,
     body: { channel: "whatsapp_web", label: "超管不该能上号" }
   });
-  assert.equal(superAttempt.response.status, 403, "超级管理员不上号");
+  assert.equal(superAttempt.response.status, 403, "新建账号仍由组长做");
 
   const first = await httpRequest(base, "/api/accounts", {
     method: "POST", cookie: leaderCookie,
