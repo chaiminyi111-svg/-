@@ -516,24 +516,29 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(rowById(id));
   }
 
-  async function remove(user, id) {
+  // withConversations：连这个号下面的会话一起删（含聊天记录），删除后统计里的历史也不再有这些会话
+  async function remove(user, id, options = {}) {
     assertLeader(user);
     const row = rowById(id);
     assertCanManage(user, row);
-    const count = Number(
-      db.prepare("SELECT COUNT(*) AS c FROM conversations WHERE account_id = ?").get(id).c
-    );
-    if (count > 0) {
-      throw new AccountError("该账号已有会话，不能删除；可以先退出登录", "CONFLICT");
+    const conversationIds = db.prepare("SELECT id FROM conversations WHERE account_id = ?").all(id).map(item => Number(item.id));
+    if (conversationIds.length && !options.withConversations) {
+      throw new AccountError(
+        `该账号下面还有 ${conversationIds.length} 个会话，不能直接删除；可以选「连会话一起删除」`,
+        "CONFLICT"
+      );
     }
     const service = services.get(row.id);
     if (service) {
       try { await service.logout(); } catch {}
       services.delete(row.id);
     }
+    if (conversationIds.length) {
+      db.prepare("DELETE FROM conversations WHERE account_id = ?").run(id);
+    }
     try { fs.rmSync(row.session_path, { recursive: true, force: true }); } catch {}
     db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(id);
-    return { ok: true };
+    return { ok: true, removedConversations: conversationIds.length };
   }
 
   async function sendReply(conversation, text, user, options = {}) {

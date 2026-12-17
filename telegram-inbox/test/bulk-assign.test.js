@@ -197,7 +197,7 @@ test("一键派单接口：组长只能派本组未派单会话，超管只兜�
   assert.equal(leaderResult.assigned.length, 3);
   assert.equal(leaderResult.skipped.length, 0);
   const assignees = new Set(leaderResult.assigned.map(item => item.agentId));
-  assert.equal(assignees.size, 2, "两个客服轮流接单");
+  assert.equal(assignees.size, 3, "组长和两个客服一起轮流接单");
   for (const id of [g1, g2, g3]) {
     assert.notEqual(db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(id).assignee_id, null);
   }
@@ -322,7 +322,7 @@ test("没人在线就不派，等人上线再派", () => {
   }
 });
 
-test("组长不参与自动派单，只派给客服", () => {
+test("组长（管理员）也是接单人：只有组长在线就派给组长", () => {
   const { db, groupId, agents, conversations } = seed();
   try {
     const now = new Date().toISOString();
@@ -335,15 +335,20 @@ test("组长不参与自动派单，只派给客服", () => {
       ignoreEnabled: true,
       onlineIds: new Set([leaderId])
     });
-    assert.equal(assigned.length, 0, "只有组长在线也不派");
-    assert.ok(conversations.every(id => assigneeOf(db, id) !== leaderId));
+    assert.equal(assigned.length, 4);
+    assert.ok(assigned.every(item => item.agentId === leaderId), "只有组长在线就派给组长");
 
+    // 组长和一个客服都在线：两个人都在候选里，轮着分
+    db.prepare("UPDATE conversations SET assignee_id = NULL, assigned_at = NULL").run();
+    saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
     const mixed = assignMany(db, conversations, {}, {
       ignoreEnabled: true,
       onlineIds: new Set([leaderId, agents[1]])
     });
     assert.equal(mixed.assigned.length, 4);
-    assert.ok(mixed.assigned.every(item => item.agentId === agents[1]), "有客服在线就派给客服");
+    const ids = mixed.assigned.map(item => item.agentId);
+    assert.equal(new Set(ids).size, 2, "组长和客服都要分到");
+    assert.ok(ids.every(id => id === leaderId || id === agents[1]));
   } finally {
     db.close();
   }
@@ -370,17 +375,20 @@ test("客服全停用时，一键派单派给本组管理员（组长自己也�
   }
 });
 
-test("有客服在时，自动派单不会把会话塞给管理员", () => {
-  const { db, groupId, conversations } = seed();
+test("停用的客服不接单：只在启用中的客服和组长里挑", () => {
+  const { db, groupId, agents, conversations } = seed();
   try {
     const now = new Date().toISOString();
+    db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(agents[0]);
     db.prepare(
       `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
        VALUES ('leader', '华东', 'x', 'admin', 1, ?, ?, ?)`
     ).run(groupId, now, now);
     saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
-    const picked = autoAssignConversation(db, conversations[0], {}, {});
-    assert.notEqual(picked?.displayName, "华东", "客服还在就不该派给组长");
+    const online = new Set([agents[0], agents[1], agents[2]]);
+    const picked = conversations.map(id => autoAssignConversation(db, id, {}, { onlineIds: online }));
+    assert.ok(picked.every(item => item && item.id !== agents[0]), "停用的客服不接单");
+    assert.ok(picked.every(item => [agents[1], agents[2]].includes(item.id)));
   } finally {
     db.close();
   }

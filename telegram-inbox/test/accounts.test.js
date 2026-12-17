@@ -290,6 +290,33 @@ test("deleting an account with conversations is rejected", async t => {
   assert.ok(accounts.get(ctx.admin, row.id));
 });
 
+test("删除账号可以连会话一起删", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const row = await accounts.createAccount(ctx.leader, "whatsapp_web", "WhatsApp 二号");
+  const conversationId = insertConversation(ctx.db, {
+    chatId: `waweb:${row.id}:8613800000001`,
+    channel: "whatsapp_web",
+    accountId: row.id,
+    assigneeId: ctx.alice.id
+  });
+  ctx.db.prepare(
+    `INSERT INTO messages (conversation_id, direction, sender_name, body, created_at)
+     VALUES (?, 'in', '客户', '你好', ?)`
+  ).run(conversationId, nowIso());
+
+  const result = await accounts.remove(ctx.leader, row.id, { withConversations: true });
+  assert.equal(result.removedConversations, 1);
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS c FROM conversations WHERE id = ?").get(conversationId).c, 0);
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS c FROM messages WHERE conversation_id = ?").get(conversationId).c, 0, "聊天记录一起清掉");
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS c FROM channel_accounts WHERE id = ?").get(row.id).c, 0, "账号本身也删掉");
+});
+
 test("legacy single-account schema is rebuilt and employee accounts move to an admin", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "accounts-migrate-"));
   const dbPath = path.join(dir, "legacy.db");
