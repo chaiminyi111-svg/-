@@ -8699,6 +8699,13 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       qr.innerHTML = `<img src="${account.status.qr}" alt="登录二维码" width="240" height="240"><p>用手机 ${account.channel === "whatsapp_web" ? "WhatsApp" : "Telegram"} 扫码登录。</p>`;
       row.appendChild(qr);
     }
+    if (account.status?.pairingCode?.code) {
+      const pairing = document.createElement("div");
+      pairing.className = "pairing-code";
+      pairing.innerHTML = `<p>手机号配对码</p><strong>${escapeHtml(account.status.pairingCode.code)}</strong>
+        <p>手机 WhatsApp → 设置 → 已连接的设备 → 用手机号连接 → 输入这 8 位（几分钟内有效）。</p>`;
+      row.appendChild(pairing);
+    }
     if (account.status?.passwordRequired) {
       const form = document.createElement("form");
       form.className = "channel-form account-password";
@@ -8773,6 +8780,7 @@ function renderAccountCards(container, accounts, overview, emptyText) {
     } else {
       if (!account.status?.running) {
         addAction(account.status?.loginInProgress ? "刷新二维码" : "扫码登录", account.status?.loginInProgress ? "relogin" : "login");
+        if (account.channel === "whatsapp_web") addAction("手机号配对", "pairing");
       }
       addAction("重连", "reconnect");
     }
@@ -9036,6 +9044,8 @@ async function adminAccountAction(action, accountId) {
   if (!accountId) return;
   const confirmText = action === "relogin"
     ? "重新生成二维码会先断开当前登录，确定继续？"
+    : action === "pairing"
+      ? "会先断开当前连接，再用这个号的手机号生成配对码，确定继续？"
     : action === "remove"
       ? "删除后需要重新添加；已有会话的账号不能删除。确定继续？"
       : action === "reconnect"
@@ -9048,6 +9058,9 @@ async function adminAccountAction(action, accountId) {
     if (action === "remove") {
       await api(`/api/accounts/${accountId}`, { method: "DELETE" });
       showToast("渠道账号已删除", "success");
+    } else if (action === "pairing") {
+      const data = await api(`/api/accounts/${accountId}/pairing-code`, { method: "POST", body: {} });
+      showToast(`配对码 ${data.code}，手机上输入这 8 位`, "success");
     } else {
       const path = action === "login" ? "login"
         : action === "relogin" ? "relogin"
