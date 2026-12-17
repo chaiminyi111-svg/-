@@ -508,7 +508,7 @@ function isAdminUser() {
 
 // 组长级权限：本组管理员、客服、统计员一视同仁（上号、派单）；超管只做配置
 function isGroupLeaderUser() {
-  return ["admin", "agent", "viewer"].includes(state.me?.role);
+  return ["super_admin", "admin", "agent", "viewer"].includes(state.me?.role);
 }
 
 function applyRoleScope() {

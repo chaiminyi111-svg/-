@@ -45,8 +45,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return config.personalAccountsEnabled !== false;
   }
 
-  // 组长级权限：本组管理员、客服、统计员都可以给本组上号
-  const LEADER_ROLES = new Set(["admin", "agent", "viewer"]);
+  // 组长级权限：本组管理员、客服、统计员都可以给本组上号；超级管理员兜底，能管所有组的号
+  const LEADER_ROLES = new Set(["admin", "agent", "viewer", "super_admin"]);
 
   function isLeader(user) {
     return Boolean(user) && LEADER_ROLES.has(user.role);
@@ -127,12 +127,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       isLeader(user) ? "这个号不在你的分组" : "需要组长权限才能管理渠道账号",
       "FORBIDDEN"
     );
-  }
-
-  function assertNotSuperAdmin(user) {
-    if (isSuperAdmin(user)) {
-      throw new AccountError("超级管理员不上号：扫码登录、退出、重连都由本组组长操作", "FORBIDDEN");
-    }
   }
 
   function assertLeader(user) {
@@ -459,7 +453,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function beginLogin(user, id) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
@@ -471,7 +464,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function requestPairingCode(user, id) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     if (row.channel !== "whatsapp_web") {
@@ -490,7 +482,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function submitPassword(user, id, password) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     const service = services.get(row.id);
@@ -501,7 +492,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function logout(user, id) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     const service = services.get(row.id);
@@ -603,7 +593,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function importSession(user, id, state) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     if (row.channel !== "facebook") {
@@ -620,7 +609,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
 
   async function reconnect(user, id) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
@@ -633,7 +621,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   // 给号绑代理：香港登的号走香港 IP，别让所有号共用服务器那个机房 IP
   async function setProxy(user, id, proxyUrl) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     if (row.channel === "telegram_bot") {
@@ -671,7 +658,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
   // 测代理并记下出口 IP：后台「测出口」和看门狗漂移告警都用它
   async function testProxy(user, id, proxyUrl) {
     assertLeader(user);
-    assertNotSuperAdmin(user);
     const row = rowById(id);
     assertCanManage(user, row);
     const raw = String(proxyUrl ?? "").trim() || String(row.proxy_url || "").trim();
