@@ -240,6 +240,7 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "tags_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "conversations", "assigned_at", "TEXT");
   ensureColumn(db, "conversations", "detected_language", "TEXT");
+  ensureColumn(db, "groups", "default_reply_language", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
   ensureColumn(db, "messages", "language", "TEXT");

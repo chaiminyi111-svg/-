@@ -666,6 +666,19 @@
         <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束后才会接到下一个。手动分配也受这个上限约束。已关闭的会话不占名额。</p>
       </div>
 
+      <div class="team-auto" id="teamReplyLanguageBlock" hidden>
+        <div class="section-label">本组默认回复语言</div>
+        <form id="groupReplyLanguageForm" class="assignment-form">
+          <label>
+            客服打开会话时默认用
+            <select id="groupReplyLanguage"></select>
+          </label>
+          <p class="channel-note">只影响本组的会话：客服打开聊天时回复语言默认就是它，单条会话里还能临时改。选「跟随客户」就按客户说的语言回。</p>
+          <button class="primary" type="submit">保存默认语言</button>
+          <div id="groupReplyLanguageError" class="form-error" hidden></div>
+        </form>
+      </div>
+
     </div>
   </div>
 

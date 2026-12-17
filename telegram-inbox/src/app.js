@@ -105,6 +105,7 @@ const {
   createInvite,
   deleteGroup,
   setGroupLeader,
+  setGroupReplyLanguage,
   setGroupPlan,
   listInvites,
   revokeInvite,
@@ -755,7 +756,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const session = createSession(db, user.id, config.sessionDays);
     setSessionCookie(req, res, session.token, config.sessionDays, config);
     audit(db, user.id, "auth.login", "user", user.id, totpCode ? JSON.stringify({ totp: true }) : null);
-    res.json({ user: { ...toPublicUser(user), canDispatch: canDispatch(user) } });
+    res.json({
+      user: { ...toPublicUser(user), canDispatch: canDispatch(user), groupReplyLanguage: groupReplyLanguageOf(user) }
+    });
   });
 
   app.post("/api/auth/register", (req, res) => {
@@ -767,7 +770,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       setSessionCookie(req, res, session.token, config.sessionDays, config);
       loginAttempts.delete(ip);
       audit(db, user.id, "auth.registered", "user", user.id, JSON.stringify({ groupId: user.group_id }));
-      res.status(201).json({ user: toPublicUser(user) });
+      res.status(201).json({
+        user: { ...toPublicUser(user), groupReplyLanguage: groupReplyLanguageOf(user) }
+      });
     } catch (error) {
       if (error.code === "INVALID") return jsonError(res, 400, error.message);
       if (error.code === "DUPLICATE") return jsonError(res, 409, error.message);
@@ -824,7 +829,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const fallbackLimit = Number(config.groupAgentLimit) || 5;
     const plan = req.user.groupId ? getGroupPlan(db, req.user.groupId) : describePlan(null);
     res.json({
-      user: { ...req.user, canDispatch: canDispatch(req.user) },
+      user: { ...req.user, canDispatch: canDispatch(req.user), groupReplyLanguage: groupReplyLanguageOf(req.user) },
       agentLimit: plan.tier ? plan.agentLimit : fallbackLimit,
       plan
     });
@@ -865,6 +870,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (error.code === "NOT_FOUND") return jsonError(res, 404, error.message);
     if (error.code === "DUPLICATE") return jsonError(res, 409, error.message);
     throw error;
+  }
+
+  function groupReplyLanguageOf(user) {
+    if (!user?.groupId) return "auto";
+    const row = db.prepare("SELECT default_reply_language FROM groups WHERE id = ?").get(user.groupId);
+    return row?.default_reply_language || "auto";
   }
 
   function groupAccessible(req, id) {
@@ -947,6 +958,17 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的分配规则");
     try {
       res.json({ assignment: saveGroupAssignment(db, req.user, id, req.body || {}) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  app.put("/api/groups/:id/reply-language", requireLeaderOrAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的默认回复语言");
+    try {
+      res.json({ group: setGroupReplyLanguage(db, req.user, id, req.body?.language) });
     } catch (error) {
       groupError(res, error);
     }
