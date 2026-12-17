@@ -5,7 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { openDatabase } = require("../src/db");
-const { assignMany, saveSettings } = require("../src/assignment");
+const { assignMany, autoAssignConversation, saveSettings } = require("../src/assignment");
+const { getConversationCounts } = require("../src/store");
 
 function seed() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bulkassign-"));
@@ -343,6 +344,62 @@ test("组长不参与自动派单，只派给客服", () => {
     });
     assert.equal(mixed.assigned.length, 4);
     assert.ok(mixed.assigned.every(item => item.agentId === agents[1]), "有客服在线就派给客服");
+  } finally {
+    db.close();
+  }
+});
+
+test("客服全停用时，一键派单派给本组管理员（组长自己也接单）", () => {
+  const { db, groupId, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    db.prepare("UPDATE users SET active = 0 WHERE id IN (?, ?, ?)").run(...agents);
+    const leader = Number(db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('leader', '华东', 'x', 'admin', 1, ?, ?, ?)`
+    ).run(groupId, now, now).lastInsertRowid);
+    db.prepare("UPDATE groups SET leader_id = ? WHERE id = ?").run(leader, groupId);
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+
+    const withoutAdmins = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
+    assert.equal(withoutAdmins.assigned.length, 0, "不显式带上管理员时还是只认客服");
+
+    const { assigned, skipped } = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      strategy: "least_active",
+      includeAdmins: true
+    });
+    assert.equal(skipped.length, 0);
+    assert.equal(assigned.length, conversations.length);
+    assert.ok(assigned.every(item => item.agentId === leader), "全都派给本组管理员");
+  } finally {
+    db.close();
+  }
+});
+
+test("自动派单不会因为 includeAdmins 之外的原因把会话塞给管理员", () => {
+  const { db, groupId, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    db.prepare("UPDATE users SET active = 0 WHERE id IN (?, ?, ?)").run(...agents);
+    db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('leader', '华东', 'x', 'admin', 1, ?, ?, ?)`
+    ).run(groupId, now, now);
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+    assert.equal(autoAssignConversation(db, conversations[0], {}, {}), null, "自动派单只认客服");
+  } finally {
+    db.close();
+  }
+});
+
+test("未分配计数区分「未分配」和「未分配且待处理」", () => {
+  const { db, conversations } = seed();
+  try {
+    db.prepare("UPDATE conversations SET status = 'closed' WHERE id = ?").run(conversations[0]);
+    const counts = getConversationCounts(db, { isAdmin: true });
+    assert.equal(counts.unassigned, 4);
+    assert.equal(counts.unassignedOpen, 3, "一键派单只派 open 的，按钮数字要按这个来");
   } finally {
     db.close();
   }

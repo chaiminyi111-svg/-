@@ -733,7 +733,10 @@ function createWhatsAppWebService({
     if (message.messageStubType) return null;
 
     const inboundPayload = unwrapMessageContent(message.message || {});
-    if (isOnlyProtocolPayload(inboundPayload)) return null;
+    if (isOnlyProtocolPayload(inboundPayload)) {
+      logger?.warn("[诊断] 忽略协议消息", { chat: jid, keys: payloadKeys(inboundPayload) });
+      return null;
+    }
 
     const content = contentOf(message);
     if (content.type === "unknown" && !message.message) return null;

@@ -153,6 +153,7 @@ function getConversationCounts(db, options = {}) {
   const row = db.prepare(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned,
+            SUM(CASE WHEN assignee_id IS NULL AND status = 'open' THEN 1 ELSE 0 END) AS unassigned_open,
             SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
             SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed,
@@ -168,6 +169,8 @@ function getConversationCounts(db, options = {}) {
   return {
     all: Number(row.total || 0),
     unassigned: Number(row.unassigned || 0),
+    // 一键派单只派 open 的，计数得和后端同一个口径，不然按钮上的数字和实际派出去的对不上
+    unassignedOpen: Number(row.unassigned_open || 0),
     open: Number(row.open || 0),
     pending: Number(row.pending || 0),
     closed: Number(row.closed || 0),
