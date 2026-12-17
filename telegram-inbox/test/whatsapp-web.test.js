@@ -551,7 +551,11 @@ test("查不到线上版本时退回包里自带的，也不会抛错", async ()
 test("手机号配对码：能出码，号码去符号，短号直接拒", async () => {
   const ctx = createTestContext();
   try {
-    const result = await ctx.service.requestPairingCode("+852 4691 1728");
+    // 真机上要等握手出码后才能要配对码，这里照实模拟
+    const pending = ctx.service.requestPairingCode("+852 4691 1728");
+    await flush();
+    ctx.fake.handlers.get("connection.update")({ qr: "2@handshake" });
+    const result = await pending;
     assert.equal(result.code, "ABCD1234");
     assert.equal(result.phone, "85246911728");
     assert.equal(ctx.fake.client.lastPairingPhone, "85246911728", "传给 WhatsApp 的号码要纯数字");
