@@ -246,6 +246,7 @@ function openDatabase(dbPath) {
   ensureColumn(db, "messages", "language", "TEXT");
   ensureColumn(db, "messages", "translated_body", "TEXT");
   ensureColumn(db, "canned_replies", "category", "TEXT");
+  ensureColumn(db, "canned_replies", "asset_id", "INTEGER");
   ensureColumn(db, "conversations", "follow_up_at", "TEXT");
   ensureColumn(db, "conversations", "follow_up_note", "TEXT");
   ensureColumn(db, "messages", "translation_language", "TEXT");

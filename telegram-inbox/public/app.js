@@ -267,6 +267,7 @@ const state = {
   filters: { scope: "all", status: "all", q: "" },
   mode: "shared",
   cannedReplies: [],
+  cannedAsset: null,
   assets: [],
   comments: [],
   commentsOpen: false,
@@ -3470,7 +3471,7 @@ function attachmentMessageType(file) {
   return "document";
 }
 
-async function uploadAttachment(file) {
+async function uploadAttachment(file, captionOverride) {
   if (!state.active || !file || state.uploading) return;
   const conversation = state.active;
   const conversationId = conversation.id;
@@ -3498,7 +3499,8 @@ async function uploadAttachment(file) {
     return;
   }
   const captionInput = $("#messageInput");
-  const caption = captionInput.value.trim();
+  const fromOverride = captionOverride !== undefined;
+  const caption = String(fromOverride ? captionOverride : captionInput.value).trim();
   if (caption.length > 1024) {
     showToast("附件说明不能超过 1024 个字符", "error");
     return;
@@ -3531,9 +3533,11 @@ async function uploadAttachment(file) {
     optimistic: true
   });
   renderMessages({ scrollToBottom: true });
-  captionInput.value = "";
-  updateCharCount();
-  autoResize(captionInput);
+  if (!fromOverride) {
+    captionInput.value = "";
+    updateCharCount();
+    autoResize(captionInput);
+  }
   button.disabled = true;
   button.textContent = "上传中…";
   renderTelegramState();
@@ -3580,7 +3584,7 @@ async function uploadAttachment(file) {
     showToast("附件已发送", "success");
   } catch (error) {
     dropOptimisticMessage(tempId, conversationId);
-    if (state.activeId === conversationId && !captionInput.value.trim()) {
+    if (!fromOverride && state.activeId === conversationId && !captionInput.value.trim()) {
       captionInput.value = caption;
       updateCharCount();
       autoResize(captionInput);
@@ -5020,6 +5024,8 @@ function slashQuery(input) {
 function slashMatches(query) {
   const q = query.trim().toLowerCase();
   return state.cannedReplies
+    // 只发图的快捷回复没有文字可插，走「快捷回复 → 发图」
+    .filter(reply => String(reply.content || "").trim())
     .filter(reply => !q
       || String(reply.title || "").toLowerCase().includes(q)
       || String(reply.category || "").toLowerCase().includes(q)
@@ -5099,10 +5105,54 @@ async function openCannedModal() {
 
 function resetCannedForm() {
   state.editingCannedId = null;
+  state.cannedAsset = null;
   $("#cannedForm").reset();
   $("#cannedFormTitle").textContent = "新增快捷回复";
   $("#cannedCancel").hidden = true;
   $("#cannedError").hidden = true;
+  renderCannedImagePreview();
+}
+
+function renderCannedImagePreview() {
+  const asset = state.cannedAsset;
+  const preview = $("#cannedImagePreview");
+  const thumb = $("#cannedImageThumb");
+  const name = $("#cannedImageName");
+  if (preview) preview.hidden = !asset;
+  if (thumb) thumb.src = asset ? asset.url : "";
+  if (name) name.textContent = asset ? (asset.name || "已选择图片") : "未选择";
+}
+
+async function pickCannedImage(file) {
+  if (!file) return;
+  if (!String(file.type || "").startsWith("image/")) {
+    showToast("只能选图片", "error");
+    return;
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    showToast("配图不能超过 12MB", "error");
+    return;
+  }
+  const hint = $("#cannedImageHint");
+  if (hint) hint.textContent = "上传中…";
+  try {
+    const response = await fetch(`/api/assets?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": file.type || "image/png" },
+      body: file
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "上传失败");
+    state.cannedAsset = data.asset || null;
+    renderCannedImagePreview();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (hint) hint.textContent = "配图存进素材库，发的时候和文字一起走，单张不超过 12MB。";
+    const input = $("#cannedImageInput");
+    if (input) input.value = "";
+  }
 }
 
 async function loadCannedReplies() {
@@ -5160,18 +5210,39 @@ function renderCannedReplies() {
     meta.appendChild(document.createTextNode(reply.createdByName || "团队"));
     head.append(title, meta);
 
+    if (reply.asset) {
+      const thumb = document.createElement("img");
+      thumb.className = "canned-item-thumb";
+      thumb.src = reply.asset.url;
+      thumb.alt = reply.asset.name || "配图";
+      thumb.loading = "lazy";
+      item.appendChild(thumb);
+    }
+
     const content = document.createElement("p");
-    content.textContent = reply.content;
+    content.textContent = reply.content || (reply.asset ? "（仅图片）" : "");
 
     const actions = document.createElement("div");
     actions.className = "canned-actions";
 
-    const insert = document.createElement("button");
-    insert.type = "button";
-    insert.className = "mini-button";
-    insert.textContent = "插入";
-    insert.addEventListener("click", () => insertCannedReply(reply));
-    actions.appendChild(insert);
+    if (reply.content) {
+      const insert = document.createElement("button");
+      insert.type = "button";
+      insert.className = "mini-button";
+      insert.textContent = "插入";
+      insert.addEventListener("click", () => insertCannedReply(reply));
+      actions.appendChild(insert);
+    }
+
+    if (reply.asset) {
+      const send = document.createElement("button");
+      send.type = "button";
+      send.className = "mini-button primary";
+      send.textContent = "发图";
+      send.title = "把图片和这段文字直接发给当前客户";
+      send.addEventListener("click", () => sendCannedReply(reply, send));
+      actions.appendChild(send);
+    }
 
     const canManage = isAdminUser() || reply.createdBy === state.me.id;
     if (canManage) {
@@ -5207,12 +5278,37 @@ function insertCannedReply(reply) {
   showToast("已插入快捷回复", "success");
 }
 
+async function sendCannedReply(reply, button) {
+  if (!reply.asset) return;
+  if (!state.active) {
+    showToast("先选择一个会话", "error");
+    return;
+  }
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(reply.asset.url, { credentials: "same-origin" });
+    if (!response.ok) throw new Error("配图下载失败");
+    const blob = await response.blob();
+    const file = new File([blob], reply.asset.name || "image.png", {
+      type: reply.asset.mime || blob.type || "image/png"
+    });
+    $("#cannedModal").hidden = true;
+    await uploadAttachment(file, applyCannedVariables(reply.content));
+  } catch (error) {
+    showToast(error.message || "发送失败", "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 function editCannedReply(reply) {
   state.editingCannedId = reply.id;
   $("#cannedFormTitle").textContent = "编辑快捷回复";
   $("#cannedTitle").value = reply.title;
   $("#cannedContent").value = reply.content;
   if ($("#cannedCategory")) $("#cannedCategory").value = reply.category || "";
+  state.cannedAsset = reply.asset || null;
+  renderCannedImagePreview();
   $("#cannedCancel").hidden = false;
   $("#cannedError").hidden = true;
   $("#cannedTitle").focus();
@@ -5224,13 +5320,19 @@ async function saveCannedReply(event) {
   errorBox.hidden = true;
   const title = $("#cannedTitle").value.trim();
   const content = $("#cannedContent").value.trim();
+  const asset = state.cannedAsset;
 
   if (!title || title.length > 40) {
     errorBox.textContent = "标题需为 1-40 个字符";
     errorBox.hidden = false;
     return;
   }
-  if (!content || content.length > 2000) {
+  if (!content && !asset) {
+    errorBox.textContent = "文字和图片至少要有一样";
+    errorBox.hidden = false;
+    return;
+  }
+  if (content.length > 2000) {
     errorBox.textContent = "内容需为 1-2000 个字符";
     errorBox.hidden = false;
     return;
@@ -5244,7 +5346,7 @@ async function saveCannedReply(event) {
   try {
     await api(editing ? `/api/canned-replies/${editing}` : "/api/canned-replies", {
       method: editing ? "PATCH" : "POST",
-      body: { title, content, category }
+      body: { title, content, category, assetId: asset ? asset.id : null }
     });
     showToast(editing ? "快捷回复已更新" : "快捷回复已创建", "success");
     resetCannedForm();
@@ -9787,6 +9889,15 @@ function bindEvents() {
   });
   $("#cannedForm").addEventListener("submit", saveCannedReply);
   $("#cannedCancel").addEventListener("click", resetCannedForm);
+  $("#cannedImagePick").addEventListener("click", () => $("#cannedImageInput").click());
+  $("#cannedImageInput").addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    if (file) void pickCannedImage(file);
+  });
+  $("#cannedImageRemove").addEventListener("click", () => {
+    state.cannedAsset = null;
+    renderCannedImagePreview();
+  });
 
 
 

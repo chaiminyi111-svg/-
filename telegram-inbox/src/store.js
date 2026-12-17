@@ -896,9 +896,11 @@ function updateAiSuggestionStatus(db, id, status) {
 
 function listCannedReplies(db) {
   const rows = db.prepare(
-    `SELECT r.*, u.display_name AS created_by_name
+    `SELECT r.*, u.display_name AS created_by_name,
+            a.name AS asset_name, a.mime AS asset_mime
      FROM canned_replies r
      LEFT JOIN users u ON u.id = r.created_by
+     LEFT JOIN media_assets a ON a.id = r.asset_id
      ORDER BY r.updated_at DESC, r.id DESC`
   ).all();
   return rows.map(toCannedReply);
@@ -906,9 +908,11 @@ function listCannedReplies(db) {
 
 function getCannedReplyById(db, id) {
   return db.prepare(
-    `SELECT r.*, u.display_name AS created_by_name
+    `SELECT r.*, u.display_name AS created_by_name,
+            a.name AS asset_name, a.mime AS asset_mime
      FROM canned_replies r
      LEFT JOIN users u ON u.id = r.created_by
+     LEFT JOIN media_assets a ON a.id = r.asset_id
      WHERE r.id = ?`
   ).get(id);
 }

@@ -2455,6 +2455,58 @@ textarea {
   flex-wrap: wrap;
 }
 
+.canned-item-thumb {
+  display: block;
+  width: 100%;
+  max-height: 120px;
+  object-fit: cover;
+  margin-top: 7px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+}
+
+.canned-image-field {
+  display: grid;
+  gap: 6px;
+}
+
+.canned-image-title {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.canned-image-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canned-image-name {
+  font-size: 11px;
+  color: #9aa9b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canned-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canned-image-preview img {
+  max-width: 120px;
+  max-height: 80px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-modal-line, var(--line));
+}
+
+.canned-image-hint {
+  font-size: 10.5px;
+  color: #9aa9b8;
+}
+
 .canned-form {
   display: grid;
   gap: 10px;

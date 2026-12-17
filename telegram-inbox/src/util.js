@@ -218,6 +218,15 @@ function toCannedReply(row) {
     title: row.title,
     content: row.content,
     category: row.category || "",
+    assetId: row.asset_id || null,
+    asset: row.asset_id
+      ? {
+        id: row.asset_id,
+        name: row.asset_name || "",
+        mime: row.asset_mime || "",
+        url: `/api/assets/${row.asset_id}/file`
+      }
+      : null,
     createdBy: row.created_by,
     createdByName: row.created_by_name || "",
     createdAt: row.created_at,
