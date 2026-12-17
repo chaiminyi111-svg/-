@@ -280,6 +280,7 @@ function createWhatsAppWebService({
   let lastError = null;
   let loggedOut = false;
   let pairingCode = null;
+  let handshakeReady = false;
   let stopping = false;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
@@ -340,6 +341,7 @@ function createWhatsAppWebService({
     if (!update) return;
 
     if (update.qr) {
+      handshakeReady = true;
       loginInProgress = true;
       running = false;
       lastError = null;
@@ -354,6 +356,7 @@ function createWhatsAppWebService({
     }
 
     if (update.connection === "open") {
+      handshakeReady = true;
       running = true;
       reconnectAttempts = 0;
       loginRetries = 0;
@@ -369,6 +372,7 @@ function createWhatsAppWebService({
 
     if (update.connection === "close") {
       running = false;
+      handshakeReady = false;
       loginInProgress = false;
       qrDataUrl = null;
       pairingCode = null;
@@ -460,6 +464,15 @@ function createWhatsAppWebService({
         logger?.warn("WhatsApp 个人号更新回执失败", error?.message || String(error));
       }
     }
+  }
+
+  async function waitForHandshake(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (handshakeReady && socket?.ws?.isOpen !== false) return true;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return false;
   }
 
   async function connect() {
@@ -589,9 +602,14 @@ function createWhatsAppWebService({
       throw new WhatsAppWebError("手机号要带国家码，例如 85246911728", "BAD_PHONE");
     }
     if (running) throw new WhatsAppWebError("这个号已经登录了，不用再配对", "ALREADY_RUNNING");
+    handshakeReady = false;
     if (!socket) await connect();
     if (!socket?.requestPairingCode) {
       throw new WhatsAppWebError("当前客户端不支持配对码，请用扫码登录", "NOT_SUPPORTED");
+    }
+    // 握手没完成就要码，WhatsApp 会直接断我们（Connection Closed）
+    if (!await waitForHandshake(25000)) {
+      throw new WhatsAppWebError("连接还没准备好，等几秒再点一次", "NOT_READY");
     }
     const code = await socket.requestPairingCode(digits);
     pairingCode = { code, phone: digits, at: nowIso() };
