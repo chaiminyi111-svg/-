@@ -4,6 +4,10 @@ const { hashPassword, destroyUserSessions } = require("./auth");
 const { nowIso } = require("./util");
 const { PLAN_TIERS, DEFAULT_PLAN_MONTHS, normalizeTier, addMonths, describePlan } = require("./plans");
 const { configDefaults, mergeSettings, readSettings } = require("./assignment");
+const { LANGUAGES } = require("./translate");
+
+// 「auto」= 跟随客户说的语言，其余必须是翻译支持的语言码
+const REPLY_LANGUAGE_CODES = new Set(["auto", ...LANGUAGES.map(item => item.code)]);
 
 const DEFAULT_ASSIGNMENT = { enabled: false, strategy: "least_active", maxActive: 0 };
 
@@ -41,6 +45,7 @@ function listGroups(db) {
     agentCount: Number(row.agent_count || 0),
     pendingInvites: Number(row.pending_invites || 0),
     assignment: parseAssignment(row.assignment_json),
+    defaultReplyLanguage: row.default_reply_language || "auto",
     plan: describePlan(row),
     createdAt: row.created_at
   }));
@@ -192,6 +197,19 @@ function saveGroupAssignment(db, actor, groupId, settings) {
   return next;
 }
 
+function setGroupReplyLanguage(db, actor, groupId, language) {
+  const group = getGroup(db, groupId);
+  if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+  const code = String(language || "").trim();
+  if (!REPLY_LANGUAGE_CODES.has(code)) {
+    throw Object.assign(new Error("不支持这个回复语言"), { code: "INVALID" });
+  }
+  db.prepare("UPDATE groups SET default_reply_language = ?, updated_at = ? WHERE id = ?")
+    .run(code, nowIso(), groupId);
+  audit(db, actor.id, "group.reply_language", "group", groupId, code);
+  return listGroups(db).find(item => item.id === groupId);
+}
+
 function createInvite(db, actor, groupId, options = {}) {
   const group = getGroup(db, groupId);
   if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
@@ -332,6 +350,7 @@ module.exports = {
   createInvite,
   deleteGroup,
   setGroupLeader,
+  setGroupReplyLanguage,
   listInvites,
   revokeInvite,
   registerWithInvite

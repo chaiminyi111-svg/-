@@ -285,6 +285,7 @@ const state = {
   translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
   contact: { visible: false, enabled: false, telegram: "", wechat: "", note: "", qr: "" },
   replyLanguages: {},
+  groupReplyLanguage: "auto",
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
   channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null },
   admin: { system: null, users: [], audit: null, backups: [], diagnostics: null, security: null, tab: "overview" },
@@ -433,6 +434,13 @@ function setLoginError(message) {
   error.hidden = !message;
 }
 
+function applyMe(user) {
+  state.me = user;
+  if (user && user.groupReplyLanguage !== undefined) {
+    state.groupReplyLanguage = user.groupReplyLanguage || "auto";
+  }
+}
+
 async function boot() {
   await loadSiteContact();
   try {
@@ -441,7 +449,7 @@ async function boot() {
     state.whatsappConfigured = Boolean(health.whatsappConfigured);
     state.whatsappWebConfigured = Boolean(health.whatsappWebConfigured && health.whatsappWebRunning);
     const data = await api("/api/auth/me");
-    state.me = data.user;
+    applyMe(data.user);
     state.agentLimit = Number(data.agentLimit) || 5;
     state.plan = data.plan || null;
     await enterInbox();
@@ -566,7 +574,7 @@ function escapeHtml(value) {
 async function loadMe() {
   try {
     const data = await api("/api/auth/me");
-    state.me = data.user;
+    applyMe(data.user);
     state.agentLimit = Number(data.agentLimit) || 5;
     state.plan = data.plan || null;
     renderTeamPlan();
@@ -2498,7 +2506,8 @@ function renderReplyLanguageOptions(conversation) {
   if (!configured) return;
 
   const detected = conversation.detectedLanguage;
-  const previous = state.replyLanguages[conversation.id] || "auto";
+  // 没单独选过就用本组管理员设的默认语言
+  const previous = state.replyLanguages[conversation.id] || state.groupReplyLanguage || "auto";
   select.replaceChildren();
 
   const auto = document.createElement("option");
@@ -7357,6 +7366,7 @@ async function openTeamModal() {
   $("#teamAutoBlock").hidden = !isSuperAdminUser() && !state.me?.groupId;
   $("#teamAutoTitle").textContent = isSuperAdminUser() ? "平台默认自动分配" : "本组接待规则";
   $("#teamAutoScope").hidden = !isSuperAdminUser();
+  renderGroupReplyLanguage();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
@@ -7368,6 +7378,52 @@ async function openTeamModal() {
     (state.groups || []).length ? Promise.resolve() : loadGroups()
   ]);
   renderTeamUsers();
+}
+
+function renderGroupReplyLanguage() {
+  const block = $("#teamReplyLanguageBlock");
+  const select = $("#groupReplyLanguage");
+  if (!block || !select) return;
+  // 平台默认只对没有分组的会话生效，这个设置是分组级的
+  block.hidden = isSuperAdminUser() || !state.me?.groupId;
+  if (block.hidden) return;
+  setChannelError("groupReplyLanguageError", "");
+
+  const group = (state.groups || []).find(item => Number(item.id) === Number(state.me.groupId));
+  const current = group?.defaultReplyLanguage || state.groupReplyLanguage || "auto";
+  const languages = (state.translate?.languages || []).length
+    ? state.translate.languages
+    : FALLBACK_LANGUAGES.map(([code, label]) => ({ code, label }));
+
+  select.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = "跟随客户（按客户说的语言回）";
+  select.appendChild(auto);
+  for (const item of languages) {
+    const option = document.createElement("option");
+    option.value = item.code;
+    option.textContent = item.label;
+    select.appendChild(option);
+  }
+  select.value = [...select.options].some(option => option.value === current) ? current : "auto";
+}
+
+async function saveGroupReplyLanguage(event) {
+  event.preventDefault();
+  const groupId = state.me?.groupId;
+  if (!groupId) return;
+  const language = $("#groupReplyLanguage").value || "auto";
+  try {
+    const data = await api(`/api/groups/${groupId}/reply-language`, { method: "PUT", body: { language } });
+    state.groupReplyLanguage = data.group?.defaultReplyLanguage || language;
+    const group = (state.groups || []).find(item => Number(item.id) === Number(groupId));
+    if (group) group.defaultReplyLanguage = state.groupReplyLanguage;
+    showToast("本组默认回复语言已保存", "success");
+    if (state.active) renderReplyLanguageOptions(state.active);
+  } catch (error) {
+    setChannelError("groupReplyLanguageError", error.message);
+  }
 }
 
 async function loadAssignmentSettings() {
@@ -7628,7 +7684,7 @@ async function updateTeamUser(id, payload) {
   try {
     const data = await api(`/api/users/${id}`, { method: "PATCH", body: payload });
     if (data.user.id === state.me.id) {
-      state.me = data.user;
+      applyMe(data.user);
       $("#currentUser").textContent = `${state.me.displayName} · ${roleLabel(state.me.role)}`;
       $("#accountsBtn").hidden = !isGroupLeaderUser();
       $("#adminBtn").hidden = !isSuperAdminUser();
@@ -9487,7 +9543,7 @@ function bindEvents() {
           totpCode: $("#loginTotp").value
         }
       });
-      state.me = data.user;
+      applyMe(data.user);
       $("#loginForm").reset();
       $("#loginTotpWrap").hidden = true;
       await enterInbox();
@@ -9863,6 +9919,7 @@ function bindEvents() {
   $("#whatsappClearBtn").addEventListener("click", clearWhatsAppCredentials);
   $("#whatsappWebLoginBtn").addEventListener("click", beginWhatsAppWebLogin);
   $("#whatsappWebLogoutBtn").addEventListener("click", logoutWhatsAppWeb);
+  $("#groupReplyLanguageForm").addEventListener("submit", saveGroupReplyLanguage);
   $("#translateForm").addEventListener("submit", saveTranslateKey);
   $("#translateProvider").addEventListener("change", saveTranslateProvider);
   $("#translateClearBtn").addEventListener("click", clearTranslateKey);
@@ -9923,7 +9980,7 @@ function bindEvents() {
           password: $("#registerPassword").value
         }
       });
-      state.me = data.user;
+      applyMe(data.user);
       $("#registerForm").reset();
       $("#registerForm").hidden = true;
       $("#loginForm").hidden = false;

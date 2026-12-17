@@ -1177,3 +1177,62 @@ test("分组没配接待上限时沿用全局设置，用户接口下发同一�
     "组里配了自己的上限后以组为准"
   );
 });
+
+test("组长能设本组默认回复语言，别的组改不了", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const makeGroup = async name => {
+    const created = await request(ctx.base, "/api/groups", {
+      method: "POST", cookie: rootCookie, body: { name }
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const invite = await request(ctx.base, `/api/groups/${created.data.group.id}/invites`, {
+      method: "POST", cookie: rootCookie
+    });
+    return { id: created.data.group.id, code: invite.data.invite.code };
+  };
+
+  const east = await makeGroup("华东一组");
+  const west = await makeGroup("华西一组");
+  const eastLeader = await request(ctx.base, "/api/auth/register", {
+    method: "POST", body: { code: east.code, username: "east1", password: "east-pass-1", displayName: "华东一号" }
+  });
+  const westLeader = await request(ctx.base, "/api/auth/register", {
+    method: "POST", body: { code: west.code, username: "west1", password: "west-pass-1", displayName: "华西一号" }
+  });
+
+  assert.equal(eastLeader.data.user.groupReplyLanguage, "auto", "默认跟随客户");
+
+  const saved = await request(ctx.base, `/api/groups/${east.id}/reply-language`, {
+    method: "PUT", cookie: eastLeader.cookie, body: { language: "zh-CN" }
+  });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.group.defaultReplyLanguage, "zh-CN");
+
+  const groups = await request(ctx.base, "/api/groups", { cookie: eastLeader.cookie });
+  assert.equal(groups.data.groups[0].defaultReplyLanguage, "zh-CN");
+
+  const me = await request(ctx.base, "/api/auth/me", { cookie: eastLeader.cookie });
+  assert.equal(me.data.user.groupReplyLanguage, "zh-CN", "刷新页面后前端要能拿到本组默认语言");
+
+  const otherGroup = await request(ctx.base, `/api/groups/${west.id}/reply-language`, {
+    method: "PUT", cookie: eastLeader.cookie, body: { language: "en" }
+  });
+  assert.equal(otherGroup.response.status, 403, "不能改别的组");
+
+  const westMe = await request(ctx.base, "/api/auth/me", { cookie: westLeader.cookie });
+  assert.equal(westMe.data.user.groupReplyLanguage, "auto", "别的组没被连带改掉");
+
+  const bogus = await request(ctx.base, `/api/groups/${east.id}/reply-language`, {
+    method: "PUT", cookie: eastLeader.cookie, body: { language: "klingon" }
+  });
+  assert.equal(bogus.response.status, 400);
+
+  const reset = await request(ctx.base, `/api/groups/${east.id}/reply-language`, {
+    method: "PUT", cookie: eastLeader.cookie, body: { language: "auto" }
+  });
+  assert.equal(reset.response.status, 200);
+  assert.equal(reset.data.group.defaultReplyLanguage, "auto");
+});
