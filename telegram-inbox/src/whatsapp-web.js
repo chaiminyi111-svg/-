@@ -466,6 +466,16 @@ function createWhatsAppWebService({
     }
   }
 
+  // 上一轮只拿到配对码就断了，session 里留着半截 me，再连会被 WhatsApp 判 401
+  function discardPartialSession() {
+    const creds = readCreds(sessionPath);
+    if (!creds || isRegistered(creds)) return false;
+    try {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    } catch {}
+    return true;
+  }
+
   async function waitForHandshake(timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -587,6 +597,7 @@ function createWhatsAppWebService({
         fs.rmSync(sessionPath, { recursive: true, force: true });
       } catch {}
     }
+    discardPartialSession();
     loggedOut = false;
     lastError = null;
     loginRetries = 0;
@@ -603,6 +614,10 @@ function createWhatsAppWebService({
     }
     if (running) throw new WhatsAppWebError("这个号已经登录了，不用再配对", "ALREADY_RUNNING");
     handshakeReady = false;
+    if (discardPartialSession()) {
+      loggedOut = false;
+      logger?.info("WhatsApp 个人号：清掉上次没配完的 session");
+    }
     if (!socket) await connect();
     if (!socket?.requestPairingCode) {
       throw new WhatsAppWebError("当前客户端不支持配对码，请用扫码登录", "NOT_SUPPORTED");
