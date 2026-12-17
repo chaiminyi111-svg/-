@@ -13,7 +13,9 @@ const {
   contentOf,
   createWhatsAppWebService,
   isPrivateJid,
-  jidNumber
+  jidNumber,
+  resetWaVersionCache,
+  resolveWaVersion
 } = require("../src/whatsapp-web");
 
 function createFakeClient() {
@@ -492,4 +494,33 @@ test("WhatsApp 个人号绑了代理时，连接走代理而不是直连", async
   await new Promise(resolve => setTimeout(resolve, 1200));
   await plain.stop().catch(() => {});
   assert.equal(hits.length, before, "没配代理的号不会走代理");
+});
+
+test("WhatsApp 连接用线上最新 Web 版本，过期的内置版本会连不上", async () => {
+  resetWaVersionCache();
+  let fetchCount = 0;
+  const baileys = {
+    DEFAULT_CONNECTION_CONFIG: { version: [2, 3000, 1043857760] },
+    async fetchLatestBaileysVersion() {
+      fetchCount += 1;
+      return { version: [2, 3000, 1058448691], isLatest: true };
+    }
+  };
+  assert.deepEqual(await resolveWaVersion(baileys), [2, 3000, 1058448691]);
+  assert.deepEqual(await resolveWaVersion(baileys), [2, 3000, 1058448691]);
+  assert.equal(fetchCount, 1, "同一进程内只查一次，别每次重连都打网络");
+});
+
+test("查不到线上版本时退回包里自带的，也不会抛错", async () => {
+  resetWaVersionCache();
+  const withDefault = {
+    DEFAULT_CONNECTION_CONFIG: { version: [2, 3000, 1043857760] },
+    async fetchLatestBaileysVersion() {
+      throw new Error("network down");
+    }
+  };
+  assert.deepEqual(await resolveWaVersion(withDefault), [2, 3000, 1043857760]);
+
+  resetWaVersionCache();
+  assert.equal(await resolveWaVersion({}), undefined, "啥都没有就别传 version，让库自己决定");
 });

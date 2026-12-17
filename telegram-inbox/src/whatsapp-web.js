@@ -15,6 +15,8 @@ const {
 
 const CHANNEL = "whatsapp_web";
 const RECONNECT_DELAY_MS = 5000;
+const RECONNECT_MAX_MS = 60000;
+const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 const INBOUND_MEDIA_TIMEOUT_MS = 15000;
 const MAX_INBOUND_MEDIA_BYTES = 20 * 1024 * 1024;
 
@@ -37,6 +39,39 @@ let baileysPromise = null;
 function loadBaileys() {
   if (!baileysPromise) baileysPromise = import("baileys");
   return baileysPromise;
+}
+
+let waVersionCache = null;
+let waVersionPending = null;
+
+// WhatsApp 会拒绝过期版本号：内置默认版本过时后，连上立刻被踢，扫码页永远拿不到二维码。
+// 所以每次连接都优先用线上最新 Web 版本，取不到再退回包里自带的。
+async function resolveWaVersion(baileys) {
+  if (waVersionCache && Date.now() - waVersionCache.at < WA_VERSION_TTL_MS) {
+    return waVersionCache.version;
+  }
+  if (!waVersionPending) {
+    waVersionPending = (async () => {
+      try {
+        const info = await baileys?.fetchLatestBaileysVersion?.();
+        if (Array.isArray(info?.version) && info.version.length === 3) return info.version;
+      } catch {}
+      return null;
+    })();
+    waVersionPending.then(() => { waVersionPending = null; }, () => { waVersionPending = null; });
+  }
+  const version = await waVersionPending;
+  if (version) {
+    waVersionCache = { version, at: Date.now() };
+    return version;
+  }
+  const fallback = baileys?.DEFAULT_CONNECTION_CONFIG?.version;
+  return Array.isArray(fallback) ? fallback : undefined;
+}
+
+function resetWaVersionCache() {
+  waVersionCache = null;
+  waVersionPending = null;
 }
 
 class WhatsAppWebError extends Error {
@@ -245,6 +280,7 @@ function createWhatsAppWebService({
   let loggedOut = false;
   let stopping = false;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -274,13 +310,15 @@ function createWhatsAppWebService({
   function scheduleReconnect() {
     clearReconnect();
     if (stopping || !configuredNow()) return;
+    const delay = Math.min(RECONNECT_DELAY_MS * 2 ** reconnectAttempts, RECONNECT_MAX_MS);
+    reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect().catch(error => {
         lastError = error?.message || String(error);
         logger?.warn("WhatsApp 个人号重连失败", lastError);
       });
-    }, RECONNECT_DELAY_MS);
+    }, delay);
     reconnectTimer.unref?.();
   }
 
@@ -313,6 +351,7 @@ function createWhatsAppWebService({
 
     if (update.connection === "open") {
       running = true;
+      reconnectAttempts = 0;
       loginInProgress = false;
       qrDataUrl = null;
       loggedOut = false;
@@ -340,7 +379,7 @@ function createWhatsAppWebService({
         lastError = "WhatsApp 登录已失效，请重新扫码";
         logger?.warn("WhatsApp 个人号：登录已失效");
       } else {
-        lastError = reason || "WhatsApp 连接已断开";
+        lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
         logger?.warn("WhatsApp 个人号连接关闭", lastError);
         scheduleReconnect();
       }
@@ -446,8 +485,12 @@ function createWhatsAppWebService({
           }
           logger?.info?.(`WhatsApp 个人号走代理 ${proxySupport.maskProxyUrl(proxyRaw)}`);
         }
+        const version = await resolveWaVersion(baileys);
+        if (version) logger?.info?.(`WhatsApp 个人号使用 Web 版本 ${version.join(".")}`);
         socket = baileys.makeWASocket({
           auth: state,
+          ...(version ? { version } : {}),
+          ...(baileys.Browsers?.macOS ? { browser: baileys.Browsers.macOS("Desktop") } : {}),
           logger: silentLogger(),
           printQRInTerminal: false,
           markOnlineOnConnect: false,
@@ -1004,6 +1047,8 @@ module.exports = {
   WhatsAppWebError,
   contentOf,
   createWhatsAppWebService,
+  resetWaVersionCache,
+  resolveWaVersion,
   isPrivateJid,
   jidNumber,
   readCreds,
