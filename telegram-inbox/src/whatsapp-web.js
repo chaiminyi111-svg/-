@@ -16,6 +16,7 @@ const {
 const CHANNEL = "whatsapp_web";
 const RECONNECT_DELAY_MS = 5000;
 const RECONNECT_MAX_MS = 60000;
+const LOGIN_RETRY_LIMIT = 20;
 const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 const INBOUND_MEDIA_TIMEOUT_MS = 15000;
 const MAX_INBOUND_MEDIA_BYTES = 20 * 1024 * 1024;
@@ -281,6 +282,7 @@ function createWhatsAppWebService({
   let stopping = false;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
+  let loginRetries = 0;
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -307,9 +309,10 @@ function createWhatsAppWebService({
     }
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect({ allowUnregistered = false } = {}) {
     clearReconnect();
-    if (stopping || !configuredNow()) return;
+    if (stopping) return;
+    if (!allowUnregistered && !configuredNow()) return;
     const delay = Math.min(RECONNECT_DELAY_MS * 2 ** reconnectAttempts, RECONNECT_MAX_MS);
     reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
@@ -352,6 +355,7 @@ function createWhatsAppWebService({
     if (update.connection === "open") {
       running = true;
       reconnectAttempts = 0;
+      loginRetries = 0;
       loginInProgress = false;
       qrDataUrl = null;
       loggedOut = false;
@@ -378,6 +382,18 @@ function createWhatsAppWebService({
         loggedOut = true;
         lastError = "WhatsApp 登录已失效，请重新扫码";
         logger?.warn("WhatsApp 个人号：登录已失效");
+      } else if (!configuredNow()) {
+        // 还没扫码时断开（二维码过期 / 超时）：自动换一张新的，别让人回来点一次才动
+        lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
+        logger?.warn("WhatsApp 个人号连接关闭", lastError);
+        if (loginRetries >= LOGIN_RETRY_LIMIT) {
+          lastError = "二维码多次过期，点「扫码登录」重新开始";
+          logger?.warn("WhatsApp 个人号：二维码重试次数用完");
+          return;
+        }
+        loginRetries += 1;
+        lastError = "二维码已过期，正在换新的…";
+        scheduleReconnect({ allowUnregistered: true });
       } else {
         lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
         logger?.warn("WhatsApp 个人号连接关闭", lastError);
@@ -557,6 +573,7 @@ function createWhatsAppWebService({
     }
     loggedOut = false;
     lastError = null;
+    loginRetries = 0;
     return connect();
   }
 
