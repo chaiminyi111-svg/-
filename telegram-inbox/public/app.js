@@ -765,9 +765,18 @@ function canBulkAssign() {
 
 function bulkAssignAgents() {
   const myGroup = state.me?.role === "super_admin" ? null : Number(state.me?.groupId || 0) || null;
-  return (state.users || [])
-    .filter(user => user.active !== false && user.role === "agent")
+  const pool = (state.users || [])
+    .filter(user => user.active !== false)
     .filter(user => (user.groupId ? Number(user.groupId) : null) === myGroup);
+  const agents = pool.filter(user => user.role === "agent");
+  // 本组一个能接单的客服都没有（全停用）时，一键派单退给本组管理员，后端同口径
+  return agents.length ? agents : pool.filter(user => user.role === "admin");
+}
+
+// 一键派单只派「待处理 + 没人接」的会话，按钮上的数字得按同一个口径
+function bulkAssignCount() {
+  const counts = state.counts || {};
+  return Number(counts.unassignedOpen ?? counts.unassigned ?? 0);
 }
 
 function renderBulkAssignBar() {
@@ -777,13 +786,13 @@ function renderBulkAssignBar() {
     bar.hidden = true;
     return;
   }
-  const count = Number(state.counts?.unassigned || 0);
+  const count = bulkAssignCount();
   const agents = bulkAssignAgents();
   bar.hidden = false;
   $("#bulkAssignCount").textContent = String(count);
   $("#bulkAssignBtn").disabled = count === 0 || !agents.length;
   $("#bulkAssignBtn").title = !agents.length
-    ? "本组还没有可派单的客服"
+    ? "本组没有启用中的客服或管理员"
     : count
       ? `把 ${count} 个未派单的会话按规则分给客服`
       : "现在没有未派单的会话";
@@ -794,7 +803,7 @@ function renderBulkAssignBar() {
 
 function openBulkAssignMenu(anchorEl) {
   closeAssignMenu();
-  const count = Number(state.counts?.unassigned || 0);
+  const count = bulkAssignCount();
   const agents = bulkAssignAgents();
 
   const menu = document.createElement("div");
@@ -843,7 +852,7 @@ function openBulkAssignMenu(anchorEl) {
 }
 
 async function bulkAssign(strategy) {
-  const count = Number(state.counts?.unassigned || 0);
+  const count = bulkAssignCount();
   try {
     const data = await api("/api/conversations/bulk-assign", {
       method: "POST",
@@ -852,8 +861,11 @@ async function bulkAssign(strategy) {
     const assigned = data.assigned || [];
     const skipped = data.skipped || [];
     if (!assigned.length) {
+      const agents = bulkAssignAgents();
       showToast(skipped.length
-        ? `${skipped.length} 个会话没派出去：本组客服都满员了`
+        ? (agents.length
+          ? `${skipped.length} 个会话没派出去：本组客服都满员了`
+          : `${skipped.length} 个会话没派出去：本组没有启用中的客服或管理员`)
         : "现在没有未派单的会话", "error");
       return;
     }
