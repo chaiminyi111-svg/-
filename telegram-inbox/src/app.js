@@ -2812,7 +2812,6 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const { assigned, skipped } = assignMany(db, ids, config, {
       ignoreEnabled: true,
       strategy,
-      includeAdmins: true,
       strictGroup: true,
       onlineIds: broadcaster?.onlineUserIds?.()
     });

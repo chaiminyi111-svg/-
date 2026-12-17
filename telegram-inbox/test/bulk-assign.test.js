@@ -361,14 +361,7 @@ test("客服全停用时，一键派单派给本组管理员（组长自己也�
     db.prepare("UPDATE groups SET leader_id = ? WHERE id = ?").run(leader, groupId);
     saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
 
-    const withoutAdmins = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
-    assert.equal(withoutAdmins.assigned.length, 0, "不显式带上管理员时还是只认客服");
-
-    const { assigned, skipped } = assignMany(db, conversations, {}, {
-      ignoreEnabled: true,
-      strategy: "least_active",
-      includeAdmins: true
-    });
+    const { assigned, skipped } = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
     assert.equal(skipped.length, 0);
     assert.equal(assigned.length, conversations.length);
     assert.ok(assigned.every(item => item.agentId === leader), "全都派给本组管理员");
@@ -377,17 +370,43 @@ test("客服全停用时，一键派单派给本组管理员（组长自己也�
   }
 });
 
-test("自动派单不会因为 includeAdmins 之外的原因把会话塞给管理员", () => {
-  const { db, groupId, agents, conversations } = seed();
+test("有客服在时，自动派单不会把会话塞给管理员", () => {
+  const { db, groupId, conversations } = seed();
   try {
     const now = new Date().toISOString();
-    db.prepare("UPDATE users SET active = 0 WHERE id IN (?, ?, ?)").run(...agents);
     db.prepare(
       `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
        VALUES ('leader', '华东', 'x', 'admin', 1, ?, ?, ?)`
     ).run(groupId, now, now);
-    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
-    assert.equal(autoAssignConversation(db, conversations[0], {}, {}), null, "自动派单只认客服");
+    saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
+    const picked = autoAssignConversation(db, conversations[0], {}, {});
+    assert.notEqual(picked?.displayName, "华东", "客服还在就不该派给组长");
+  } finally {
+    db.close();
+  }
+});
+
+test("客服全停用时，自动派单兜底给管理员，两人在线就轮流派", () => {
+  const { db, groupId, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    db.prepare("UPDATE users SET active = 0 WHERE id IN (?, ?, ?)").run(...agents);
+    const leaders = ["华东", "华东二号"].map(name => Number(db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES (?, ?, 'x', 'admin', 1, ?, ?, ?)`
+    ).run(name, name, groupId, now, now).lastInsertRowid));
+    saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
+
+    // 两人都在线：按 id 顺序轮流
+    const online = new Set(leaders);
+    const picked = conversations.map(id => autoAssignConversation(db, id, {}, { onlineIds: online })?.id);
+    assert.deepEqual(picked, [leaders[0], leaders[1], leaders[0], leaders[1]], "轮流派发");
+
+    // 只有一个人在线：全给他，不派给离线的
+    db.prepare("UPDATE conversations SET assignee_id = NULL, assigned_at = NULL").run();
+    const onlySecond = new Set([leaders[1]]);
+    const solo = conversations.map(id => autoAssignConversation(db, id, {}, { onlineIds: onlySecond })?.id);
+    assert.deepEqual(solo, [leaders[1], leaders[1], leaders[1], leaders[1]], "只派给在线的人");
   } finally {
     db.close();
   }

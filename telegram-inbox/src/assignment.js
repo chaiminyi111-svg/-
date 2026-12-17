@@ -155,6 +155,9 @@ function autoAssignConversation(db, conversationId, config = {}, options = {}) {
   const groupFilter = groupId ? "AND u.group_id = ?" : options.strictGroup ? "AND u.group_id IS NULL" : "";
   const exclude = new Set((options.excludeAgentIds || []).map(Number).filter(Boolean));
   const online = options.onlineIds ? new Set([...options.onlineIds].map(Number)) : null;
+  const hasActiveAgent = () => Boolean(db.prepare(
+    `SELECT 1 AS ok FROM users u WHERE u.active = 1 AND u.role = 'agent' ${groupFilter} LIMIT 1`
+  ).get(...(groupId ? [groupId] : [])));
   const loadCandidates = roles => db.prepare(
     `SELECT u.id, u.display_name,
             (SELECT COUNT(*) FROM conversations c
@@ -176,9 +179,9 @@ function autoAssignConversation(db, conversationId, config = {}, options = {}) {
   });
 
   let candidates = loadCandidates("'agent'");
-  // 一键派单是组长自己点的：本组一个能接单的客服都没有时，退给本组管理员，别让会话干等着。
-  // 自动派单不带这个开关，免得把新客户无脑堆给组长。
-  if (!candidates.length && options.includeAdmins) candidates = loadCandidates("'admin'");
+  // 本组一个启用中的客服都没有（全员停用 / 一个都没建）时，退给本组管理员，否则新客户会一直挂着没人接。
+  // 客服只是不在线不算：那种情况按「只派在线」等客服上线，不把客户堆给组长。
+  if (!candidates.length && !hasActiveAgent()) candidates = loadCandidates("'admin'");
 
   // least_backlog：会话数算两份、未读算一份，谁手上「事最多」谁排后面。
   // 在 JS 里排序：ORDER BY 里写表达式时 SQLite 会优先解析成 users.active 列而不是别名
