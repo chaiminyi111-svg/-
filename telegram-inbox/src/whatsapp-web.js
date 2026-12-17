@@ -533,6 +533,8 @@ function createWhatsAppWebService({
           auth: state,
           ...(version ? { version } : {}),
           ...(baileys.Browsers?.macOS ? { browser: baileys.Browsers.macOS("Desktop") } : {}),
+          // 二维码默认 60 秒就换一张，refs 用完连接直接断；配对码要留够时间让人在手机上输
+          qrTimeout: 240000,
           logger: silentLogger(),
           printQRInTerminal: false,
           markOnlineOnConnect: false,
