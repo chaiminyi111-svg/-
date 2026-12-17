@@ -469,6 +469,25 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return serialize(rowById(id));
   }
 
+  async function requestPairingCode(user, id) {
+    assertLeader(user);
+    assertNotSuperAdmin(user);
+    const row = rowById(id);
+    assertCanManage(user, row);
+    if (row.channel !== "whatsapp_web") {
+      throw new AccountError("只有 WhatsApp 个人号能用手机号配对", "UNSUPPORTED");
+    }
+    if (!channelAvailable(row.channel)) throw new AccountError(channelHint(row.channel), "NOT_CONFIGURED");
+    const phone = String(row.external_id || row.label || "").replace(/\D/g, "");
+    if (phone.length < 8) {
+      throw new AccountError("这个号没有手机号，先改名成 +国家码 手机号 再配对", "BAD_PHONE");
+    }
+    const service = serviceFor(row);
+    if (!service?.requestPairingCode) throw new AccountError("当前账号不支持配对码", "UNSUPPORTED");
+    const result = await service.requestPairingCode(phone);
+    return { ...result, account: serialize(rowById(id)) };
+  }
+
   async function submitPassword(user, id, password) {
     assertLeader(user);
     assertNotSuperAdmin(user);
@@ -737,6 +756,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     startAll,
     reviveStalled,
     beginLogin,
+    requestPairingCode,
     submitPassword,
     logout,
     remove,

@@ -16,7 +16,7 @@ const {
 const CHANNEL = "whatsapp_web";
 const RECONNECT_DELAY_MS = 5000;
 const RECONNECT_MAX_MS = 60000;
-const LOGIN_RETRY_LIMIT = 20;
+const LOGIN_RETRY_LIMIT = 5;
 const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 const INBOUND_MEDIA_TIMEOUT_MS = 15000;
 const MAX_INBOUND_MEDIA_BYTES = 20 * 1024 * 1024;
@@ -94,8 +94,8 @@ function readCreds(sessionPath) {
 
 function isRegistered(creds) {
   // Baileys can leave creds.registered false after a successful QR pairing.
-  // A stored identity is the reliable signal that the session can be reused.
-  return Boolean(creds && creds.me && creds.me.id);
+  // account 只有真正配对上才会写；只有 me.id 是「要了配对码还没输」的中间态。
+  return Boolean(creds && creds.me && creds.me.id && (creds.account || creds.registered));
 }
 
 function secureSessionDirectory(directory) {
@@ -279,6 +279,7 @@ function createWhatsAppWebService({
   let me = null;
   let lastError = null;
   let loggedOut = false;
+  let pairingCode = null;
   let stopping = false;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
@@ -356,6 +357,7 @@ function createWhatsAppWebService({
       running = true;
       reconnectAttempts = 0;
       loginRetries = 0;
+      pairingCode = null;
       loginInProgress = false;
       qrDataUrl = null;
       loggedOut = false;
@@ -369,6 +371,7 @@ function createWhatsAppWebService({
       running = false;
       loginInProgress = false;
       qrDataUrl = null;
+      pairingCode = null;
       socket = null;
       me = null;
       if (stopping) {
@@ -575,6 +578,26 @@ function createWhatsAppWebService({
     lastError = null;
     loginRetries = 0;
     return connect();
+  }
+
+  async function requestPairingCode(phoneNumber) {
+    if (!enabled) {
+      throw new WhatsAppWebError("WhatsApp 个人号未启用，请设置 WHATSAPP_WEB_ENABLED=true", "NOT_CONFIGURED");
+    }
+    const digits = String(phoneNumber || "").replace(/\D/g, "");
+    if (digits.length < 8) {
+      throw new WhatsAppWebError("手机号要带国家码，例如 85246911728", "BAD_PHONE");
+    }
+    if (running) throw new WhatsAppWebError("这个号已经登录了，不用再配对", "ALREADY_RUNNING");
+    if (!socket) await connect();
+    if (!socket?.requestPairingCode) {
+      throw new WhatsAppWebError("当前客户端不支持配对码，请用扫码登录", "NOT_SUPPORTED");
+    }
+    const code = await socket.requestPairingCode(digits);
+    pairingCode = { code, phone: digits, at: nowIso() };
+    lastError = null;
+    logger?.info(`WhatsApp 个人号：已生成手机号配对码（${digits}）`);
+    return pairingCode;
   }
 
   async function logout() {
@@ -1035,6 +1058,7 @@ function createWhatsAppWebService({
       running,
       loginInProgress,
       qr: loginInProgress ? qrDataUrl : null,
+      pairingCode: running ? null : pairingCode,
       me,
       error: lastError
     };
@@ -1051,6 +1075,7 @@ function createWhatsAppWebService({
     stop,
     beginLogin,
     logout,
+    requestPairingCode,
     sendReply,
     sendMedia,
     deleteMessage,

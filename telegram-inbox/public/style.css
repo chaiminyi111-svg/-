@@ -2003,6 +2003,28 @@ textarea {
   text-align: center;
 }
 
+.pairing-code {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--border, #3a3a45);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pairing-code strong {
+  display: block;
+  font-size: 26px;
+  letter-spacing: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin: 4px 0 6px;
+}
+
+.pairing-code p {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
 .qr-wrap img {
   display: block;
   width: min(100%, 320px);

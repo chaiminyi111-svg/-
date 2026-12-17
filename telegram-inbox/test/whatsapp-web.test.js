@@ -35,6 +35,10 @@ function createFakeClient() {
         messageTimestamp: Math.floor(Date.now() / 1000)
       };
     },
+    async requestPairingCode(phone) {
+      client.lastPairingPhone = phone;
+      return "ABCD1234";
+    },
     async end() {},
     async logout() {}
   };
@@ -119,7 +123,8 @@ test("WhatsApp Web reuses a stored session when Baileys leaves registered false"
       path.join(ctx.config.whatsappWebSessionPath, "creds.json"),
       JSON.stringify({
         registered: false,
-        me: { id: "8617350578910:2@s.whatsapp.net", name: "Ricky" }
+        me: { id: "8617350578910:2@s.whatsapp.net", name: "Ricky" },
+        account: { details: { platform: "smba" }, platform: "smba" }
       })
     );
     ctx.fake.client.user = { id: "8617350578910:2@s.whatsapp.net" };
@@ -135,6 +140,24 @@ test("WhatsApp Web reuses a stored session when Baileys leaves registered false"
     assert.equal(connected.running, true);
     assert.equal(connected.me.name, "Ricky");
     assert.equal(connected.me.phone, "8617350578910");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("只要了配对码还没输的 session 不算登录，别拿它去连", async () => {
+  const ctx = createTestContext();
+  try {
+    fs.mkdirSync(ctx.config.whatsappWebSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(ctx.config.whatsappWebSessionPath, "creds.json"),
+      JSON.stringify({
+        registered: false,
+        me: { id: "85246911728@s.whatsapp.net", name: "~" },
+        pairingCode: "ABCD1234"
+      })
+    );
+    assert.equal(ctx.service.configured, false, "配对码写进去的 me 不是真登录");
   } finally {
     ctx.cleanup();
   }
@@ -523,4 +546,23 @@ test("查不到线上版本时退回包里自带的，也不会抛错", async ()
 
   resetWaVersionCache();
   assert.equal(await resolveWaVersion({}), undefined, "啥都没有就别传 version，让库自己决定");
+});
+
+test("手机号配对码：能出码，号码去符号，短号直接拒", async () => {
+  const ctx = createTestContext();
+  try {
+    const result = await ctx.service.requestPairingCode("+852 4691 1728");
+    assert.equal(result.code, "ABCD1234");
+    assert.equal(result.phone, "85246911728");
+    assert.equal(ctx.fake.client.lastPairingPhone, "85246911728", "传给 WhatsApp 的号码要纯数字");
+    assert.equal(ctx.service.status().pairingCode.code, "ABCD1234", "前端靠 status 显示配对码");
+
+    await assert.rejects(
+      () => ctx.service.requestPairingCode("123"),
+      /手机号要带国家码/
+    );
+  } finally {
+    await ctx.service.stop();
+    ctx.cleanup();
+  }
 });

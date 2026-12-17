@@ -2096,6 +2096,19 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
   }));
 
+  app.post("/api/accounts/:id/pairing-code", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
+    if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 404, "渠道账号不存在");
+    try {
+      const result = await accounts.requestPairingCode(req.user, id);
+      audit(db, req.user.id, "account.pairing_code", "channel_account", id, result.phone);
+      res.json(result);
+    } catch (error) {
+      return accountErrorResponse(res, error);
+    }
+  }));
+
   app.post("/api/accounts/:id/password", requireLeaderOrAdmin, requireStaff, asyncRoute(async (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
