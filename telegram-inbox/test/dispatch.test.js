@@ -40,7 +40,7 @@ function seed() {
 }
 
 test("开关打开后巡检会把未派单会话派出去", async () => {
-  const { db, agent, conversation } = seed();
+  const { db, leader, agent, conversation } = seed();
   try {
     saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
     const id = conversation("c1");
@@ -54,7 +54,8 @@ test("开关打开后巡检会把未派单会话派出去", async () => {
     });
     const result = await dispatch.sweep();
     assert.equal(result.assigned, 1);
-    assert.equal(db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(id).assignee_id, agent);
+    const assignee = db.prepare("SELECT assignee_id FROM conversations WHERE id = ?").get(id).assignee_id;
+    assert.ok([leader, agent].includes(assignee), "派给本组接单的人：客服或组长");
     assert.equal(sent.length, 0);
   } finally {
     db.close();

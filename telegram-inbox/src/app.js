@@ -2203,9 +2203,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     if (!id) return jsonError(res, 404, "渠道账号不存在");
     try {
-      await accounts.remove(req.user, id);
-      audit(db, req.user.id, "account.removed", "channel_account", id);
-      res.json({ ok: true });
+      const withConversations = ["1", "true", "yes"].includes(String(req.query.withConversations || ""));
+      const result = await accounts.remove(req.user, id, { withConversations });
+      audit(db, req.user.id, "account.removed", "channel_account", id, JSON.stringify({
+        withConversations,
+        removedConversations: result?.removedConversations || 0
+      }));
+      res.json({ ok: true, removedConversations: result?.removedConversations || 0 });
     } catch (error) {
       return accountErrorResponse(res, error);
     }

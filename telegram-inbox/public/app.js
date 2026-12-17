@@ -9217,7 +9217,7 @@ async function adminAccountAction(action, accountId) {
     : action === "pairing"
       ? "会先断开当前连接，再用这个号的手机号生成配对码，确定继续？"
     : action === "remove"
-      ? "删除后需要重新添加；已有会话的账号不能删除。确定继续？"
+      ? "删除后需要重新添加；这个号下面的会话和聊天记录也会一起删掉。确定继续？"
       : action === "reconnect"
         ? "确定重新连接这个账号？"
         : action === "login"
@@ -9226,8 +9226,16 @@ async function adminAccountAction(action, accountId) {
   if (confirmText && !window.confirm(confirmText)) return;
   try {
     if (action === "remove") {
-      await api(`/api/accounts/${accountId}`, { method: "DELETE" });
-      showToast("渠道账号已删除", "success");
+      try {
+        await api(`/api/accounts/${accountId}`, { method: "DELETE" });
+        showToast("渠道账号已删除", "success");
+      } catch (error) {
+        // 号下面还有会话：后端不让直接删，问一句要不要连会话一起删
+        if (error?.status !== 409) throw error;
+        if (!window.confirm(`${error.message}\n\n连这些会话和聊天记录一起删除？删了就找不回来了。`)) return;
+        const result = await api(`/api/accounts/${accountId}?withConversations=1`, { method: "DELETE" });
+        showToast(`渠道账号已删除，同时删掉 ${result.removedConversations || 0} 个会话`, "success");
+      }
     } else if (action === "pairing") {
       const data = await api(`/api/accounts/${accountId}/pairing-code`, { method: "POST", body: {} });
       showToast(`配对码 ${data.code}，手机上输入这 8 位`, "success");
