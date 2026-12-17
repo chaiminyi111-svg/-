@@ -3343,6 +3343,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       return jsonError(res, 403, "只能删除自己上传的素材");
     }
     db.prepare("DELETE FROM media_assets WHERE id = ?").run(id);
+    db.prepare("UPDATE canned_replies SET asset_id = NULL WHERE asset_id = ?").run(id);
     try {
       fs.unlinkSync(path.join(assetsDir, row.filename));
     } catch {}
@@ -3350,19 +3351,33 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
+  // 快捷回复的配图走素材库：先传到 /api/assets，再把 assetId 挂上来
+  const cannedAssetOf = assetId => {
+    const id = parseId(assetId);
+    if (!id) return null;
+    const row = db.prepare("SELECT id, name, mime FROM media_assets WHERE id = ?").get(id);
+    if (!row) return { error: "配图不存在，请重新上传" };
+    if (!String(row.mime || "").toLowerCase().startsWith("image/")) return { error: "快捷回复只能配图片" };
+    return { id: row.id };
+  };
+
   app.post("/api/canned-replies", requireAuth, (req, res) => {
     const title = String(req.body?.title || "").trim();
     const content = String(req.body?.content || "").trim();
     const category = String(req.body?.category || "").trim();
     if (!title || title.length > 40) return jsonError(res, 400, "标题需为 1-40 个字符");
-    if (!content || content.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
     if (category.length > 20) return jsonError(res, 400, "分类不能超过 20 个字符");
+
+    const asset = req.body?.assetId ? cannedAssetOf(req.body.assetId) : null;
+    if (asset?.error) return jsonError(res, 400, asset.error);
+    if (!content && !asset) return jsonError(res, 400, "文字和图片至少要有一样");
+    if (content.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
 
     const now = nowIso();
     const result = db.prepare(
-      `INSERT INTO canned_replies (title, content, category, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(title, content, category || null, req.user.id, now, now);
+      `INSERT INTO canned_replies (title, content, category, asset_id, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(title, content, category || null, asset?.id || null, req.user.id, now, now);
     const row = getCannedReplyById(db, Number(result.lastInsertRowid));
     audit(db, req.user.id, "canned_reply.created", "canned_reply", row.id, JSON.stringify({ title }));
     res.status(201).json({ reply: toCannedReply(row) });
@@ -3380,13 +3395,28 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const nextContent = req.body?.content !== undefined ? String(req.body.content).trim() : target.content;
     const nextCategory = req.body?.category !== undefined ? String(req.body.category || "").trim() : (target.category || "");
     if (!nextTitle || nextTitle.length > 40) return jsonError(res, 400, "标题需为 1-40 个字符");
-    if (!nextContent || nextContent.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
     if (nextCategory.length > 20) return jsonError(res, 400, "分类不能超过 20 个字符");
 
-    db.prepare("UPDATE canned_replies SET title = ?, content = ?, category = ?, updated_at = ? WHERE id = ?").run(
+    let nextAssetId = target.asset_id || null;
+    if (req.body?.assetId !== undefined) {
+      if (req.body.assetId === null || req.body.assetId === "") {
+        nextAssetId = null;
+      } else {
+        const asset = cannedAssetOf(req.body.assetId);
+        if (asset?.error) return jsonError(res, 400, asset.error);
+        nextAssetId = asset.id;
+      }
+    }
+    if (!nextContent && !nextAssetId) return jsonError(res, 400, "文字和图片至少要有一样");
+    if (nextContent.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
+
+    db.prepare(
+      "UPDATE canned_replies SET title = ?, content = ?, category = ?, asset_id = ?, updated_at = ? WHERE id = ?"
+    ).run(
       nextTitle,
       nextContent,
       nextCategory || null,
+      nextAssetId,
       nowIso(),
       id
     );

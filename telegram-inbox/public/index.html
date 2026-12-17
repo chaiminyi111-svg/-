@@ -853,8 +853,21 @@
           </label>
           <label>
             内容
-            <textarea id="cannedContent" rows="5" maxlength="2000" required placeholder="点击插入后可以直接发送给客户……"></textarea>
+            <textarea id="cannedContent" rows="5" maxlength="2000" placeholder="点击插入后可以直接发送给客户……（只发图片时可以不写）"></textarea>
           </label>
+          <div class="canned-image-field">
+            <span class="canned-image-title">配图（可选）</span>
+            <div class="canned-image-row">
+              <button id="cannedImagePick" class="mini-button" type="button">选择图片</button>
+              <span id="cannedImageName" class="canned-image-name">未选择</span>
+            </div>
+            <div id="cannedImagePreview" class="canned-image-preview" hidden>
+              <img id="cannedImageThumb" alt="配图预览">
+              <button id="cannedImageRemove" class="mini-button danger" type="button">移除</button>
+            </div>
+            <input id="cannedImageInput" type="file" accept="image/*" hidden>
+            <span id="cannedImageHint" class="canned-image-hint">配图存进素材库，发的时候和文字一起走，单张不超过 12MB。</span>
+          </div>
           <p class="canned-var-hint">
             可用变量：<code>{客户名}</code> <code>{账号}</code> <code>{客服}</code> <code>{日期}</code>，插入时自动替换。
           </p>
