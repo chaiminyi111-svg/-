@@ -113,6 +113,22 @@ test("WhatsApp Web helpers parse private JIDs and message types", () => {
   assert.equal(contentOf({
     message: { ephemeralMessage: { message: { conversation: "临时消息" } } }
   }).body, "临时消息");
+  assert.equal(contentOf({
+    message: { deviceSentMessage: { message: { conversation: "手机自己发的" } } }
+  }).body, "手机自己发的");
+  assert.equal(contentOf({ message: { ptvMessage: {} } }).type, "video");
+  assert.equal(contentOf({ message: { ptvMessage: {} } }).body, "[视频]");
+  assert.equal(contentOf({ message: { pollCreationMessage: { name: "今晚去哪" } } }).body, "[投票] 今晚去哪");
+  assert.equal(contentOf({ message: { eventMessage: { name: "见面会" } } }).body, "[活动] 见面会");
+  assert.equal(contentOf({ message: { groupInviteMessage: { groupName: "群" } } }).body, "[群邀请]");
+  assert.equal(
+    contentOf({ message: { buttonsMessage: { contentText: "点这里" } } }).body,
+    "[卡片] 点这里"
+  );
+  const unknown = contentOf({ message: { someFutureMessage: { a: 1 } } });
+  assert.equal(unknown.type, "unknown");
+  assert.equal(unknown.body, "[暂不支持的消息类型]");
+  assert.equal(unknown.meta.rawType, "someFutureMessage");
 });
 
 test("WhatsApp Web reuses a stored session when Baileys leaves registered false", async () => {
@@ -215,6 +231,26 @@ test("WhatsApp Web QR login, inbound text, outbound reply and logout", async () 
 
     const duplicate = await ctx.service.ingestMessage(inbound);
     assert.equal(duplicate.duplicate, true);
+
+    // 表情回应、撤回、群密钥分发这类协议负载不能落成一条「[暂不支持的消息类型]」
+    for (const [id, message] of [
+      ["IN-REACT", { reactionMessage: { text: "👍", key: { id: "IN-1" } } }],
+      ["IN-REVOKE", { protocolMessage: { type: 0, key: { id: "IN-1" } } }],
+      ["IN-SKDM", { senderKeyDistributionMessage: { groupId: "1" } }],
+      ["IN-CTX", { messageContextInfo: { deviceListMetadataVersion: 2 } }]
+    ]) {
+      const skipped = await ctx.service.ingestMessage({
+        key: { remoteJid: "8613800000000@s.whatsapp.net", fromMe: false, id },
+        pushName: "张三",
+        message,
+        messageTimestamp: Math.floor(Date.now() / 1000)
+      });
+      assert.equal(skipped, null, id + " 应该被忽略");
+    }
+    const stillOne = ctx.db.prepare(
+      "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?"
+    ).get(conversation.id);
+    assert.equal(stillOne.n, 1, "协议消息不该新增消息行");
 
     const reply = await ctx.service.sendReply(
       getConversationById(ctx.db, conversation.id),

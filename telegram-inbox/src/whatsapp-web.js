@@ -182,11 +182,34 @@ function unwrapMessageContent(payload) {
       current?.viewOnceMessageV2?.message ||
       current?.viewOnceMessageV2Extension?.message ||
       current?.documentWithCaptionMessage?.message ||
+      current?.deviceSentMessage?.message ||
       current?.editedMessage?.message;
     if (!next) break;
     current = next;
   }
   return current || {};
+}
+
+// 这些不是客户发来的新消息：撤回、表情回应、投票结果、群密钥分发、只有上下文信息的空壳。
+// 以前它们会落成一条「[暂不支持的消息类型]」，把会话列表和预览搞脏。
+const PROTOCOL_ONLY_KEYS = new Set([
+  "protocolMessage",
+  "reactionMessage",
+  "pollUpdateMessage",
+  "senderKeyDistributionMessage",
+  "messageContextInfo",
+  "keepInChatMessage"
+]);
+
+function payloadKeys(payload) {
+  return Object.keys(payload || {}).filter(key => {
+    const value = payload[key];
+    return value !== null && value !== undefined && value !== "";
+  });
+}
+
+function isOnlyProtocolPayload(payload) {
+  return payloadKeys(payload).every(key => PROTOCOL_ONLY_KEYS.has(key));
 }
 
 function contentOf(message) {
@@ -195,7 +218,9 @@ function contentOf(message) {
     ? { type: "photo", value: payload.imageMessage, media: "image", mimeType: "image/jpeg", placeholder: "[图片]" }
     : payload.videoMessage
       ? { type: "video", value: payload.videoMessage, media: "video", mimeType: "video/mp4", placeholder: "[视频]" }
-      : payload.audioMessage
+      : payload.ptvMessage
+        ? { type: "video", value: payload.ptvMessage, media: "video", mimeType: "video/mp4", placeholder: "[视频]" }
+        : payload.audioMessage
         ? { type: "audio", value: payload.audioMessage, media: "audio", mimeType: "audio/ogg", placeholder: "[语音]" }
         : payload.documentMessage
           ? { type: "document", value: payload.documentMessage, media: "document", mimeType: "application/octet-stream", placeholder: "[文件]" }
@@ -238,7 +263,29 @@ function contentOf(message) {
   if (payload.contactMessage || payload.contactsArrayMessage) {
     return { type: "contact", body: "[联系人]", meta: {} };
   }
-  return { type: "unknown", body: "[暂不支持的消息类型]", meta: {} };
+  const poll = payload.pollCreationMessage || payload.pollCreationMessageV2 || payload.pollCreationMessageV3;
+  if (poll) {
+    const name = String(poll.name || "").trim();
+    return { type: "poll", body: name ? `[投票] ${name}` : "[投票]", meta: {} };
+  }
+  if (payload.eventMessage) {
+    const name = String(payload.eventMessage.name || "").trim();
+    return { type: "event", body: name ? `[活动] ${name}` : "[活动]", meta: {} };
+  }
+  if (payload.groupInviteMessage) return { type: "invite", body: "[群邀请]", meta: {} };
+  const card = payload.buttonsMessage || payload.templateMessage || payload.interactiveMessage || payload.listMessage;
+  if (card) {
+    const text = String(
+      payload.buttonsMessage?.contentText ||
+      payload.templateMessage?.hydratedTemplate?.hydratedContentText ||
+      payload.interactiveMessage?.body?.text ||
+      payload.listMessage?.description ||
+      ""
+    ).trim();
+    return { type: "card", body: text ? `[卡片] ${text}` : "[卡片消息]", meta: {} };
+  }
+  const rawType = payloadKeys(payload)[0] || null;
+  return { type: "unknown", body: "[暂不支持的消息类型]", meta: rawType ? { rawType } : {} };
 }
 
 function publicMe(user, fallback) {
@@ -685,8 +732,17 @@ function createWhatsAppWebService({
     if (!isPrivateJid(jid)) return null;
     if (message.messageStubType) return null;
 
+    const inboundPayload = unwrapMessageContent(message.message || {});
+    if (isOnlyProtocolPayload(inboundPayload)) return null;
+
     const content = contentOf(message);
     if (content.type === "unknown" && !message.message) return null;
+    if (content.type === "unknown") {
+      logger?.warn("WhatsApp 个人号收到未识别的消息类型", {
+        chat: jid,
+        keys: payloadKeys(inboundPayload)
+      });
+    }
 
     const number = jidNumber(jid);
     const title = String(message.pushName || message.verifiedBizName || number || "WhatsApp 用户");
