@@ -246,6 +246,7 @@ function renderThemeGrid() {
 
 function openAppearanceModal() {
   renderThemeGrid();
+  renderSoundGrid();
   $("#appearanceModal").hidden = false;
 }
 
@@ -559,7 +560,8 @@ function showInbox() {
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
   $("#bulkBar").hidden = !isAdminUser();
-  $("#passwordBtn").hidden = false;
+  // 管理员在「团队」里改密码，客服没有团队弹窗，顶栏留一个入口
+  $("#passwordBtn").hidden = isAdminUser();
   $("#aiBtn").hidden = state.me.role === "viewer";
   state.mode = "shared";
   applyRoleScope();
@@ -2961,12 +2963,13 @@ function notificationSoundEnabled() {
 }
 
 function updateSoundButton() {
-  const button = $("#soundBtn");
-  if (!button) return;
   const option = notificationSoundOption();
-  button.textContent = option.id === "off" ? "静音" : option.name;
-  button.title = option.id === "off" ? "新消息提示音已关闭" : `新消息提示音：${option.name}`;
-  button.classList.toggle("notify-on", option.id !== "off");
+  const summary = $("#soundSummary");
+  if (summary) {
+    summary.textContent = option.id === "off"
+      ? "当前：静音。选一个铃声后，新消息会响；浏览器拦截自动播放时点一下选项即可解锁。"
+      : `当前：${option.name}。点选项即可试听，设置只保存在当前设备。`;
+  }
 }
 
 function playNotificationSound(id = notificationSoundId()) {
@@ -3028,11 +3031,6 @@ function renderSoundGrid() {
     button.addEventListener("click", () => setNotificationSound(option.id));
     grid.appendChild(button);
   }
-}
-
-function openSoundModal() {
-  renderSoundGrid();
-  $("#soundModal").hidden = false;
 }
 
 function flashTaskbar() {
@@ -7477,7 +7475,7 @@ async function openTeamModal() {
   if (!isAdminUser()) return;
   $("#teamModal").hidden = false;
   $("#teamOpenGroups").hidden = isSuperAdminUser();
-  $("#teamAutoBlock").hidden = !isSuperAdminUser() && !state.me?.groupId;
+  $("#teamAutoFold").hidden = !isSuperAdminUser() && !state.me?.groupId;
   $("#teamAutoTitle").textContent = isSuperAdminUser() ? "平台默认自动分配" : "本组接待规则";
   $("#teamAutoScope").hidden = !isSuperAdminUser();
   renderGroupReplyLanguage();
@@ -7495,7 +7493,7 @@ async function openTeamModal() {
 }
 
 function renderGroupReplyLanguage() {
-  const block = $("#teamReplyLanguageBlock");
+  const block = $("#teamLanguageFold");
   const select = $("#groupReplyLanguage");
   if (!block || !select) return;
   // 平台默认只对没有分组的会话生效，这个设置是分组级的
@@ -7521,6 +7519,8 @@ function renderGroupReplyLanguage() {
     select.appendChild(option);
   }
   select.value = [...select.options].some(option => option.value === current) ? current : "auto";
+  const meta = $("#teamLanguageMeta");
+  if (meta) meta.textContent = select.selectedOptions[0]?.textContent || "跟随客户";
 }
 
 async function saveGroupReplyLanguage(event) {
@@ -7541,7 +7541,7 @@ async function saveGroupReplyLanguage(event) {
 }
 
 async function loadAssignmentSettings() {
-  if ($("#teamAutoBlock").hidden) return;
+  if ($("#teamAutoFold").hidden) return;
   try {
     const groupId = assignmentScopeGroupId();
     const data = groupId
@@ -7562,6 +7562,28 @@ function renderAssignmentSettings(settings) {
   $("#autoAssignOnlineOnly").checked = Boolean(state.assignment.onlineOnly);
   $("#autoAssignEscalate").value = Number(state.assignment.escalateMinutes || 0);
   renderDispatchRules();
+  renderTeamAutoMeta();
+}
+
+const STRATEGY_LABELS = {
+  least_active: "当前接待最少",
+  round_robin: "轮流",
+  least_backlog: "未读积压最少"
+};
+
+function renderTeamAutoMeta() {
+  const meta = $("#teamAutoMeta");
+  if (!meta) return;
+  const settings = state.assignment || {};
+  if (!settings.enabled) {
+    meta.textContent = "未开启";
+    return;
+  }
+  const bits = [STRATEGY_LABELS[settings.strategy] || "当前接待最少"];
+  bits.push(settings.onlineOnly ? "只派在线" : "不看在线");
+  bits.push(Number(settings.maxActive) > 0 ? `每人上限 ${settings.maxActive}` : "不限接待数");
+  if (Number(settings.escalateMinutes) > 0) bits.push(`${settings.escalateMinutes} 分钟超时升级`);
+  meta.textContent = bits.join(" · ");
 }
 
 function dispatchRuleAgents() {
@@ -9688,7 +9710,6 @@ function bindEvents() {
   document.addEventListener("pointerdown", () => {
     if (state.me) ensureNotificationPermission();
   }, { capture: true });
-  $("#soundBtn").addEventListener("click", openSoundModal);
   $("#viewerLogoutBtn").addEventListener("click", logout);
   $("#screenLogout").addEventListener("click", logout);
   $("#accountQrClose").addEventListener("click", () => { $("#accountQrModal").hidden = true; });
@@ -9971,6 +9992,11 @@ function bindEvents() {
 
 
   $("#appearanceBtn").addEventListener("click", openAppearanceModal);
+  $("#teamPasswordBtn").addEventListener("click", () => {
+    $("#passwordModal").hidden = false;
+    $("#passwordError").hidden = true;
+    $("#passwordForm").reset();
+  });
   $("#viewerAppearanceBtn").addEventListener("click", openAppearanceModal);
   $("#loginThemeBtn").addEventListener("click", openAppearanceModal);
   $("#loginContactBtn").addEventListener("click", openContactModal);
@@ -9988,7 +10014,6 @@ function bindEvents() {
     openAppearanceModal();
   });
   $("#appearanceClose").addEventListener("click", () => { $("#appearanceModal").hidden = true; });
-  $("#soundClose").addEventListener("click", () => { $("#soundModal").hidden = true; });
 
   $("#channelsClose").addEventListener("click", () => {
     stopWhatsAppWebPolling();

@@ -116,7 +116,7 @@
             <li>管理员账号由超级管理员发一次性邀请码，点下方「用邀请码开通管理员账号」自己设置用户名和密码。</li>
             <li>客服、统计员账号由超级管理员或管理员在「团队」里创建。</li>
             <li>开启了两步验证（TOTP）的账号，登录时会多一个 6 位验证码输入框。</li>
-            <li>忘记密码：找超级管理员重置；管理员可以重置本组客服 / 统计员的密码。</li>
+            <li>改自己的密码：管理员点顶栏「团队」右上角的「修改密码」；客服点顶栏的钥匙图标。忘记了就找超级管理员重置。</li>
             <li>登录提示「本组服务已到期」：说明所在分组的套餐到期了，联系超级管理员续期即可，数据不会丢。</li>
           </ul>
           <h4>常见问题</h4>
@@ -145,11 +145,10 @@
       <div class="topbar-right">
         <span id="connectionStatus" class="connection"><i></i><span>连接中</span></span>
         <span id="currentUser" class="current-user"></span>
-        <div class="topbar-icons">
-          <button id="appearanceBtn" class="icon-ghost" type="button" title="切换界面风格" aria-label="切换界面风格">🎨</button>
-          <button id="soundBtn" class="icon-ghost" type="button" title="新消息提示音" aria-label="新消息提示音">🔔</button>
-          <button id="passwordBtn" class="icon-ghost" type="button" title="修改密码" aria-label="修改密码">🔑</button>
-        </div>
+        <button id="appearanceBtn" class="ghost topbar-pref" type="button" title="切换界面风格与提示音">
+          <span class="topbar-pref-icon" aria-hidden="true">🎨</span><span>外观</span>
+        </button>
+        <button id="passwordBtn" class="icon-ghost" type="button" title="修改密码" aria-label="修改密码" hidden>🔑</button>
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
@@ -567,6 +566,7 @@
           <p id="teamSummary" class="team-summary"></p>
         </div>
         <div class="modal-head-actions">
+          <button id="teamPasswordBtn" class="ghost" type="button">修改密码</button>
           <button id="teamOpenGroups" class="ghost" type="button" hidden>分组与管理员</button>
           <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
         </div>
@@ -610,8 +610,12 @@
         </form>
       </div>
 
+      <details class="team-fold" id="teamAutoFold">
+        <summary>
+          <span class="team-fold-title" id="teamAutoTitle">自动分配</span>
+          <span class="team-fold-meta" id="teamAutoMeta"></span>
+        </summary>
       <div class="team-auto" id="teamAutoBlock">
-        <div class="section-label" id="teamAutoTitle">自动分配</div>
         <p id="teamAutoScope" class="channel-note" hidden>这里是平台默认：只影响没有分组的会话。分组内的自动分配归组长，在「分组与管理员」里只读查看。</p>
         <form id="assignmentForm" class="assignment-form">
           <label class="checkline">
@@ -665,9 +669,14 @@
         </form>
         <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束后才会接到下一个。手动分配也受这个上限约束。已关闭的会话不占名额。</p>
       </div>
+      </details>
 
-      <div class="team-auto" id="teamReplyLanguageBlock" hidden>
-        <div class="section-label">本组默认回复语言</div>
+      <details class="team-fold" id="teamLanguageFold" hidden>
+        <summary>
+          <span class="team-fold-title">本组默认回复语言</span>
+          <span class="team-fold-meta" id="teamLanguageMeta"></span>
+        </summary>
+      <div class="team-auto" id="teamReplyLanguageBlock">
         <form id="groupReplyLanguageForm" class="assignment-form">
           <label>
             客服打开会话时默认用
@@ -678,6 +687,7 @@
           <div id="groupReplyLanguageError" class="form-error" hidden></div>
         </form>
       </div>
+      </details>
 
     </div>
   </div>
@@ -1367,27 +1377,16 @@
     <div class="modal-card appearance-card" role="dialog" aria-modal="true" aria-labelledby="appearanceTitle">
       <header class="modal-head">
         <div>
-          <h3 id="appearanceTitle">界面风格</h3>
-          <p>选一个喜欢的配色。设置只保存在当前浏览器。</p>
+          <h3 id="appearanceTitle">外观与提示音</h3>
+          <p>配色和铃声都只保存在当前浏览器。</p>
         </div>
         <button id="appearanceClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
+      <div class="section-label">界面风格</div>
       <div id="themeGrid" class="theme-grid"></div>
-      <p class="channel-note">夕阳橙是默认主题；如果觉得左侧和右侧反差太大，可以试试暖纸白或深海蓝。</p>
-    </div>
-  </div>
-
-  <div id="soundModal" class="modal" hidden>
-    <div class="modal-card appearance-card" role="dialog" aria-modal="true" aria-labelledby="soundTitle">
-      <header class="modal-head">
-        <div>
-          <h3 id="soundTitle">新消息提示音</h3>
-          <p>选一个提示音。点选项即可试听，设置只保存在当前设备。</p>
-        </div>
-        <button id="soundClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
+      <div class="section-label appearance-sound-label">新消息提示音</div>
       <div id="soundGrid" class="theme-grid"></div>
-      <p class="channel-note">如果浏览器拦截自动播放，点一下任意铃声即可解锁播放。</p>
+      <p id="soundSummary" class="channel-note"></p>
     </div>
   </div>
 
@@ -1432,7 +1431,7 @@
     </div>
   </div>
 
-  <div id="passwordModal" class="modal" hidden>
+  <div id="passwordModal" class="modal modal-stacked" hidden>
     <div class="modal-card password-card" role="dialog" aria-modal="true" aria-labelledby="passwordTitle">
       <header class="modal-head">
         <div>
@@ -1871,7 +1870,7 @@
           <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
           <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
         </ul>
-        <p class="help-note">新消息没有声音：点顶栏的 🔔 图标选提示音，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
+        <p class="help-note">新消息没有声音：点顶栏「外观」→ 新消息提示音选一个，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
       </div>
       </details>
 
