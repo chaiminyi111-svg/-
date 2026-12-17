@@ -3979,6 +3979,58 @@ input:focus, select:focus, textarea:focus {
   opacity: 1;
 }
 
+/* 顶栏「外观」：带文字、带主题色，比原来的小图标显眼 */
+.topbar-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: var(--ui-accent-line, rgba(255, 138, 61, .4));
+  color: var(--ui-accent, #ff8a3d);
+  font-weight: 700;
+}
+
+.topbar-pref:hover {
+  background: var(--ui-accent-soft, rgba(255, 138, 61, .12));
+  color: var(--ui-accent, #ff8a3d);
+}
+
+.topbar-pref-icon { font-size: 14px; line-height: 1; }
+
+.appearance-sound-label { margin-top: 18px; }
+
+/* 团队弹窗里可折叠的规则块：默认收起，标题旁显示当前规则 */
+.team-fold {
+  margin-top: 16px;
+  padding: 0 16px;
+  border: 1px solid var(--ui-line, rgba(0, 0, 0, .1));
+  border-radius: 12px;
+}
+
+.team-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.team-fold > summary::-webkit-details-marker { display: none; }
+
+.team-fold > summary::after {
+  content: "▾";
+  margin-left: auto;
+  font-size: 12px;
+  opacity: .55;
+  transition: transform .18s ease;
+}
+
+.team-fold[open] > summary::after { transform: rotate(180deg); }
+
+.team-fold-title { font-size: 13px; font-weight: 800; color: var(--ui-ink); }
+.team-fold-meta { font-size: 12px; color: var(--ui-ink); opacity: .62; }
+.team-fold .team-auto { margin-top: 0; padding-top: 0; border-top: 0; padding-bottom: 14px; }
+
 .topbar-divider {
   width: 1px;
   height: 18px;
