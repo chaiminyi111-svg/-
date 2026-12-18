@@ -2696,6 +2696,41 @@ test("Google translation detects language and translates replies", async t => {
   assert.equal(follow.response.status, 201, JSON.stringify(follow.data));
   assert.equal(telegramMock.sent.at(-1).text, "Hello");
 
+  // 图文一起发：附件说明也要按回复语言翻，别只翻纯文字
+  const mediaReply = await fetch(`${base}/api/conversations/${conversation.id}/media`, {
+    method: "POST",
+    headers: {
+      cookie: adminCookie,
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent("price.png"),
+      "x-file-type": "image/png",
+      "x-caption": encodeURIComponent("你好，这是价格表"),
+      "x-target-language": "en"
+    },
+    body: Buffer.from("fake-png")
+  });
+  assert.equal(mediaReply.status, 201);
+  const mediaData = await mediaReply.json();
+  assert.equal(mediaData.message.body, "Hello", "落库的是译文");
+  assert.equal(mediaData.message.meta.translated, true);
+  assert.equal(mediaData.message.meta.originalText, "你好，这是价格表");
+  assert.equal(mediaData.message.meta.targetLanguage, "en");
+  assert.match(telegramMock.mediaSent.at(-1).bodyText, /Hello/, "发给客户的说明也是译文");
+
+  const mediaAuto = await fetch(`${base}/api/conversations/${conversation.id}/media`, {
+    method: "POST",
+    headers: {
+      cookie: adminCookie,
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent("photo2.jpg"),
+      "x-file-type": "image/jpeg",
+      "x-caption": encodeURIComponent("你好")
+    },
+    body: Buffer.from("fake-jpg")
+  });
+  assert.equal(mediaAuto.status, 201);
+  assert.equal((await mediaAuto.json()).message.body, "Hello", "跟随客户语言（auto）也翻");
+
   const cleared = await apiRequest(base, "/api/admin/translate", {
     method: "DELETE",
     cookie: adminCookie
@@ -2703,6 +2738,22 @@ test("Google translation detects language and translates replies", async t => {
   assert.equal(cleared.response.status, 200);
   assert.equal(cleared.data.translate.configured, false);
   assert.equal(translate.configured(), false);
+
+  // 没配翻译却指定了语言：附件直接拦住，别把中文原样发出去
+  const noTranslate = await fetch(`${base}/api/conversations/${conversation.id}/media`, {
+    method: "POST",
+    headers: {
+      cookie: adminCookie,
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent("blocked.png"),
+      "x-file-type": "image/png",
+      "x-caption": encodeURIComponent("你好"),
+      "x-target-language": "en"
+    },
+    body: Buffer.from("fake-png")
+  });
+  assert.equal(noTranslate.status, 503);
+  assert.match((await noTranslate.json()).error, /翻译/);
 
   const webSaved = await apiRequest(base, "/api/admin/translate", {
     method: "POST",

@@ -3936,6 +3936,9 @@ async function uploadAttachment(file, captionOverride, options = {}) {
     return false;
   }
 
+  const targetLanguage = state.translate?.configured
+    ? ($("#replyLanguage")?.value || "auto")
+    : "auto";
   const type = attachmentMessageType(file);
   const placeholder = { photo: "[图片]", video: "[视频]", audio: "[语音]", document: "[文件]" }[type];
   const body = caption || (type === "document" && file.name ? `[文件] ${file.name}` : placeholder);
@@ -3981,6 +3984,7 @@ async function uploadAttachment(file, captionOverride, options = {}) {
         "x-file-name": encodeURIComponent(file.name || "file"),
         "x-file-type": file.type || "application/octet-stream",
         "x-caption": encodeURIComponent(caption),
+        "x-target-language": targetLanguage,
         "x-confirm-duplicate": confirmDuplicate ? "1" : "0"
       },
       body: file

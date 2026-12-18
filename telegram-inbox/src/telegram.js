@@ -650,7 +650,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     return { remote: true };
   }
 
-  async function sendMedia(conversation, file, user) {
+  async function sendMedia(conversation, file, user, options = {}) {
     if (!client.configured) {
       throw new TelegramError("未配置 TELEGRAM_BOT_TOKEN，暂时无法发送附件", "NOT_CONFIGURED");
     }
@@ -685,6 +685,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       mimeType: file.mimeType,
       fileSize: file.buffer.length,
       caption: file.caption || "",
+      ...(options.meta || {}),
       ...(localFile ? { localFile } : {})
     };
 

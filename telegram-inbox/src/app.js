@@ -2668,12 +2668,30 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const mimeType = (String(req.get("x-file-type") || "application/octet-stream").trim() || "application/octet-stream").slice(0, 120);
     const caption = decode(req.get("x-caption")).trim();
     if (caption.length > 1024) return jsonError(res, 400, "附件说明不能超过 1024 个字符");
+    const targetLanguage = decode(req.get("x-target-language")).trim().slice(0, 20) || "auto";
+
+    // 图文一起发时，说明文字和纯文字走同一条翻译路径，按「回复语言」翻
+    let preparedCaption = { text: caption, language: null, meta: {} };
+    if (caption && translate?.prepareOutbound) {
+      try {
+        preparedCaption = await translate.prepareOutbound(caption, targetLanguage, conversation);
+      } catch (error) {
+        if (error.code === "TRANSLATION_NOT_CONFIGURED") {
+          return jsonError(res, 503, error.message);
+        }
+        logger?.warn(`附件说明翻译失败：${error.message}`);
+        return jsonError(res, 502, "附件说明没翻成，可以先去掉说明只发图片，或稍后再试");
+      }
+      if (preparedCaption.text.length > 1024) {
+        return jsonError(res, 400, "翻译后的附件说明超过 1024 个字符，请精简一下再发");
+      }
+    }
 
     const file = {
       buffer: req.body,
       fileName,
       mimeType,
-      caption
+      caption: preparedCaption.text
     };
     const mediaService = conversation.account_id
       ? accounts
@@ -2683,12 +2701,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
 
     try {
-      const result = await mediaService.sendMedia(conversation, file, req.user);
+      const result = await mediaService.sendMedia(conversation, file, req.user, { meta: preparedCaption.meta });
       audit(db, req.user.id, "message.media_sent", "conversation", id, JSON.stringify({
         channel,
         fileName,
         mimeType,
-        size: req.body.length
+        size: req.body.length,
+        ...(preparedCaption.meta?.translated ? { targetLanguage: preparedCaption.meta.targetLanguage } : {})
       }));
       res.status(201).json(result);
     } catch (error) {
