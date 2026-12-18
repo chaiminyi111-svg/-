@@ -6,6 +6,8 @@ const {
   toPublicAiSuggestion,
   toCannedReply
 } = require("./util");
+const { dayKey, rangeStart, sqlDay } = require("./day");
+const { duplicateConversationIds } = require("./duplicates");
 
 const CONVERSATION_SELECT = `
   SELECT c.*,
@@ -17,11 +19,17 @@ const CONVERSATION_SELECT = `
          a.label AS account_label,
          a.owner_id AS account_owner_id,
          a.display_name AS account_display_name,
-         ao.display_name AS account_owner_name
+         ao.display_name AS account_owner_name,
+         g.name AS group_name,
+         gl.id AS group_leader_id,
+         gl.display_name AS group_leader_name,
+         gl.username AS group_leader_username
   FROM conversations c
   LEFT JOIN users u ON u.id = c.assignee_id
   LEFT JOIN channel_accounts a ON a.id = c.account_id
   LEFT JOIN users ao ON ao.id = a.owner_id
+  LEFT JOIN groups g ON g.id = c.group_id
+  LEFT JOIN users gl ON gl.id = g.leader_id
 `;
 
 function escapeLike(value) {
@@ -32,20 +40,40 @@ function getConversationById(db, id) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.id = ?`).get(id);
 }
 
+// 出站消息先落一条占位行（客服一点发送就能看到"已发送"），
+// 渠道回执回来后再把远程 id / 翻译后的正文补上
+function applyPendingOutbound(db, messageId, patch = {}) {
+  const now = patch.now || nowIso();
+  db.prepare(
+    `UPDATE messages
+     SET telegram_message_id = ?, body = ?, meta_json = ?, language = ?,
+         delivery_status = 'sent', delivery_updated_at = ?, created_at = COALESCE(?, created_at)
+     WHERE id = ?`
+  ).run(
+    patch.telegramMessageId ? String(patch.telegramMessageId) : null,
+    patch.body,
+    JSON.stringify(patch.meta || {}),
+    patch.language || null,
+    now,
+    patch.createdAt || null,
+    messageId
+  );
+}
+
 function getConversationByChatId(db, chatId) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.telegram_chat_id = ?`).get(String(chatId));
 }
 
 function applyModeFilter(where, params, options) {
-  const mode = options.mode === "personal" ? "personal" : options.mode === "shared" ? "shared" : "all";
-  if (mode === "shared") {
-    where.push("c.account_id IS NULL");
-  } else if (mode === "personal") {
+  const mode = options.mode === "personal" ? "personal" : "shared";
+  if (mode === "personal") {
     where.push("c.account_id IS NOT NULL");
-    if (options.isAdmin === false) {
-      where.push("c.account_id IN (SELECT id FROM channel_accounts WHERE owner_id = ?)");
-      params.push(options.userId);
-    }
+  }
+  if (options.groupId) {
+    where.push("c.group_id = ?");
+    params.push(Number(options.groupId));
+  } else if (options.ungrouped) {
+    where.push("c.group_id IS NULL");
   }
 }
 
@@ -58,6 +86,16 @@ function listConversations(db, options) {
   const params = [];
 
   applyModeFilter(where, params, options);
+
+  if (options.onlyDuplicates) {
+    const ids = duplicateConversationIds(db, options.groupId);
+    if (!ids.length) {
+      where.push("0");
+    } else {
+      where.push("c.id IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(ids));
+    }
+  }
 
   if (options.isAdmin === false) {
     where.push("c.assignee_id = ?");
@@ -112,21 +150,38 @@ function getConversationCounts(db, options = {}) {
     params.push(options.userId);
   }
   const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
+  const slaMinutes = Number(options.slaMinutes) > 0 ? Number(options.slaMinutes) : 0;
+  const overdueCutoff = slaMinutes
+    ? new Date(Date.now() - slaMinutes * 60000).toISOString()
+    : null;
   const row = db.prepare(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned,
+            SUM(CASE WHEN assignee_id IS NULL AND status = 'open' THEN 1 ELSE 0 END) AS unassigned_open,
             SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
             SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
-            SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed
+            SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed,
+            SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) AS unread,
+            SUM(CASE WHEN status = 'open' AND last_message_direction = 'in' THEN 1 ELSE 0 END) AS unanswered,
+            SUM(CASE WHEN ? IS NOT NULL AND status = 'open' AND first_response_at IS NULL
+                       AND assigned_at IS NOT NULL AND assigned_at < ? THEN 1 ELSE 0 END) AS overdue,
+            SUM(CASE WHEN status != 'closed' AND follow_up_at IS NOT NULL AND follow_up_at <= ?
+                     THEN 1 ELSE 0 END) AS followUpDue
      FROM conversations c${whereSql}`
-  ).get(...params);
+  ).get(overdueCutoff, overdueCutoff, new Date().toISOString(), ...params);
 
   return {
     all: Number(row.total || 0),
     unassigned: Number(row.unassigned || 0),
+    // 一键派单只派 open 的，计数得和后端同一个口径，不然按钮上的数字和实际派出去的对不上
+    unassignedOpen: Number(row.unassigned_open || 0),
     open: Number(row.open || 0),
     pending: Number(row.pending || 0),
-    closed: Number(row.closed || 0)
+    closed: Number(row.closed || 0),
+    unread: Number(row.unread || 0),
+    unanswered: Number(row.unanswered || 0),
+    overdue: Number(row.overdue || 0),
+    followUpDue: Number(row.followUpDue || 0)
   };
 }
 
@@ -202,71 +257,96 @@ function roundMinutes(value) {
   return Number.isFinite(number) ? Math.round(number * 10) / 10 : null;
 }
 
+// 手动重置当日统计后，"今天"这段从重置时刻重新计数；历史区间保持原样。
+// 未重置时 resetIso 为空，退化成原来的 created_at >= startIso。
+function rangeWindow(column, startIso, resetIso, todayStartIso) {
+  if (!resetIso) return { sql: `${column} >= ?`, params: [startIso] };
+  return {
+    sql: `((${column} >= ? AND ${column} < ?) OR ${column} >= ?)`,
+    params: [startIso, todayStartIso, resetIso]
+  };
+}
+
 function getStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
+  const dayStartHour = options.dayStartHour;
   const now = new Date();
-  const startDate = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - (rangeDays - 1)
-  ));
+  const startDate = rangeStart(rangeDays, now, dayStartHour);
   const startIso = startDate.toISOString();
+  const resetIso = options.resetAt ? String(options.resetAt) : null;
+  const todayStartIso = rangeStart(1, now, dayStartHour).toISOString();
+  const msgWindow = rangeWindow("m.created_at", startIso, resetIso, todayStartIso);
+  const convWindow = rangeWindow("created_at", startIso, resetIso, todayStartIso);
+  const assignedWindow = rangeWindow("assigned_at", startIso, resetIso, todayStartIso);
   const scopeUserId = options.userId ? Number(options.userId) : null;
-  const counts = getConversationCounts(db, scopeUserId ? { isAdmin: false, userId: scopeUserId } : {});
-  const scopeParams = scopeUserId ? [scopeUserId] : [];
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const scopeUngrouped = !scopeUserId && !scopeGroupId && Boolean(options.ungrouped);
+  const counts = getConversationCounts(db, {
+    isAdmin: !scopeUserId,
+    userId: scopeUserId || undefined,
+    groupId: scopeGroupId || undefined,
+    ungrouped: scopeUngrouped || undefined
+  });
+  const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
+  const groupScope = scopeGroupId ? " AND group_id = ?" : scopeUngrouped ? " AND group_id IS NULL" : "";
+  const convScope = scopeUserId ? " AND assignee_id = ?" : groupScope;
+  const convWhere = convScope ? " WHERE" + convScope.replace(/^ AND /, " ") : "";
+  const msgScope = scopeUserId ? " AND c.assignee_id = ?" : scopeUngrouped ? " AND c.group_id IS NULL" : scopeGroupId ? " AND c.group_id = ?" : "";
+  const agentScope = scopeUserId ? " AND u.id = ?" : scopeGroupId ? " AND u.group_id = ?" : scopeUngrouped ? " AND u.group_id IS NULL" : "";
+  const senderScope = scopeUserId ? " AND sender_id = ?" : scopeGroupId ? " AND sender_id IN (SELECT id FROM users WHERE group_id = ?)" : scopeUngrouped ? " AND sender_id IN (SELECT id FROM users WHERE group_id IS NULL)" : "";
 
   const messageTotals = db.prepare(
     `SELECT SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}`
-  ).get(startIso, ...scopeParams);
+     WHERE ${msgWindow.sql} AND m.deleted_at IS NULL${msgScope}`
+  ).get(...msgWindow.params, ...scopeParams);
 
   const newConversations = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
-    ).get(startIso, ...scopeParams).c
+       WHERE ${convWindow.sql}${convScope}`
+    ).get(...convWindow.params, ...scopeParams).c
   );
   const assignedTotals = db.prepare(
     `SELECT COUNT(*) AS assigned FROM conversations
-     WHERE assignee_id IS NOT NULL${scopeUserId ? " AND assignee_id = ?" : ""}`
+     WHERE assignee_id IS NOT NULL${convScope}`
   ).get(...scopeParams);
   const totalUnread = Number(
     db.prepare(
       `SELECT COALESCE(SUM(unread_count), 0) AS unread FROM conversations
-       ${scopeUserId ? "WHERE assignee_id = ?" : ""}`
+       ${convWhere}`
     ).get(...scopeParams).unread || 0
   );
   const unanswered = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE status != 'closed' AND last_message_direction = 'in'${scopeUserId ? " AND assignee_id = ?" : ""}`
+       WHERE status != 'closed' AND last_message_direction = 'in'${convScope}`
     ).get(...scopeParams).c || 0
   );
   const newAssigned = Number(
     db.prepare(
       `SELECT COUNT(*) AS c FROM conversations
-       WHERE assignee_id IS NOT NULL AND assigned_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
-    ).get(startIso, ...scopeParams).c
+       WHERE assignee_id IS NOT NULL AND ${assignedWindow.sql}${convScope}`
+    ).get(...assignedWindow.params, ...scopeParams).c
   );
 
   const dailyRows = db.prepare(
-    `SELECT substr(m.created_at, 1, 10) AS day,
+    `SELECT ${sqlDay("m.created_at", dayStartHour)} AS day,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
+     WHERE ${msgWindow.sql} AND m.deleted_at IS NULL${msgScope}
      GROUP BY day`
-  ).all(startIso, ...scopeParams);
+  ).all(...msgWindow.params, ...scopeParams);
   const newRows = db.prepare(
-    `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c
+    `SELECT ${sqlDay("created_at", dayStartHour)} AS day, COUNT(*) AS c
      FROM conversations
-     WHERE created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}
+     WHERE ${convWindow.sql}${convScope}
      GROUP BY day`
-  ).all(startIso, ...scopeParams);
+  ).all(...convWindow.params, ...scopeParams);
   const dailyMap = new Map();
   for (const row of dailyRows) {
     dailyMap.set(row.day, {
@@ -283,9 +363,7 @@ function getStats(db, days = 7, options = {}) {
 
   const daily = [];
   for (let index = 0; index < rangeDays; index++) {
-    const day = new Date(startDate);
-    day.setUTCDate(startDate.getUTCDate() + index);
-    const key = day.toISOString().slice(0, 10);
+    const key = dayKey(new Date(startDate.getTime() + index * 86400000), dayStartHour);
     const item = dailyMap.get(key) || { inbound: 0, outbound: 0, newConversations: 0 };
     daily.push({ date: key, ...item });
   }
@@ -294,10 +372,10 @@ function getStats(db, days = 7, options = {}) {
     db.prepare(
       `SELECT sender_id, COUNT(*) AS c
        FROM messages
-       WHERE direction = 'out' AND sender_id IS NOT NULL AND created_at >= ?
-         AND deleted_at IS NULL${scopeUserId ? " AND sender_id = ?" : ""}
+       WHERE direction = 'out' AND sender_id IS NOT NULL AND ${convWindow.sql}
+         AND deleted_at IS NULL${senderScope}
        GROUP BY sender_id`
-    ).all(startIso, ...scopeParams).map(row => [row.sender_id, Number(row.c || 0)])
+    ).all(...convWindow.params, ...scopeParams).map(row => [row.sender_id, Number(row.c || 0)])
   );
 
   const slaTargetMinutes = Math.max(Number(options.slaFirstResponseMinutes) || 15, 1);
@@ -315,9 +393,9 @@ function getStats(db, days = 7, options = {}) {
                 THEN 1 ELSE 0 END) AS sla_breaches,
             COUNT(*) AS assigned_in_range
      FROM conversations
-     WHERE assignee_id IS NOT NULL AND created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}
+     WHERE assignee_id IS NOT NULL AND ${convWindow.sql}${convScope}
      GROUP BY assignee_id`
-  ).all(slaTargetMinutes, slaTargetMinutes, startIso, ...scopeParams);
+  ).all(slaTargetMinutes, slaTargetMinutes, ...convWindow.params, ...scopeParams);
   const responseByAgent = new Map(responseRows.map(row => [row.assignee_id, row]));
   const responseTotals = db.prepare(
     `SELECT AVG(CASE WHEN first_response_at IS NOT NULL
@@ -332,8 +410,8 @@ function getStats(db, days = 7, options = {}) {
                 THEN 1 ELSE 0 END) AS sla_breaches,
             COUNT(*) AS assigned_in_range
      FROM conversations
-     WHERE assignee_id IS NOT NULL AND created_at >= ?${scopeUserId ? " AND assignee_id = ?" : ""}`
-  ).get(slaTargetMinutes, slaTargetMinutes, startIso, ...scopeParams);
+     WHERE assignee_id IS NOT NULL AND ${convWindow.sql}${convScope}`
+  ).get(slaTargetMinutes, slaTargetMinutes, ...convWindow.params, ...scopeParams);
 
   const agents = db.prepare(
     `SELECT u.id, u.username, u.display_name, u.role,
@@ -342,9 +420,9 @@ function getStats(db, days = 7, options = {}) {
             SUM(CASE WHEN c.status = 'pending' THEN 1 ELSE 0 END) AS pending,
             SUM(CASE WHEN c.status = 'closed' THEN 1 ELSE 0 END) AS closed,
             (SELECT COUNT(*) FROM conversations n
-             WHERE n.assignee_id = u.id AND n.created_at >= ?) AS new_conversations,
+             WHERE n.assignee_id = u.id AND ${convWindow.sql}) AS new_conversations,
             (SELECT COUNT(*) FROM conversations a
-             WHERE a.assignee_id = u.id AND a.assigned_at >= ?) AS new_assigned,
+             WHERE a.assignee_id = u.id AND ${assignedWindow.sql}) AS new_assigned,
             (SELECT COALESCE(SUM(r.unread_count), 0) FROM conversations r
              WHERE r.assignee_id = u.id) AS unread,
             (SELECT COUNT(*) FROM conversations w
@@ -352,10 +430,10 @@ function getStats(db, days = 7, options = {}) {
                AND w.last_message_direction = 'in') AS unanswered
      FROM users u
      LEFT JOIN conversations c ON c.assignee_id = u.id
-     WHERE u.active = 1 AND u.role IN ('admin', 'agent')${scopeUserId ? " AND u.id = ?" : ""}
+     WHERE u.active = 1 AND u.role IN ('admin', 'super_admin', 'agent')${agentScope}
      GROUP BY u.id
      ORDER BY assigned DESC, u.display_name ASC`
-  ).all(startIso, startIso, ...scopeParams).map(row => ({
+  ).all(...convWindow.params, ...assignedWindow.params, ...scopeParams).map(row => ({
     id: row.id,
     username: row.username,
     displayName: row.display_name,
@@ -411,22 +489,121 @@ function getStats(db, days = 7, options = {}) {
   };
 }
 
+function getLeadStats(db, days = 1, options = {}) {
+  const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 1, 1), 90);
+  const now = new Date();
+  const startIso = rangeStart(rangeDays, now, options.dayStartHour).toISOString();
+  const leadWindow = rangeWindow(
+    "l.created_at",
+    startIso,
+    options.resetAt ? String(options.resetAt) : null,
+    rangeStart(1, now, options.dayStartHour).toISOString()
+  );
+  const scopeUserId = options.userId ? Number(options.userId) : null;
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const scope = scopeUserId
+    ? " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.assignee_id = ?)"
+    : scopeGroupId
+      ? " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.group_id = ?)"
+      : "";
+  const scopeValue = scopeUserId || scopeGroupId;
+  const params = scopeValue ? [...leadWindow.params, scopeValue] : leadWindow.params;
+  const rows = db.prepare(
+    `SELECT l.status AS status, COUNT(*) AS c FROM leads l
+      WHERE ${leadWindow.sql}${scope}
+      GROUP BY l.status`
+  ).all(...params);
+  let total = 0;
+  let duplicate = 0;
+  for (const row of rows) {
+    total += Number(row.c);
+    if (row.status === "duplicate") duplicate += Number(row.c);
+  }
+  return { days: rangeDays, total, duplicate, valid: total - duplicate };
+}
+
+function leadScopeClause(options = {}) {
+  const scopeUserId = options.userId ? Number(options.userId) : null;
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  if (scopeUserId) {
+    return {
+      sql: " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.assignee_id = ?)",
+      params: [scopeUserId]
+    };
+  }
+  if (scopeGroupId) {
+    return {
+      sql: " AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = l.conversation_id AND c.group_id = ?)",
+      params: [scopeGroupId]
+    };
+  }
+  return { sql: "", params: [] };
+}
+
+// 累计线索（不受统计区间限制），用于大屏的「总共线索 / 重复 / 有效」。
+function getLeadTotals(db, options = {}) {
+  const scope = leadScopeClause(options);
+  const rows = db.prepare(
+    `SELECT l.status AS status, COUNT(*) AS c FROM leads l WHERE 1 = 1${scope.sql} GROUP BY l.status`
+  ).all(...scope.params);
+  let total = 0;
+  let duplicate = 0;
+  let invalid = 0;
+  for (const row of rows) {
+    total += Number(row.c);
+    if (row.status === "duplicate") duplicate += Number(row.c);
+    if (row.status === "invalid") invalid += Number(row.c);
+  }
+  return { total, duplicate, valid: total - duplicate - invalid };
+}
+
+// 每个渠道账号的线索数（今日 / 累计），大屏底部实时列表用。
+function getLeadStatsByAccount(db, options = {}) {
+  const scope = leadScopeClause(options);
+  const todayStart = rangeStart(1, new Date(), options.dayStartHour).toISOString();
+  const todayFrom = options.resetAt ? String(options.resetAt) : todayStart;
+  const rows = db.prepare(
+    `SELECT l.account_id AS account_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN l.created_at >= ? THEN 1 ELSE 0 END) AS today_total,
+            SUM(CASE WHEN l.status = 'duplicate' THEN 1 ELSE 0 END) AS duplicate,
+            SUM(CASE WHEN l.created_at >= ? AND l.status = 'duplicate' THEN 1 ELSE 0 END) AS today_duplicate
+       FROM leads l
+      WHERE l.account_id IS NOT NULL${scope.sql}
+      GROUP BY l.account_id`
+  ).all(todayFrom, todayFrom, ...scope.params);
+  const map = new Map();
+  for (const row of rows) {
+    map.set(Number(row.account_id), {
+      total: Number(row.total || 0),
+      todayTotal: Number(row.today_total || 0),
+      duplicate: Number(row.duplicate || 0),
+      todayDuplicate: Number(row.today_duplicate || 0)
+    });
+  }
+  return map;
+}
+
 function getTeamDailyStats(db, days = 7, options = {}) {
   const rangeDays = Math.min(Math.max(Number.parseInt(days, 10) || 7, 1), 30);
   const scopeUserId = options.userId ? Number(options.userId) : null;
-  const scopeParams = scopeUserId ? [scopeUserId] : [];
+  const scopeGroupId = options.groupId ? Number(options.groupId) : null;
+  const scopeParams = scopeUserId ? [scopeUserId] : scopeGroupId ? [scopeGroupId] : [];
+  const userScope = scopeUserId ? " AND id = ?" : scopeGroupId ? " AND group_id = ?" : "";
+  const convScope = scopeUserId ? " AND c.assignee_id = ?" : scopeGroupId ? " AND c.group_id = ?" : "";
+  const dayStartHour = options.dayStartHour;
   const now = new Date();
-  const startDate = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - (rangeDays - 1)
-  ));
+  const startDate = rangeStart(rangeDays, now, dayStartHour);
   const startIso = startDate.toISOString();
+  const resetIso = options.resetAt ? String(options.resetAt) : null;
+  const todayStartIso = rangeStart(1, now, dayStartHour).toISOString();
+  const convWindow = rangeWindow("c.created_at", startIso, resetIso, todayStartIso);
+  const msgWindow = rangeWindow("m.created_at", startIso, resetIso, todayStartIso);
 
   const users = db.prepare(
     `SELECT id, username, display_name, role
      FROM users
-     WHERE active = 1 AND role IN ('admin', 'agent')${scopeUserId ? " AND id = ?" : ""}
+     WHERE active = 1 AND role IN ('admin', 'super_admin', 'agent')${userScope}
      ORDER BY display_name ASC, id ASC`
   ).all(...scopeParams).map(row => ({
     id: row.id,
@@ -444,39 +621,37 @@ function getTeamDailyStats(db, days = 7, options = {}) {
 
   const createdRows = db.prepare(
     `SELECT c.id AS conversation_id, c.assignee_id, c.username, c.title,
-            c.channel, c.account_id, substr(c.created_at, 1, 10) AS day
+            c.channel, c.account_id, ${sqlDay("c.created_at", dayStartHour)} AS day
      FROM conversations c
-     WHERE c.created_at >= ? AND c.assignee_id IS NOT NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}`
-  ).all(startIso, ...scopeParams);
+     WHERE ${convWindow.sql} AND c.assignee_id IS NOT NULL${convScope}`
+  ).all(...convWindow.params, ...scopeParams);
 
   const effectiveRows = db.prepare(
     `SELECT c.id AS conversation_id, c.assignee_id, c.username, c.title,
-            c.channel, c.account_id, substr(m.created_at, 1, 10) AS day,
+            c.channel, c.account_id, ${sqlDay("m.created_at", dayStartHour)} AS day,
             COUNT(*) AS message_count,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound_count,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound_count
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
-     GROUP BY c.id, substr(m.created_at, 1, 10)
+     WHERE ${msgWindow.sql} AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
+     GROUP BY c.id, ${sqlDay("m.created_at", dayStartHour)}
      HAVING SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) >= 1`
-  ).all(startIso, ...scopeParams);
+  ).all(...msgWindow.params, ...scopeParams);
 
   const messageRows = db.prepare(
-    `SELECT c.assignee_id, substr(m.created_at, 1, 10) AS day,
+    `SELECT c.assignee_id, ${sqlDay("m.created_at", dayStartHour)} AS day,
             SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE 0 END) AS inbound,
             SUM(CASE WHEN m.direction = 'out' THEN 1 ELSE 0 END) AS outbound
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
-     WHERE m.created_at >= ? AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${scopeUserId ? " AND c.assignee_id = ?" : ""}
-     GROUP BY c.assignee_id, substr(m.created_at, 1, 10)`
-  ).all(startIso, ...scopeParams);
+     WHERE ${msgWindow.sql} AND c.assignee_id IS NOT NULL AND m.deleted_at IS NULL${convScope}
+     GROUP BY c.assignee_id, ${sqlDay("m.created_at", dayStartHour)}`
+  ).all(...msgWindow.params, ...scopeParams);
 
   const daysList = [];
   for (let index = 0; index < rangeDays; index += 1) {
-    const day = new Date(startDate);
-    day.setUTCDate(startDate.getUTCDate() + index);
-    daysList.push(day.toISOString().slice(0, 10));
+    daysList.push(dayKey(new Date(startDate.getTime() + index * 86400000), dayStartHour));
   }
 
   const perDay = new Map();
@@ -723,21 +898,27 @@ function updateAiSuggestionStatus(db, id, status) {
   ).run(status, new Date().toISOString(), id);
 }
 
-function listCannedReplies(db) {
+// 快捷回复是每个人自己的：只返回本人创建的，按自己排好的顺序。
+function listCannedReplies(db, userId) {
   const rows = db.prepare(
-    `SELECT r.*, u.display_name AS created_by_name
+    `SELECT r.*, u.display_name AS created_by_name,
+            a.name AS asset_name, a.mime AS asset_mime
      FROM canned_replies r
      LEFT JOIN users u ON u.id = r.created_by
-     ORDER BY r.updated_at DESC, r.id DESC`
-  ).all();
+     LEFT JOIN media_assets a ON a.id = r.asset_id
+     WHERE r.created_by = ?
+     ORDER BY r.sort_order ASC, r.id ASC`
+  ).all(userId);
   return rows.map(toCannedReply);
 }
 
 function getCannedReplyById(db, id) {
   return db.prepare(
-    `SELECT r.*, u.display_name AS created_by_name
+    `SELECT r.*, u.display_name AS created_by_name,
+            a.name AS asset_name, a.mime AS asset_mime
      FROM canned_replies r
      LEFT JOIN users u ON u.id = r.created_by
+     LEFT JOIN media_assets a ON a.id = r.asset_id
      WHERE r.id = ?`
   ).get(id);
 }
@@ -748,8 +929,49 @@ function getConversationMessagesForExport(db, conversationId) {
   ).all(conversationId).map(toPublicMessage);
 }
 
+// 批量物理删除会话。两种模式二选一：按 id 列表（勾选），或按 created_at 早于某天（一键清理昨日之前）。
+// groupId 非空时限定只看该分组（组长只删本组）；为 null 表示超管删全站。
+// 消息表对 conversations 是 ON DELETE CASCADE，删会话即级联清空消息。
+function deleteConversationsBulk(db, { groupId, ids, beforeDate }) {
+  const conditions = [];
+  const params = [];
+
+  if (groupId !== null && groupId !== undefined) {
+    conditions.push("c.group_id = ?");
+    params.push(Number(groupId));
+  }
+  if (Array.isArray(ids) && ids.length) {
+    const cleanIds = ids.map(Number).filter(Number.isInteger).filter(id => id > 0);
+    if (!cleanIds.length) return { deleted: [] };
+    conditions.push(`c.id IN (${cleanIds.map(() => "?").join(",")})`);
+    params.push(...cleanIds);
+  } else if (beforeDate) {
+    // created_at 早于当天 0 点的会话都算"这一批之前"
+    conditions.push("c.created_at < ?");
+    params.push(`${String(beforeDate).slice(0, 10)}T00:00:00`);
+  } else {
+    return { deleted: [] };
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const rows = db.prepare(
+    `SELECT c.id, c.title, c.channel, c.telegram_chat_id
+     FROM conversations c ${where}
+     ORDER BY c.id ASC`
+  ).all(...params);
+
+  if (!rows.length) return { deleted: [] };
+
+  const idsToDelete = rows.map(row => row.id);
+  const placeholders = idsToDelete.map(() => "?").join(",");
+  db.prepare(`DELETE FROM conversations WHERE id IN (${placeholders})`).run(...idsToDelete);
+
+  return { deleted: rows };
+}
+
 module.exports = {
   CONVERSATION_SELECT,
+  applyPendingOutbound,
   escapeLike,
   getConversationById,
   getConversationByChatId,
@@ -760,11 +982,15 @@ module.exports = {
   refreshConversationPreview,
   softDeleteMessage,
   getConversationMessagesForExport,
+  deleteConversationsBulk,
   getLatestAiSuggestion,
   getAiSuggestionById,
   updateAiSuggestionStatus,
   listCannedReplies,
   getCannedReplyById,
   getStats,
-  getTeamDailyStats
+  getTeamDailyStats,
+  getLeadStats,
+  getLeadTotals,
+  getLeadStatsByAccount
 };

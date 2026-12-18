@@ -6,8 +6,9 @@ const { Api, TelegramClient } = require("teleproto");
 const { StoreSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
-const { getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const proxySupport = require("./proxy");
+const { applyPendingOutbound, getConversationById } = require("./store");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   messagePreview,
   nowIso,
@@ -136,13 +137,16 @@ function createTelegramUserService({
 
   function makeClient() {
     if (clientFactory) return clientFactory({ apiId, apiHash, sessionPath });
+    // 号绑了代理就让 MTProto 长连接走代理
+    const proxy = proxySupport.toTelegramProxy(proxySupport.parseProxyUrl(account?.proxy_url || ""));
     fs.mkdirSync(path.dirname(sessionPath), { recursive: true, mode: 0o700 });
     const session = sessionFactory
       ? sessionFactory({ sessionPath })
       : new StoreSession(sessionPath);
     return new TelegramClient(session, apiId, apiHash, {
       connectionRetries: 5,
-      autoReconnect: true
+      autoReconnect: true,
+      ...(proxy ? { proxy } : {})
     });
   }
 
@@ -230,8 +234,8 @@ function createTelegramUserService({
           accountId,
           title,
           username,
-          ownerId,
-          ownerId ? now : null,
+          null,
+          null,
           createdAt,
           messagePreview(content.body),
           now,
@@ -240,7 +244,7 @@ function createTelegramUserService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(
@@ -373,25 +377,120 @@ function createTelegramUserService({
     const now = nowIso();
 
     const messageId = withTransaction(db, () => {
+      const meta = {
+        via: "mtproto",
+        peerId: String(conversation.telegram_chat_id || "")
+          .replace(accountId ? `mtproto:${accountId}:` : /^mtproto:/, ""),
+        ...(options.meta || {}),
+        ...prepared.meta
+      };
+      let rowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (rowId) {
+        applyPendingOutbound(db, rowId, {
+          telegramMessageId: String(sent.id),
+          body: outboundText,
+          meta,
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        rowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          String(sent.id),
+          user.id,
+          user.displayName,
+          outboundText,
+          JSON.stringify(meta),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
+
+      db.prepare(
+        `UPDATE conversations
+         SET last_message_at = ?,
+             last_message_preview = ?,
+             last_message_direction = 'out',
+             first_response_at = COALESCE(first_response_at, ?),
+             updated_at = ?
+         WHERE id = ?`
+      ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
+
+      return rowId;
+    });
+
+    const conversationRow = getConversationById(db, conversation.id);
+    const messageRow = db.prepare("SELECT * FROM messages WHERE id = ?").get(messageId);
+    const message = toPublicMessage(messageRow);
+    const summary = toConversationSummary(conversationRow);
+    emit({ type: "message.created", conversation: summary, message });
+    return { message, conversation: summary };
+  }
+
+  async function sendMedia(conversation, file, user, options = {}) {
+    if (!running || !client) {
+      throw new TelegramUserError("Telegram 个人号未登录，请先扫码登录", "NOT_CONFIGURED");
+    }
+    if (!Buffer.isBuffer(file?.buffer) || !file.buffer.length) {
+      throw new TelegramUserError("附件内容为空", "INVALID_INPUT");
+    }
+
+    const mimeType = (String(file.mimeType || "application/octet-stream").replace(/[\r\n]/g, "").trim() ||
+      "application/octet-stream").slice(0, 120);
+    const fileName = (String(file.fileName || "file").replace(/[\r\n]/g, " ").trim() || "file").slice(0, 180);
+    const caption = String(file.caption || "").trim().slice(0, 1024);
+    const asPhoto = /^image\/(jpeg|png|webp)$/i.test(mimeType);
+    const entity = await resolveEntity(conversation);
+
+    let sent;
+    try {
+      sent = await client.sendFile(entity, {
+        file: file.buffer,
+        caption: caption || undefined,
+        forceDocument: !asPhoto,
+        mimeType,
+        attributes: asPhoto ? undefined : [new Api.DocumentAttributeFilename({ fileName })],
+        workers: 1
+      });
+    } catch (error) {
+      throw new TelegramUserError(`发送附件失败：${error?.message || error}`, "SEND_FAILED");
+    }
+
+    const createdAt = new Date(
+      Number(sent?.date || Math.floor(Date.now() / 1000)) * 1000
+    ).toISOString();
+    const now = nowIso();
+    const messageType = asPhoto ? "photo" : "document";
+    const body = caption || (asPhoto ? "[图片]" : `[文件] ${fileName}`);
+
+    const messageId = withTransaction(db, () => {
       const insert = db.prepare(
         `INSERT INTO messages
            (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+            body, message_type, meta_json, delivery_status, delivery_updated_at, created_at)
+         VALUES (?, ?, 'out', ?, ?, ?, ?, ?, 'sent', ?, ?)`
       ).run(
         conversation.id,
-        String(sent.id),
+        String(sent?.id || `mtproto-out-${Date.now()}`),
         user.id,
         user.displayName,
-        outboundText,
+        body,
+        messageType,
         JSON.stringify({
           via: "mtproto",
-          peerId: String(conversation.telegram_chat_id || "")
-            .replace(accountId ? `mtproto:${accountId}:` : /^mtproto:/, ""),
-          ...(options.meta || {}),
-          ...prepared.meta
+          fileName,
+          mimeType,
+          fileSize: file.buffer.length,
+          caption,
+          ...(options.meta || {})
         }),
-        prepared.language || null,
         now,
         createdAt
       );
@@ -404,7 +503,7 @@ function createTelegramUserService({
              first_response_at = COALESCE(first_response_at, ?),
              updated_at = ?
          WHERE id = ?`
-      ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
+      ).run(createdAt, messagePreview(body), now, now, conversation.id);
 
       return Number(insert.lastInsertRowid);
     });
@@ -651,6 +750,7 @@ function createTelegramUserService({
     submitPassword,
     logout,
     sendReply,
+    sendMedia,
     deleteMessage,
     status,
     ingestMessage

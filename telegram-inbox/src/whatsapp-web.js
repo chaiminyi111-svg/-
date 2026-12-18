@@ -1,9 +1,11 @@
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
-const { getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const proxySupport = require("./proxy");
+const { applyPendingOutbound, getConversationById } = require("./store");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   messagePreview,
   nowIso,
@@ -13,6 +15,11 @@ const {
 
 const CHANNEL = "whatsapp_web";
 const RECONNECT_DELAY_MS = 5000;
+const RECONNECT_MAX_MS = 60000;
+const LOGIN_RETRY_LIMIT = 5;
+const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+const INBOUND_MEDIA_TIMEOUT_MS = 15000;
+const MAX_INBOUND_MEDIA_BYTES = 20 * 1024 * 1024;
 
 function silentLogger() {
   const silent = {
@@ -35,6 +42,39 @@ function loadBaileys() {
   return baileysPromise;
 }
 
+let waVersionCache = null;
+let waVersionPending = null;
+
+// WhatsApp 会拒绝过期版本号：内置默认版本过时后，连上立刻被踢，扫码页永远拿不到二维码。
+// 所以每次连接都优先用线上最新 Web 版本，取不到再退回包里自带的。
+async function resolveWaVersion(baileys) {
+  if (waVersionCache && Date.now() - waVersionCache.at < WA_VERSION_TTL_MS) {
+    return waVersionCache.version;
+  }
+  if (!waVersionPending) {
+    waVersionPending = (async () => {
+      try {
+        const info = await baileys?.fetchLatestBaileysVersion?.();
+        if (Array.isArray(info?.version) && info.version.length === 3) return info.version;
+      } catch {}
+      return null;
+    })();
+    waVersionPending.then(() => { waVersionPending = null; }, () => { waVersionPending = null; });
+  }
+  const version = await waVersionPending;
+  if (version) {
+    waVersionCache = { version, at: Date.now() };
+    return version;
+  }
+  const fallback = baileys?.DEFAULT_CONNECTION_CONFIG?.version;
+  return Array.isArray(fallback) ? fallback : undefined;
+}
+
+function resetWaVersionCache() {
+  waVersionCache = null;
+  waVersionPending = null;
+}
+
 class WhatsAppWebError extends Error {
   constructor(message, code = "WHATSAPP_WEB_ERROR") {
     super(message);
@@ -54,8 +94,8 @@ function readCreds(sessionPath) {
 
 function isRegistered(creds) {
   // Baileys can leave creds.registered false after a successful QR pairing.
-  // A stored identity is the reliable signal that the session can be reused.
-  return Boolean(creds && creds.me && creds.me.id);
+  // account 只有真正配对上才会写；只有 me.id 是「要了配对码还没输」的中间态。
+  return Boolean(creds && creds.me && creds.me.id && (creds.account || creds.registered));
 }
 
 function secureSessionDirectory(directory) {
@@ -88,6 +128,43 @@ function jidNumber(jid) {
   return String(jid || "").split("@")[0].split(":")[0];
 }
 
+function mediaKind(mimeType) {
+  const type = String(mimeType || "").toLowerCase();
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("video/")) return "video";
+  if (type.startsWith("audio/")) return "audio";
+  return "document";
+}
+
+function mediaExtension(fileName, mimeType) {
+  const fromName = path.extname(String(fileName || "")).toLowerCase();
+  if (/^\.[a-z0-9]{1,8}$/.test(fromName)) return fromName;
+  const type = String(mimeType || "").split(";")[0].trim().toLowerCase();
+  return {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "video/mp4": ".mp4",
+    "audio/mpeg": ".mp3",
+    "audio/ogg": ".ogg",
+    "application/pdf": ".pdf"
+  }[type] || ".bin";
+}
+
+function withTimeout(task, ms, message) {
+  let timer = null;
+  return Promise.race([
+    Promise.resolve().then(task),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+      timer.unref?.();
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function timestampOf(message) {
   const raw = message?.messageTimestamp;
   const seconds = typeof raw === "object" && typeof raw?.toNumber === "function"
@@ -97,31 +174,118 @@ function timestampOf(message) {
   return new Date(value).toISOString();
 }
 
+function unwrapMessageContent(payload) {
+  let current = payload;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const next = current?.ephemeralMessage?.message ||
+      current?.viewOnceMessage?.message ||
+      current?.viewOnceMessageV2?.message ||
+      current?.viewOnceMessageV2Extension?.message ||
+      current?.documentWithCaptionMessage?.message ||
+      current?.deviceSentMessage?.message ||
+      current?.editedMessage?.message;
+    if (!next) break;
+    current = next;
+  }
+  return current || {};
+}
+
+// 这些不是客户发来的新消息：撤回、表情回应、投票结果、群密钥分发、只有上下文信息的空壳。
+// 以前它们会落成一条「[暂不支持的消息类型]」，把会话列表和预览搞脏。
+const PROTOCOL_ONLY_KEYS = new Set([
+  "protocolMessage",
+  "reactionMessage",
+  "pollUpdateMessage",
+  "senderKeyDistributionMessage",
+  "messageContextInfo",
+  "keepInChatMessage"
+]);
+
+function payloadKeys(payload) {
+  return Object.keys(payload || {}).filter(key => {
+    const value = payload[key];
+    return value !== null && value !== undefined && value !== "";
+  });
+}
+
+function isOnlyProtocolPayload(payload) {
+  return payloadKeys(payload).every(key => PROTOCOL_ONLY_KEYS.has(key));
+}
+
 function contentOf(message) {
-  const payload = message?.message || {};
+  const payload = unwrapMessageContent(message?.message || {});
+  const media = payload.imageMessage
+    ? { type: "photo", value: payload.imageMessage, media: "image", mimeType: "image/jpeg", placeholder: "[图片]" }
+    : payload.videoMessage
+      ? { type: "video", value: payload.videoMessage, media: "video", mimeType: "video/mp4", placeholder: "[视频]" }
+      : payload.ptvMessage
+        ? { type: "video", value: payload.ptvMessage, media: "video", mimeType: "video/mp4", placeholder: "[视频]" }
+        : payload.audioMessage
+        ? { type: "audio", value: payload.audioMessage, media: "audio", mimeType: "audio/ogg", placeholder: "[语音]" }
+        : payload.documentMessage
+          ? { type: "document", value: payload.documentMessage, media: "document", mimeType: "application/octet-stream", placeholder: "[文件]" }
+          : payload.stickerMessage
+            ? { type: "sticker", value: payload.stickerMessage, media: "sticker", mimeType: "image/webp", placeholder: "[贴纸]" }
+            : null;
+
+  if (media) {
+    const caption = String(media.value.caption || "").trim();
+    const fileName = String(media.value.fileName || "").trim();
+    const placeholder = media.type === "document" && fileName ? `[文件] ${fileName}` : media.placeholder;
+    const rawLength = media.value.fileLength;
+    const fileLength = typeof rawLength === "object" && typeof rawLength?.toNumber === "function"
+      ? rawLength.toNumber()
+      : Number(rawLength);
+    return {
+      type: media.type,
+      body: caption || placeholder,
+      meta: {
+        media: media.media,
+        mimeType: media.value.mimetype || media.mimeType,
+        fileName: fileName || null,
+        fileLength: Number.isFinite(fileLength) && fileLength > 0 ? fileLength : null,
+        ...(media.type === "audio" ? { ptt: Boolean(media.value.ptt) } : {})
+      }
+    };
+  }
+
   const text = String(
     payload.conversation ||
     payload.extendedTextMessage?.text ||
-    payload.imageMessage?.caption ||
-    payload.videoMessage?.caption ||
-    payload.documentMessage?.caption ||
     payload.buttonsResponseMessage?.selectedButtonId ||
     payload.listResponseMessage?.title ||
     ""
   ).trim();
   if (text) return { type: "text", body: text, meta: {} };
-  if (payload.imageMessage) return { type: "media", body: "[图片]", meta: { media: "image" } };
-  if (payload.videoMessage) return { type: "media", body: "[视频]", meta: { media: "video" } };
-  if (payload.audioMessage) return { type: "media", body: "[语音]", meta: { media: "audio" } };
-  if (payload.documentMessage) return { type: "media", body: "[文件]", meta: { media: "document" } };
-  if (payload.stickerMessage) return { type: "media", body: "[贴纸]", meta: { media: "sticker" } };
   if (payload.locationMessage || payload.liveLocationMessage) {
     return { type: "location", body: "[位置]", meta: {} };
   }
   if (payload.contactMessage || payload.contactsArrayMessage) {
     return { type: "contact", body: "[联系人]", meta: {} };
   }
-  return { type: "unknown", body: "[暂不支持的消息类型]", meta: {} };
+  const poll = payload.pollCreationMessage || payload.pollCreationMessageV2 || payload.pollCreationMessageV3;
+  if (poll) {
+    const name = String(poll.name || "").trim();
+    return { type: "poll", body: name ? `[投票] ${name}` : "[投票]", meta: {} };
+  }
+  if (payload.eventMessage) {
+    const name = String(payload.eventMessage.name || "").trim();
+    return { type: "event", body: name ? `[活动] ${name}` : "[活动]", meta: {} };
+  }
+  if (payload.groupInviteMessage) return { type: "invite", body: "[群邀请]", meta: {} };
+  const card = payload.buttonsMessage || payload.templateMessage || payload.interactiveMessage || payload.listMessage;
+  if (card) {
+    const text = String(
+      payload.buttonsMessage?.contentText ||
+      payload.templateMessage?.hydratedTemplate?.hydratedContentText ||
+      payload.interactiveMessage?.body?.text ||
+      payload.listMessage?.description ||
+      ""
+    ).trim();
+    return { type: "card", body: text ? `[卡片] ${text}` : "[卡片消息]", meta: {} };
+  }
+  const rawType = payloadKeys(payload)[0] || null;
+  return { type: "unknown", body: "[暂不支持的消息类型]", meta: rawType ? { rawType } : {} };
 }
 
 function publicMe(user, fallback) {
@@ -145,6 +309,7 @@ function createWhatsAppWebService({
   clientFactory,
   authLoader,
   qrEncoder,
+  mediaDownloader = null,
   account = null
 }) {
   const enabled = Boolean(config.whatsappWebEnabled);
@@ -161,8 +326,12 @@ function createWhatsAppWebService({
   let me = null;
   let lastError = null;
   let loggedOut = false;
+  let pairingCode = null;
+  let handshakeReady = false;
   let stopping = false;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
+  let loginRetries = 0;
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -189,16 +358,19 @@ function createWhatsAppWebService({
     }
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect({ allowUnregistered = false } = {}) {
     clearReconnect();
-    if (stopping || !configuredNow()) return;
+    if (stopping) return;
+    if (!allowUnregistered && !configuredNow()) return;
+    const delay = Math.min(RECONNECT_DELAY_MS * 2 ** reconnectAttempts, RECONNECT_MAX_MS);
+    reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect().catch(error => {
         lastError = error?.message || String(error);
         logger?.warn("WhatsApp 个人号重连失败", lastError);
       });
-    }, RECONNECT_DELAY_MS);
+    }, delay);
     reconnectTimer.unref?.();
   }
 
@@ -216,6 +388,7 @@ function createWhatsAppWebService({
     if (!update) return;
 
     if (update.qr) {
+      handshakeReady = true;
       loginInProgress = true;
       running = false;
       lastError = null;
@@ -230,7 +403,11 @@ function createWhatsAppWebService({
     }
 
     if (update.connection === "open") {
+      handshakeReady = true;
       running = true;
+      reconnectAttempts = 0;
+      loginRetries = 0;
+      pairingCode = null;
       loginInProgress = false;
       qrDataUrl = null;
       loggedOut = false;
@@ -242,8 +419,10 @@ function createWhatsAppWebService({
 
     if (update.connection === "close") {
       running = false;
+      handshakeReady = false;
       loginInProgress = false;
       qrDataUrl = null;
+      pairingCode = null;
       socket = null;
       me = null;
       if (stopping) {
@@ -257,8 +436,20 @@ function createWhatsAppWebService({
         loggedOut = true;
         lastError = "WhatsApp 登录已失效，请重新扫码";
         logger?.warn("WhatsApp 个人号：登录已失效");
+      } else if (!configuredNow()) {
+        // 还没扫码时断开（二维码过期 / 超时）：自动换一张新的，别让人回来点一次才动
+        lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
+        logger?.warn("WhatsApp 个人号连接关闭", lastError);
+        if (loginRetries >= LOGIN_RETRY_LIMIT) {
+          lastError = "二维码多次过期，点「扫码登录」重新开始";
+          logger?.warn("WhatsApp 个人号：二维码重试次数用完");
+          return;
+        }
+        loginRetries += 1;
+        lastError = "二维码已过期，正在换新的…";
+        scheduleReconnect({ allowUnregistered: true });
       } else {
-        lastError = reason || "WhatsApp 连接已断开";
+        lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
         logger?.warn("WhatsApp 个人号连接关闭", lastError);
         scheduleReconnect();
       }
@@ -322,6 +513,25 @@ function createWhatsAppWebService({
     }
   }
 
+  // 上一轮只拿到配对码就断了，session 里留着半截 me，再连会被 WhatsApp 判 401
+  function discardPartialSession() {
+    const creds = readCreds(sessionPath);
+    if (!creds || isRegistered(creds)) return false;
+    try {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    } catch {}
+    return true;
+  }
+
+  async function waitForHandshake(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (handshakeReady && socket?.ws?.isOpen !== false) return true;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return false;
+  }
+
   async function connect() {
     if (!enabled) {
       throw new WhatsAppWebError("WhatsApp 个人号未启用，请设置 WHATSAPP_WEB_ENABLED=true", "NOT_CONFIGURED");
@@ -353,12 +563,30 @@ function createWhatsAppWebService({
         socket = await clientFactory({ state, saveCreds: saveCredentials, sessionPath });
       } else {
         const baileys = await loadBaileys();
+        // 号绑了代理就整条 WebSocket 走代理，没绑就走服务器出口
+        let agents = null;
+        const proxyRaw = String(account?.proxy_url || "").trim();
+        if (proxyRaw) {
+          try {
+            agents = proxySupport.loadAgents(proxySupport.parseProxyUrl(proxyRaw));
+          } catch (error) {
+            throw new WhatsAppWebError(`代理不可用：${error.message}`, "NOT_CONFIGURED");
+          }
+          logger?.info?.(`WhatsApp 个人号走代理 ${proxySupport.maskProxyUrl(proxyRaw)}`);
+        }
+        const version = await resolveWaVersion(baileys);
+        if (version) logger?.info?.(`WhatsApp 个人号使用 Web 版本 ${version.join(".")}`);
         socket = baileys.makeWASocket({
           auth: state,
+          ...(version ? { version } : {}),
+          ...(baileys.Browsers?.macOS ? { browser: baileys.Browsers.macOS("Desktop") } : {}),
+          // 二维码默认 60 秒就换一张，refs 用完连接直接断；配对码要留够时间让人在手机上输
+          qrTimeout: 240000,
           logger: silentLogger(),
           printQRInTerminal: false,
           markOnlineOnConnect: false,
-          syncFullHistory: false
+          syncFullHistory: false,
+          ...(agents ? { agent: agents.agent, fetchAgent: agents.fetchAgent } : {})
         });
       }
 
@@ -418,9 +646,40 @@ function createWhatsAppWebService({
         fs.rmSync(sessionPath, { recursive: true, force: true });
       } catch {}
     }
+    discardPartialSession();
     loggedOut = false;
     lastError = null;
+    loginRetries = 0;
     return connect();
+  }
+
+  async function requestPairingCode(phoneNumber) {
+    if (!enabled) {
+      throw new WhatsAppWebError("WhatsApp 个人号未启用，请设置 WHATSAPP_WEB_ENABLED=true", "NOT_CONFIGURED");
+    }
+    const digits = String(phoneNumber || "").replace(/\D/g, "");
+    if (digits.length < 8) {
+      throw new WhatsAppWebError("手机号要带国家码，例如 85246911728", "BAD_PHONE");
+    }
+    if (running) throw new WhatsAppWebError("这个号已经登录了，不用再配对", "ALREADY_RUNNING");
+    handshakeReady = false;
+    if (discardPartialSession()) {
+      loggedOut = false;
+      logger?.info("WhatsApp 个人号：清掉上次没配完的 session");
+    }
+    if (!socket) await connect();
+    if (!socket?.requestPairingCode) {
+      throw new WhatsAppWebError("当前客户端不支持配对码，请用扫码登录", "NOT_SUPPORTED");
+    }
+    // 握手没完成就要码，WhatsApp 会直接断我们（Connection Closed）
+    if (!await waitForHandshake(25000)) {
+      throw new WhatsAppWebError("连接还没准备好，等几秒再点一次", "NOT_READY");
+    }
+    const code = await socket.requestPairingCode(digits);
+    pairingCode = { code, phone: digits, at: nowIso() };
+    lastError = null;
+    logger?.info(`WhatsApp 个人号：已生成手机号配对码（${digits}）`);
+    return pairingCode;
   }
 
   async function logout() {
@@ -473,8 +732,20 @@ function createWhatsAppWebService({
     if (!isPrivateJid(jid)) return null;
     if (message.messageStubType) return null;
 
+    const inboundPayload = unwrapMessageContent(message.message || {});
+    if (isOnlyProtocolPayload(inboundPayload)) {
+      logger?.warn("[诊断] 忽略协议消息", { chat: jid, keys: payloadKeys(inboundPayload) });
+      return null;
+    }
+
     const content = contentOf(message);
     if (content.type === "unknown" && !message.message) return null;
+    if (content.type === "unknown") {
+      logger?.warn("WhatsApp 个人号收到未识别的消息类型", {
+        chat: jid,
+        keys: payloadKeys(inboundPayload)
+      });
+    }
 
     const number = jidNumber(jid);
     const title = String(message.pushName || message.verifiedBizName || number || "WhatsApp 用户");
@@ -491,6 +762,8 @@ function createWhatsAppWebService({
         logger?.warn("WhatsApp 个人号入站翻译失败", error.message);
       }
     }
+
+    const storedMedia = await downloadInboundMedia(message, content);
 
     const result = withTransaction(db, () => {
       let conversation = db.prepare(
@@ -511,8 +784,8 @@ function createWhatsAppWebService({
           CHANNEL,
           accountId,
           title,
-          ownerId,
-          ownerId ? now : null,
+          null,
+          null,
           createdAt,
           messagePreview(content.body),
           now,
@@ -521,7 +794,7 @@ function createWhatsAppWebService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        if (!accountId) autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(
@@ -537,7 +810,13 @@ function createWhatsAppWebService({
         number,
         messageId,
         senderJid: message.key.participant || jid,
-        ...content.meta
+        ...content.meta,
+        ...(storedMedia ? {
+          localFile: storedMedia.localFile,
+          fileName: storedMedia.fileName || content.meta.fileName,
+          mimeType: storedMedia.mimeType,
+          fileSize: storedMedia.fileSize
+        } : {})
       };
       const insert = db.prepare(
         `INSERT OR IGNORE INTO messages
@@ -632,24 +911,188 @@ function createWhatsAppWebService({
     const now = nowIso();
 
     const rowId = withTransaction(db, () => {
+      const meta = {
+        via: "whatsapp_web",
+        jid,
+        ...(options.meta || {}),
+        ...prepared.meta
+      };
+      let pendingRowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (pendingRowId) {
+        applyPendingOutbound(db, pendingRowId, {
+          telegramMessageId: messageId,
+          body: outboundText,
+          meta,
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        pendingRowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          messageId,
+          user.id,
+          user.displayName || user.display_name || user.username || "客服",
+          outboundText,
+          JSON.stringify(meta),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
+
+      db.prepare(
+        `UPDATE conversations
+         SET last_message_at = ?,
+             last_message_preview = ?,
+             last_message_direction = 'out',
+             first_response_at = COALESCE(first_response_at, ?),
+             updated_at = ?
+         WHERE id = ?`
+      ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
+
+      return pendingRowId;
+    });
+
+    const conversationRow = getConversationById(db, conversation.id);
+    const messageRow = db.prepare("SELECT * FROM messages WHERE id = ?").get(rowId);
+    const message = toPublicMessage(messageRow);
+    const summary = toConversationSummary(conversationRow);
+    emit({ type: "message.created", conversation: summary, message });
+    return { message, conversation: summary };
+  }
+
+  function saveMediaFile(subdir, buffer, fileName, mimeType) {
+    const dir = path.join(config.dataDir, subdir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    const localFile = `${Date.now()}-${crypto.randomUUID()}${mediaExtension(fileName, mimeType)}`;
+    const fullPath = path.join(dir, localFile);
+    fs.writeFileSync(fullPath, buffer, { mode: 0o600 });
+    return { localFile, fullPath, fileName, mimeType, fileSize: buffer.length };
+  }
+
+  function saveOutboundMedia(file) {
+    return saveMediaFile("outbound-media", file.buffer, file.fileName, file.mimeType);
+  }
+
+  async function downloadInboundMedia(message, content) {
+    if (!content?.meta?.media) return null;
+    let buffer;
+    try {
+      if (mediaDownloader) {
+        buffer = await withTimeout(
+          () => mediaDownloader(message),
+          INBOUND_MEDIA_TIMEOUT_MS,
+          "WhatsApp 媒体下载超时"
+        );
+      } else {
+        const baileys = await loadBaileys();
+        if (typeof baileys.downloadMediaMessage !== "function") return null;
+        const context = socket?.updateMediaMessage
+          ? { logger: silentLogger(), reuploadRequest: socket.updateMediaMessage.bind(socket) }
+          : undefined;
+        buffer = await withTimeout(
+          () => baileys.downloadMediaMessage(message, "buffer", {}, context),
+          INBOUND_MEDIA_TIMEOUT_MS,
+          "WhatsApp 媒体下载超时"
+        );
+      }
+    } catch (error) {
+      logger?.warn("WhatsApp 个人号下载媒体失败", error.message);
+      return null;
+    }
+
+    if (!Buffer.isBuffer(buffer) || !buffer.length) return null;
+    if (buffer.length > MAX_INBOUND_MEDIA_BYTES) {
+      logger?.warn(`WhatsApp 个人号媒体超过 ${MAX_INBOUND_MEDIA_BYTES} 字节，已跳过下载`);
+      return null;
+    }
+    const mimeType = content.meta.mimeType || "application/octet-stream";
+    const fileName = content.meta.fileName ||
+      `inbound-${Date.now()}${mediaExtension("", mimeType)}`;
+    return saveMediaFile("inbound-media", buffer, fileName, mimeType);
+  }
+
+  async function sendMedia(conversation, file, user, options = {}) {
+    if (!running || !socket) {
+      throw new WhatsAppWebError(
+        "WhatsApp 个人号未连接，请管理员在「渠道」中扫码登录",
+        "NOT_CONFIGURED"
+      );
+    }
+
+    const rawChatId = String(conversation.telegram_chat_id || "");
+    const jid = (accountId ? rawChatId.replace(`waweb:${accountId}:`, "") : rawChatId.replace(/^waweb:/, ""));
+    if (!isPrivateJid(jid)) {
+      throw new WhatsAppWebError("暂不支持向该 WhatsApp 会话发送附件", "INVALID_INPUT");
+    }
+    if (!Buffer.isBuffer(file?.buffer) || !file.buffer.length) {
+      throw new WhatsAppWebError("附件内容为空", "INVALID_INPUT");
+    }
+
+    const mimeType = (String(file.mimeType || "application/octet-stream").replace(/[\r\n]/g, "").trim() ||
+      "application/octet-stream").slice(0, 120);
+    const fileName = (String(file.fileName || "file").replace(/[\r\n]/g, " ").trim() || "file").slice(0, 180);
+    const caption = String(file.caption || "").trim().slice(0, 1024);
+    const kind = mediaKind(mimeType);
+    const stored = saveOutboundMedia({ buffer: file.buffer, fileName, mimeType });
+
+    const content = kind === "image"
+      ? { image: file.buffer, mimetype: mimeType }
+      : kind === "video"
+        ? { video: file.buffer, mimetype: mimeType }
+        : kind === "audio"
+          ? { audio: file.buffer, mimetype: mimeType, ptt: false }
+          : { document: file.buffer, fileName, mimetype: mimeType };
+    if (caption) content.caption = caption;
+
+    let sent;
+    try {
+      sent = await socket.sendMessage(jid, content);
+    } catch (error) {
+      try { fs.rmSync(stored.fullPath, { force: true }); } catch {}
+      throw error;
+    }
+
+    const messageId = String(sent?.key?.id || `waweb-out-${Date.now()}`);
+    const createdAt = timestampOf(sent);
+    const now = nowIso();
+    const messageType = kind === "image" ? "photo"
+      : kind === "video" ? "video"
+        : kind === "audio" ? "audio" : "document";
+    const body = caption || (kind === "document" ? `[文件] ${fileName}` : `[${kind === "image" ? "图片" : kind === "video" ? "视频" : "音频"}]`);
+    const meta = {
+      via: "whatsapp_web",
+      jid,
+      media: kind,
+      fileName,
+      mimeType,
+      fileSize: file.buffer.length,
+      caption,
+      localFile: stored.localFile,
+      ...(options.meta || {})
+    };
+
+    const rowId = withTransaction(db, () => {
       const insert = db.prepare(
         `INSERT INTO messages
            (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+            body, message_type, meta_json, delivery_status, delivery_updated_at, created_at)
+         VALUES (?, ?, 'out', ?, ?, ?, ?, ?, 'sent', ?, ?)`
       ).run(
         conversation.id,
         messageId,
         user.id,
         user.displayName || user.display_name || user.username || "客服",
-        outboundText,
-        JSON.stringify({
-          via: "whatsapp_web",
-          jid,
-          ...(options.meta || {}),
-          ...prepared.meta
-        }),
-        prepared.language || null,
+        body,
+        messageType,
+        JSON.stringify(meta),
         now,
         createdAt
       );
@@ -662,7 +1105,7 @@ function createWhatsAppWebService({
              first_response_at = COALESCE(first_response_at, ?),
              updated_at = ?
          WHERE id = ?`
-      ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
+      ).run(createdAt, messagePreview(body), now, now, conversation.id);
 
       return Number(insert.lastInsertRowid);
     });
@@ -709,6 +1152,7 @@ function createWhatsAppWebService({
       running,
       loginInProgress,
       qr: loginInProgress ? qrDataUrl : null,
+      pairingCode: running ? null : pairingCode,
       me,
       error: lastError
     };
@@ -725,7 +1169,9 @@ function createWhatsAppWebService({
     stop,
     beginLogin,
     logout,
+    requestPairingCode,
     sendReply,
+    sendMedia,
     deleteMessage,
     ingestMessage,
     status
@@ -737,6 +1183,8 @@ module.exports = {
   WhatsAppWebError,
   contentOf,
   createWhatsAppWebService,
+  resetWaVersionCache,
+  resolveWaVersion,
   isPrivateJid,
   jidNumber,
   readCreds,

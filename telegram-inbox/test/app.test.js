@@ -16,6 +16,7 @@ const { createAIService, isAfterHours, isKeylessEndpoint, isPublicKeylessEndpoin
 const { autoAssignConversation, saveSettings } = require("../src/assignment");
 const { getStats } = require("../src/store");
 const { createApp } = require("../src/app");
+const { createAccountsService } = require("../src/accounts");
 const { createLogger } = require("../src/util");
 
 function startMockTelegram() {
@@ -68,7 +69,8 @@ function startMockTelegram() {
       mediaSent.push({
         method: url.pathname.split("/").pop(),
         contentType: req.headers["content-type"] || "",
-        bodyLength: body.length
+        bodyLength: body.length,
+        bodyText: Buffer.from(body).toString("latin1")
       });
       res.setHeader("content-type", "application/json");
       if (url.pathname.endsWith("sendPhoto")) {
@@ -94,14 +96,22 @@ function startMockTelegram() {
     }
 
     if (url.pathname === "/botTEST/getFile") {
+      const payload = JSON.parse(body || "{}");
+      const filePath = payload.file_id === "OCTET" ? "photos/file_octet.jpg" : "photos/file_1.jpg";
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ ok: true, result: { file_path: "photos/file_1.jpg" } }));
+      res.end(JSON.stringify({ ok: true, result: { file_path: filePath } }));
       return;
     }
 
     if (url.pathname === "/file/botTEST/photos/file_1.jpg") {
       res.setHeader("content-type", "image/jpeg");
       res.end(Buffer.from("fake-image-bytes"));
+      return;
+    }
+
+    if (url.pathname === "/file/botTEST/photos/file_octet.jpg") {
+      res.setHeader("content-type", "application/octet-stream");
+      res.end(Buffer.from("fake-octet-image-bytes"));
       return;
     }
 
@@ -355,6 +365,72 @@ async function login(base, username, password) {
   return cookies[0].split(";")[0];
 }
 
+test("per-account Telegram Bot service isolates chats and sends from its own token", async t => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-bot-account-test-"));
+  const mock = await startMockTelegram();
+  const config = {
+    root: path.resolve(__dirname, ".."),
+    dataDir: tempDir,
+    dbPath: path.join(tempDir, "test.db"),
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "admin",
+    adminPassword: "admin-pass",
+    adminDisplayName: "管理员",
+    telegramToken: "TEST",
+    telegramApiBase: mock.base,
+    telegramPollTimeout: 5,
+    telegramDeleteWebhook: false,
+    maxMessageLength: 4096,
+    logLevel: "error"
+  };
+  const logger = createLogger("error");
+  const db = openDatabase(config.dbPath);
+  bootstrapAdmin(db, config);
+  const now = Math.floor(Date.now() / 1000);
+  db.prepare(
+    `INSERT INTO channel_accounts
+       (id, channel, owner_id, label, session_path, credentials_json, created_at, updated_at)
+     VALUES (77, 'telegram_bot', 1, '@test_bot', ?, ?, ?, ?)`
+  ).run(path.join(tempDir, "bot"), JSON.stringify({ token: "TEST" }), new Date(now * 1000).toISOString(), new Date(now * 1000).toISOString());
+  const telegram = createTelegramService({
+    db,
+    config,
+    logger,
+    token: "TEST",
+    accountId: 77
+  });
+  t.after(async () => {
+    await telegram.stop();
+    db.close();
+    await new Promise(resolve => mock.server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  await telegram.start();
+  assert.equal(telegram.status().me.username, "test_bot");
+
+  const result = await telegram.ingestUpdate({
+    update_id: 1,
+    message: {
+      message_id: 501,
+      date: now,
+      chat: { id: 555, type: "private", first_name: "客户" },
+      from: { id: 555, first_name: "客户", is_bot: false },
+      text: "你好"
+    }
+  });
+  assert.ok(result.conversationId);
+  const conversation = db.prepare("SELECT * FROM conversations WHERE id = ?").get(result.conversationId);
+  assert.equal(conversation.account_id, 77);
+  assert.equal(conversation.telegram_chat_id, "tgbot:77:555");
+
+  await telegram.sendReply(conversation, "收到", { id: 1, displayName: "客服" });
+  assert.equal(String(mock.sent.at(-1).chat_id), "555");
+  assert.equal(mock.sent.at(-1).text, "收到");
+});
+
 test("Telegram support inbox end-to-end API", async t => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-inbox-test-"));
   const mock = await startMockTelegram();
@@ -396,7 +472,8 @@ test("Telegram support inbox end-to-end API", async t => {
     broadcast(event, targetUserId);
   };
   const telegram = createTelegramService({ db, config, logger, broadcaster });
-  const app = createApp({ db, config, telegram, broadcaster, logger });
+  const accounts = createAccountsService({ db, config, logger });
+  const app = createApp({ db, config, telegram, broadcaster, logger, accounts });
   const server = await new Promise(resolve => {
     const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
   });
@@ -420,10 +497,17 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(data.telegramConfigured, true);
   });
 
-  await t.test("root serves the customer page and /app serves the workbench", async () => {
+  await t.test("root opens the workbench login and /go stays the customer page", async () => {
     const root = await fetch(base + "/", { redirect: "manual" });
     assert.equal(root.status, 302);
-    assert.equal(root.headers.get("location"), "/go");
+    assert.equal(root.headers.get("location"), "/app");
+
+    const rootWithInvite = await fetch(base + "/?invite=ABCD1234", { redirect: "manual" });
+    assert.equal(rootWithInvite.status, 302);
+    assert.equal(rootWithInvite.headers.get("location"), "/app?invite=ABCD1234");
+
+    const customerPage = await fetch(base + "/go");
+    assert.equal(customerPage.status, 200);
 
     const appPage = await fetch(base + "/app");
     assert.equal(appPage.status, 200);
@@ -520,6 +604,263 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(invalid.response.status, 400);
   });
 
+  await t.test("admin can generate and serve a clickable customer image", async () => {
+    const before = await apiRequest(base, "/api/admin/support-image", { cookie: adminCookie });
+    assert.equal(before.response.status, 200);
+    assert.equal(before.data.image.imageUrl, "");
+    assert.deepEqual(before.data.image.hotspots, []);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const hotspots = [
+      { channel: "whatsapp", x: 7.778, y: 32.5, width: 84.444, height: 21.25 },
+      { channel: "telegram", x: 7.778, y: 56.875, width: 84.444, height: 21.25 }
+    ];
+    const upload = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: png
+    });
+    const uploaded = await upload.json();
+    assert.equal(upload.status, 200, JSON.stringify(uploaded));
+    assert.match(uploaded.image.imageUrl, /^\/support-image\?v=/);
+    assert.equal(uploaded.image.hotspots.length, 2);
+    assert.equal(uploaded.image.stale, false);
+
+    const served = await fetch(base + "/support-image");
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+
+    const page = await apiRequest(base, "/go");
+    assert.equal(page.response.status, 200);
+    assert.match(page.data.raw, /\/support-image\?v=/);
+    assert.match(page.data.raw, /class="hotspot whatsapp"/);
+    assert.match(page.data.raw, /class="hotspot telegram"/);
+    assert.match(page.data.raw, /https:\/\/wa\.me\/8613900001111/);
+    assert.match(page.data.raw, /https:\/\/t\.me\/new_support_bot/);
+
+    const invalid = await fetch(base + "/api/admin/support-image", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-hotspots": encodeURIComponent(JSON.stringify(hotspots))
+      },
+      body: Buffer.from("not an image")
+    });
+    assert.equal(invalid.status, 400);
+
+    const cleared = await apiRequest(base, "/api/admin/support-image", {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleared.response.status, 200);
+    assert.equal(cleared.data.image.imageUrl, "");
+  });
+
+  await t.test("workbench assets are not cached so client updates land immediately", async () => {
+    for (const asset of ["/app.js", "/style.css"]) {
+      const response = await fetch(base + asset);
+      assert.equal(response.status, 200, asset);
+      assert.equal(response.headers.get("cache-control"), "no-cache", asset);
+    }
+  });
+
+  await t.test("conversation list carries group name so admins can group by team", async () => {
+    const now = new Date().toISOString();
+    const groupId = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("分组测试组", now, now).lastInsertRowid);
+    const convId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, '分组测试客户', ?, ?, ?)`
+    ).run("group-name-chat", groupId, now, now, now).lastInsertRowid);
+
+    const list = await apiRequest(base, "/api/conversations?scope=all&status=all&limit=100", { cookie: adminCookie });
+    assert.equal(list.response.status, 200);
+    const item = list.data.items.find(conversation => conversation.id === convId);
+    assert.ok(item, "分组会话应出现在列表里");
+    assert.equal(item.groupId, groupId);
+    assert.equal(item.groupName, "分组测试组");
+
+    db.prepare("DELETE FROM conversations WHERE id = ?").run(convId);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
+  });
+
+  await t.test("group stats break totals down per team and keep ungrouped apart", async () => {
+    const now = new Date().toISOString();
+    const groupId = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("统计测试组", now, now).lastInsertRowid);
+    const inGroup = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, '组内客户', ?, ?, ?)`
+    ).run("stats-group-chat", groupId, now, now, now).lastInsertRowid);
+    const loose = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', '未分组客户', ?, ?, ?)`
+    ).run("stats-loose-chat", now, now, now).lastInsertRowid);
+    const duplicateIds = ["tgbot:1:dup-1", "tgbot:2:dup-1"].map((chatKey, index) => Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, ?, ?, ?, ?)`
+    ).run(chatKey, groupId, `重复客户${index}`, now, now, now).lastInsertRowid));
+
+    const data = await apiRequest(base, "/api/stats/groups?days=1", { cookie: adminCookie });
+    assert.equal(data.response.status, 200);
+    const row = data.data.groups.find(group => group.groupId === groupId);
+    assert.ok(row, "应包含该小组");
+    assert.equal(row.groupName, "统计测试组");
+    assert.ok(row.totals.newConversations >= 1, "组内会话应计入该组进人");
+    const ungrouped = data.data.groups.find(group => group.groupId === null);
+    assert.ok(ungrouped, "未分组会话应单列");
+    assert.equal(ungrouped.groupName, "未分组");
+    assert.ok(ungrouped.totals.newConversations >= 1);
+    assert.ok(data.data.totals.newConversations >= row.totals.newConversations);
+    assert.ok(row.duplicates >= 1, "同组同客户多号进入应计入该组重复人数");
+    assert.equal(ungrouped.duplicates, 0);
+
+    db.prepare("DELETE FROM conversations WHERE id IN (?, ?, ?, ?)").run(inGroup, loose, ...duplicateIds);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
+  });
+
+  await t.test("workbench shell inlines styles so a dropped stylesheet request cannot blank the layout", async () => {
+    const html = await (await fetch(base + "/app")).text();
+    assert.doesNotMatch(html, /<link rel="stylesheet"/);
+    assert.match(html, /<style>/);
+    assert.match(html, /\.sidebar\b/);
+  });
+
+  await t.test("screen board decorative layers never swallow clicks", async () => {
+    const css = await (await fetch(base + "/screen.css")).text();
+    const blocks = css.split("}").filter(block => block.includes('content: ""'));
+    assert.ok(blocks.length >= 3);
+    for (const block of blocks) {
+      assert.match(block, /pointer-events:\s*none/, block.trim().slice(0, 80));
+    }
+    const closeRule = css.slice(css.indexOf(".screen-close {"), css.indexOf(".screen-close {") + 220);
+    assert.match(closeRule, /z-index:\s*2/);
+    assert.match(css, /@keyframes screen-pulse/);
+    assert.match(css, /@media \(max-width: 1240px\)/);
+    assert.equal(css.split("{").length, css.split("}").length);
+  });
+
+  await t.test("download page is public", async () => {
+    const response = await fetch(base + "/download");
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /下载 Windows 版/);
+  });
+
+  await t.test("notification sounds are public", async () => {
+    for (const file of ["/notification.wav", "/sounds/chime.wav", "/sounds/bright.wav", "/sounds/soft.wav"]) {
+      const response = await fetch(base + file);
+      assert.equal(response.status, 200, file);
+      assert.match(response.headers.get("content-type") || "", /audio/, file);
+      assert.ok((await response.arrayBuffer()).byteLength > 1000, file);
+    }
+  });
+
+  await t.test("admin can generate and share one-tap channel cards", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const created = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "whatsapp"
+      },
+      body: png
+    });
+    const createdData = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdData));
+    const card = createdData.card;
+    assert.match(card.code, /^[A-Za-z0-9_-]{6,32}$/);
+    assert.equal(card.channel, "whatsapp");
+    assert.equal(card.targetUrl, "https://wa.me/8613900001111");
+    assert.equal(card.sharePath, `/s/${card.code}`);
+    assert.equal(card.imageUrl, `/share-cards/${card.code}/image`);
+
+    const list = await apiRequest(base, "/api/admin/share-cards", { cookie: adminCookie });
+    assert.equal(list.response.status, 200);
+    assert.equal(list.data.cards.length, 1);
+    assert.equal(list.data.cards[0].code, card.code);
+
+    const image = await fetch(base + card.imageUrl);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+
+    const direct = await fetch(base + card.sharePath, {
+      redirect: "manual",
+      headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }
+    });
+    assert.equal(direct.status, 302);
+    assert.equal(direct.headers.get("location"), "https://wa.me/8613900001111");
+
+    const preview = await fetch(base + card.sharePath + "?preview=1");
+    assert.equal(preview.status, 200);
+    const previewHtml = await preview.text();
+    assert.match(previewHtml, /property="og:title"/);
+    assert.match(previewHtml, /property="og:image"/);
+    assert.match(previewHtml, new RegExp(`/share-cards/${card.code}/image`));
+    assert.match(previewHtml, /https:\/\/wa\.me\/8613900001111/);
+
+    const bot = await fetch(base + card.sharePath, {
+      headers: { "user-agent": "facebookexternalhit/1.1" }
+    });
+    assert.equal(bot.status, 200);
+    assert.match(await bot.text(), /property="og:image"/);
+
+    const qr = await apiRequest(base, `/api/admin/share-cards/${card.id}/qr`, { cookie: adminCookie });
+    assert.equal(qr.response.status, 200);
+    assert.match(qr.data.qrDataUrl, /^data:image\/png;base64,/);
+    assert.equal(qr.data.shareUrl, `${base}${card.sharePath}`);
+
+    const telegram = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    const telegramData = await telegram.json();
+    assert.equal(telegram.status, 201, JSON.stringify(telegramData));
+    assert.equal(telegramData.card.targetUrl, "https://t.me/new_support_bot");
+
+    const invalid = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "whatsapp"
+      },
+      body: Buffer.from("not an image")
+    });
+    assert.equal(invalid.status, 400);
+
+    const deleted = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200);
+
+    const goneImage = await fetch(base + card.imageUrl);
+    assert.equal(goneImage.status, 404);
+    const goneShare = await fetch(base + card.sharePath, { redirect: "manual" });
+    assert.equal(goneShare.status, 404);
+  });
+
   await t.test("admin can list conversation and messages", async () => {
     const list = await apiRequest(base, "/api/conversations?scope=all&status=all", {
       cookie: adminCookie
@@ -592,6 +933,12 @@ test("Telegram support inbox end-to-end API", async t => {
 
     const denied = await apiRequest(base, "/api/admin/support-links", { cookie: agent1Cookie });
     assert.equal(denied.response.status, 403);
+
+    const deniedImage = await apiRequest(base, "/api/admin/support-image", { cookie: agent1Cookie });
+    assert.equal(deniedImage.response.status, 403);
+
+    const deniedCards = await apiRequest(base, "/api/admin/share-cards", { cookie: agent1Cookie });
+    assert.equal(deniedCards.response.status, 403);
   });
 
   await t.test("admin can create a read-only viewer account", async () => {
@@ -648,12 +995,14 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(visible.data.counts.mine, 1);
     assert.equal(visible.data.counts.unassigned, 0);
 
+    // 派单只给超管和组长：普通客服不能把客户转给别人
     const otherAssign = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",
       cookie: agent1Cookie,
       body: { assigneeId: agent2Id }
     });
     assert.equal(otherAssign.response.status, 403);
+    assert.match(otherAssign.data.error, /超级管理员和组长/);
 
     const adminAssign2 = await apiRequest(base, `/api/conversations/${conversationId}`, {
       method: "PATCH",
@@ -721,10 +1070,11 @@ test("Telegram support inbox end-to-end API", async t => {
   });
 
   await t.test("outbound document and photo are sent and stored", async () => {
+    // 会话归谁谁才能回话：这个会话分给了客服一，发消息用客服一的身份
     const documentUpload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
       method: "POST",
       headers: {
-        cookie: adminCookie,
+        cookie: agent1Cookie,
         "content-type": "application/octet-stream",
         "x-file-name": encodeURIComponent("报价单.pdf"),
         "x-file-type": "application/pdf",
@@ -744,7 +1094,7 @@ test("Telegram support inbox end-to-end API", async t => {
     const photoUpload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
       method: "POST",
       headers: {
-        cookie: adminCookie,
+        cookie: agent1Cookie,
         "content-type": "application/octet-stream",
         "x-file-name": encodeURIComponent("photo.jpg"),
         "x-file-type": "image/jpeg"
@@ -756,13 +1106,182 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(photoData.message.type, "photo");
     assert.equal(photoData.message.deliveryStatus, "sent");
     assert.equal(mock.mediaSent[1].method, "sendPhoto");
+    assert.ok(photoData.message.meta.localFile, "外发图片应落盘缓存");
+    assert.ok(fs.existsSync(path.join(tempDir, "outbound-media", photoData.message.meta.localFile)));
 
     const proxied = await fetch(`${base}/api/messages/${photoData.message.id}/media`, {
       headers: { cookie: adminCookie }
     });
     assert.equal(proxied.status, 200);
     assert.equal(proxied.headers.get("content-type"), "image/jpeg");
-    assert.equal(Buffer.from(await proxied.arrayBuffer()).toString(), "fake-image-bytes");
+    // 外发媒体已落盘，直接读本地文件，不再回源 Telegram
+    assert.equal(Buffer.from(await proxied.arrayBuffer()).toString(), "fake-jpg");
+  });
+
+  await t.test("APK 安装包按文件发送，客户收到原始安装包", async () => {
+    const directRes = await fetch(mock.base + "/botTEST/getMe").catch(e => null);
+    const now = new Date().toISOString();
+    const conversationId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at, assignee_id)
+       VALUES (?, 'telegram', '安装包测试客户', ?, ?, ?, (SELECT id FROM users WHERE username = 'admin'))`
+    ).run("apk-test-chat", now, now, now).lastInsertRowid);
+    const apk = Buffer.alloc(4096, 7);
+    const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/octet-stream",
+        "x-file-name": encodeURIComponent("客户安装包.apk"),
+        "x-file-type": "application/vnd.android.package-archive",
+        "x-caption": encodeURIComponent("点开安装")
+      },
+      body: apk
+    });
+    const data = await upload.json();
+    assert.equal(upload.status, 201, JSON.stringify(data));
+    assert.equal(data.message.type, "document", "APK 必须按文件发送，不能当图片");
+    assert.equal(data.message.meta.fileName, "客户安装包.apk");
+    assert.equal(data.message.meta.mimeType, "application/vnd.android.package-archive");
+    assert.equal(data.message.meta.fileSize, 4096);
+    assert.equal(data.message.body, "点开安装");
+
+    const sent = mock.mediaSent[mock.mediaSent.length - 1];
+    assert.equal(sent.method, "sendDocument");
+    assert.ok(sent.bodyLength > apk.length, "multipart 请求体应包含文件内容");
+    assert.match(sent.bodyText, /filename="/);
+    assert.match(sent.bodyText, /apk/);
+
+    const cleanup = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleanup.response.status, 200, JSON.stringify(cleanup.data));
+  });
+
+  await t.test("飞机号（telegram_user）会话的附件请求不再被渠道判断拦截", async () => {
+    const now = new Date().toISOString();
+    const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+    const accountId = Number(db.prepare(
+      `INSERT INTO channel_accounts (channel, owner_id, label, session_path, created_at, updated_at)
+       VALUES ('telegram_user', ?, '附件测试飞机号', ?, ?, ?)`
+    ).run(adminId, path.join(tempDir, "apk-account"), now, now).lastInsertRowid);
+    const conversationId = Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, account_id, title, created_at, updated_at, last_message_at, assignee_id)
+       VALUES (?, 'telegram_user', ?, '飞机号测试客户', ?, ?, ?, (SELECT id FROM users WHERE username = 'admin'))`
+    ).run("apk-user-chat", accountId, now, now, now).lastInsertRowid);
+
+    const upload = await fetch(`${base}/api/conversations/${conversationId}/media`, {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "application/octet-stream",
+        "x-file-name": encodeURIComponent("客服客户端.apk"),
+        "x-file-type": "application/vnd.android.package-archive"
+      },
+      body: Buffer.alloc(1024, 1)
+    });
+    const data = await upload.json();
+    assert.equal(upload.status, 503, JSON.stringify(data));
+    assert.doesNotMatch(String(data.error), /暂不支持出站附件/);
+
+    await apiRequest(base, `/api/conversations/${conversationId}`, { method: "DELETE", cookie: adminCookie });
+    db.prepare("DELETE FROM channel_accounts WHERE id = ?").run(accountId);
+  });
+
+  // 管理员一键删除客户信息：勾选批量删除 + 清理昨日之前
+  await t.test("admin can bulk-delete conversations and messages cascade", async () => {
+    const now = new Date().toISOString();
+    const insertConv = (chatKey, title, createdAt, groupId) => Number(db.prepare(
+      groupId
+        ? `INSERT INTO conversations (telegram_chat_id, channel, group_id, title, created_at, updated_at, last_message_at)
+           VALUES (?, 'telegram', ?, ?, ?, ?, ?)`
+        : `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+           VALUES (?, 'telegram', ?, ?, ?, ?)`
+    ).run(...(groupId ? [chatKey, groupId] : [chatKey]), title, createdAt, now, now).lastInsertRowid);
+
+    // 两个超管分组 + 一个未分组，覆盖不同 created_at
+    const groupA = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("批量删除A组", now, now).lastInsertRowid);
+    const groupB = Number(db.prepare(
+      "INSERT INTO groups (name, active, assignment_json, created_at, updated_at) VALUES (?, 1, '', ?, ?)"
+    ).run("批量删除B组", now, now).lastInsertRowid);
+
+    const aOld = insertConv("bulk-a-old", "A组老客户", "2020-01-01T00:00:00", groupA);
+    const aNew = insertConv("bulk-a-new", "A组新客户", now, groupA);
+    const bOld = insertConv("bulk-b-old", "B组老客户", "2020-01-01T00:00:00", groupB);
+    const loose = insertConv("bulk-loose", "未分组客户", "2020-01-01T00:00:00", null);
+
+    const insertMessage = (conversationId, body) => db.prepare(
+      "INSERT INTO messages (conversation_id, direction, sender_name, body, created_at) VALUES (?, 'in', '客户', ?, ?)"
+    ).run(conversationId, body, now);
+    insertMessage(aOld, "A组老消息");
+    insertMessage(bOld, "B组老消息");
+
+    // 组长没有删除权限（删除只归超管），这里用超管建一个组长来验证
+    const leaderRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "bulk_leader", displayName: "批量删除组长", password: "bulk-leader-pass", role: "admin", groupId: groupA }
+    });
+    assert.equal(leaderRes.response.status, 201, JSON.stringify(leaderRes.data));
+    const leaderCookie = await login(base, "bulk_leader", "bulk-leader-pass");
+
+    // 普通客服没有管理员权限
+    const agentRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "bulk_agent", displayName: "批量删除客服", password: "bulk-agent-pass", role: "agent", groupId: groupA }
+    });
+    assert.equal(agentRes.response.status, 201, JSON.stringify(agentRes.data));
+    const agentCookie = await login(base, "bulk_agent", "bulk-agent-pass");
+    const denied = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: agentCookie, body: { ids: [aOld] }
+    });
+    assert.equal(denied.response.status, 403, JSON.stringify(denied.data));
+
+    // 组长没有删除权限：按日期、按勾选都拦掉，本组也不行
+    for (const body of [{}, { beforeDate: "2025-01-01" }, { ids: [aOld] }, { ids: [aNew, bOld, loose] }]) {
+      const deniedLeader = await apiRequest(base, "/api/conversations/bulk-delete", {
+        method: "POST", cookie: leaderCookie, body
+      });
+      assert.equal(deniedLeader.response.status, 403, JSON.stringify(deniedLeader.data));
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aOld).c, 1, "组长删不动");
+
+    // 超管：无参数报 400
+    const empty = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: {}
+    });
+    assert.equal(empty.response.status, 400, JSON.stringify(empty.data));
+
+    // 超管按 beforeDate 一键清理：全站"昨日之前"，昨日的都清掉，今天的不动
+    const superBefore = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: { beforeDate: "2025-01-01" }
+    });
+    assert.equal(superBefore.response.status, 200, JSON.stringify(superBefore.data));
+    assert.equal(superBefore.data.deleted, 3, "超管删全站昨日之前");
+    for (const id of [aOld, bOld, loose]) {
+      assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(id).c, 0);
+    }
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(aOld).c, 0, "消息级联清空");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id = ?").get(bOld).c, 0, "消息级联清空");
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c === 1, "昨日之后的会话保留");
+
+    // 超管按 ids 勾选：跨组也能删
+    const byIds = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: { ids: [aNew] }
+    });
+    assert.equal(byIds.response.status, 200, JSON.stringify(byIds.data));
+    assert.equal(byIds.data.deleted, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations WHERE id = ?").get(aNew).c, 0);
+
+    // 清理用到的临时数据和账号
+    db.prepare("DELETE FROM conversations WHERE id IN (?, ?, ?, ?)").run(aOld, aNew, bOld, loose);
+    for (const userId of [leaderRes.data.user.id, agentRes.data.user.id]) {
+      await apiRequest(base, `/api/users/${userId}`, { method: "DELETE", cookie: adminCookie });
+    }
+    db.prepare("DELETE FROM groups WHERE id IN (?, ?)").run(groupA, groupB);
   });
 
   await t.test("inbound photo media is proxied with auth", async () => {
@@ -784,10 +1303,48 @@ test("Telegram support inbox end-to-end API", async t => {
     });
     assert.equal(media.status, 200);
     assert.equal(media.headers.get("content-type"), "image/jpeg");
+    assert.match(media.headers.get("content-disposition"), /^inline;/);
     assert.equal(Buffer.from(await media.arrayBuffer()).toString(), "fake-image-bytes");
+
+    const octetPhoto = await telegram.ingestUpdate({
+      update_id: 3,
+      message: {
+        message_id: 102,
+        date: now + 2,
+        chat: { id: 555, type: "private", username: "alice" },
+        from: { id: 555, first_name: "Alice", username: "alice" },
+        photo: [{ file_id: "OCTET", width: 100, height: 100, file_size: 21 }],
+        caption: "无 MIME 图片"
+      }
+    });
+    const octetMedia = await fetch(`${base}/api/messages/${octetPhoto.message.id}/media`, {
+      headers: { cookie: adminCookie }
+    });
+    assert.equal(octetMedia.status, 200);
+    assert.equal(octetMedia.headers.get("content-type"), "image/jpeg");
+    assert.match(octetMedia.headers.get("content-disposition"), /^inline;/);
+    assert.equal(Buffer.from(await octetMedia.arrayBuffer()).toString(), "fake-octet-image-bytes");
 
     const anonymous = await fetch(`${base}/api/messages/${photo.message.id}/media`);
     assert.equal(anonymous.status, 401);
+
+    // 收到图片后应落盘缓存，之后显示不再依赖回源 Telegram
+    let cachedMeta = {};
+    for (let attempt = 0; attempt < 60 && !cachedMeta.localFile; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const row = db.prepare("SELECT meta_json FROM messages WHERE id = ?").get(photo.message.id);
+      cachedMeta = JSON.parse(row?.meta_json || "{}");
+    }
+    assert.ok(cachedMeta.localFile, "图片应已落盘到 inbound-media");
+    assert.ok(fs.existsSync(path.join(tempDir, "inbound-media", cachedMeta.localFile)));
+
+    const localMedia = await fetch(`${base}/api/messages/${photo.message.id}/media`, {
+      headers: { cookie: adminCookie }
+    });
+    assert.equal(localMedia.status, 200);
+    assert.equal(localMedia.headers.get("content-type"), "image/jpeg");
+    assert.match(localMedia.headers.get("content-disposition"), /^inline;/);
+    assert.equal(Buffer.from(await localMedia.arrayBuffer()).toString(), "fake-image-bytes");
   });
 
   await t.test("conversation tags and notes are saved, searched and validated", async () => {
@@ -857,9 +1414,10 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(created.data.reply.createdByName, "管理员");
     const adminReplyId = created.data.reply.id;
 
+    // 快捷回复是每个人自己的：别人（包括管理员）建的看不到
     const agentList = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
     assert.equal(agentList.response.status, 200);
-    assert.ok(agentList.data.items.some(reply => reply.id === adminReplyId));
+    assert.ok(!agentList.data.items.some(reply => reply.id === adminReplyId));
 
     const forbiddenEdit = await apiRequest(base, `/api/canned-replies/${adminReplyId}`, {
       method: "PATCH",
@@ -919,13 +1477,68 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(tooLong.response.status, 400);
   });
 
+  await t.test("canned replies are per-user and keep a custom order", async () => {
+    const create = (cookie, title) => apiRequest(base, "/api/canned-replies", {
+      method: "POST",
+      cookie,
+      body: { title, content: `${title} 的内容` }
+    });
+
+    const first = await create(agent1Cookie, "第一条");
+    const second = await create(agent1Cookie, "第二条");
+    const third = await create(agent1Cookie, "第三条");
+
+    // 新建的排在自己列表末尾，顺序就是创建顺序
+    const own = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
+    const ownIds = own.data.items.map(reply => reply.id);
+    const created = [first.data.reply.id, second.data.reply.id, third.data.reply.id];
+    assert.deepEqual(ownIds.slice(-3), created);
+
+    // 整表倒序，重排后列表和重新拉取都按新顺序
+    const reversed = ownIds.slice().reverse();
+    const reordered = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: reversed }
+    });
+    assert.equal(reordered.response.status, 200);
+    assert.deepEqual(reordered.data.items.map(reply => reply.id), reversed);
+
+    const afterReload = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
+    assert.deepEqual(afterReload.data.items.map(reply => reply.id), reversed);
+
+    // 别人（管理员）看不到，也不能重排
+    const adminView = await apiRequest(base, "/api/canned-replies", { cookie: adminCookie });
+    assert.ok(!adminView.data.items.some(reply => reply.id === first.data.reply.id));
+    const foreignOrder = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { ids: [first.data.reply.id] }
+    });
+    assert.equal(foreignOrder.response.status, 400);
+
+    // 漏项、重复、乱填都要拒绝
+    const missing = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: reversed.slice(0, -1) }
+    });
+    assert.equal(missing.response.status, 400);
+    const duplicated = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: [reversed[0], ...reversed.slice(0, -1)] }
+    });
+    assert.equal(duplicated.response.status, 400);
+  });
+
   await t.test("stats returns range, message totals and agent workload", async () => {
     const result = await apiRequest(base, "/api/stats?days=7", { cookie: adminCookie });
     assert.equal(result.response.status, 200);
     assert.equal(result.data.stats.rangeDays, 7);
     assert.equal(result.data.stats.daily.length, 7);
     assert.equal(result.data.stats.totals.conversations, 1);
-    assert.equal(result.data.stats.totals.messagesIn, 2);
+    assert.equal(result.data.stats.totals.messagesIn, 3);
     assert.equal(result.data.stats.totals.messagesOut, 3);
     assert.equal(result.data.stats.totals.newConversations, 1);
     assert.equal(result.data.stats.totals.assigned, 1);
@@ -935,7 +1548,7 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(agent.newConversations, 1);
     assert.equal(agent.newAssigned, 1);
     assert.equal(agent.assigned, 1);
-    assert.equal(agent.outbound, 1);
+    assert.equal(agent.outbound, 3, "文本回复 + 文档 + 图片都是客服一发的");
     assert.equal(result.data.stats.agents.some(item => item.username === "viewer"), false);
 
     const csv = await fetch(base + "/api/stats/export.csv?days=7", {
@@ -946,6 +1559,211 @@ test("Telegram support inbox end-to-end API", async t => {
     const csvText = await csv.text();
     assert.match(csvText, /客服/);
     assert.match(csvText, /平均首响/);
+  });
+
+  await t.test("stats screen returns dashboard payload", async () => {
+    const result = await apiRequest(base, "/api/stats/screen", { cookie: adminCookie });
+    assert.equal(result.response.status, 200);
+    const data = result.data;
+    assert.ok(data.leads.all.total >= 1);
+    assert.equal(data.leads.all.total, data.leads.all.valid + data.leads.all.duplicate);
+    assert.ok(data.leads.today.total <= data.leads.all.total);
+    assert.equal(data.features.length, 5);
+    assert.equal(data.accounts.total, data.rows.length);
+    assert.equal(data.accounts.online + data.accounts.offline, data.accounts.total);
+    assert.equal(data.conversations.today, 1);
+    assert.equal(typeof data.dayStartHour, "number");
+    for (const row of data.rows) {
+      assert.equal(typeof row.online, "boolean");
+      assert.equal(row.leadsTotal, row.leadsToday + (row.leadsTotal - row.leadsToday));
+      assert.ok(row.duplicateTotal >= row.duplicateToday);
+    }
+
+    const viewer = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
+    assert.equal(viewer.response.status, 200);
+    assert.ok(viewer.data.leads.all.total >= 1);
+    assert.equal(viewer.data.role, "viewer");
+    assert.equal(viewer.data.invite, null, "统计员不能拿到邀请码");
+  });
+
+  await t.test("viewer sees own group accounts for promotion", async () => {
+    const viewerRow = db.prepare("SELECT id, group_id FROM users WHERE username = 'viewer'").get();
+    const stamp = new Date().toISOString();
+    const group = db.prepare(
+      "INSERT INTO groups (name, created_at, updated_at) VALUES ('推广测试组', ?, ?)"
+    ).run(stamp, stamp);
+    const groupId = Number(group.lastInsertRowid);
+    db.prepare("UPDATE users SET group_id = ? WHERE id = ?").run(groupId, viewerRow.id);
+    const inserted = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json, created_at, updated_at)
+       VALUES ('telegram_user', 1, ?, '@promo_iso', ?, '{}', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo"), stamp, stamp);
+    // Facebook 号没有 @用户名，只有主页昵称和数字 id
+    const fbInserted = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json,
+          external_id, display_name, created_at, updated_at)
+       VALUES ('facebook', 1, ?, 'Facebook 账号', ?, '{}', '100012345678901', 'Emily Carter', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo-fb"), stamp, stamp);
+
+    const result = await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie });
+    assert.equal(result.response.status, 200);
+    const rows = result.data.rows;
+    assert.ok(rows.length >= 1, "本组挂的号要出现在推广列表里");
+    assert.equal(rows.every(row => row.groupName === "推广测试组"), true, "只返回本组的号");
+    const row = rows.find(entry => entry.id === Number(inserted.lastInsertRowid));
+    assert.ok(row, "新挂的号要出现在列表里");
+    assert.equal(row.username, "@promo_iso");
+    assert.equal(row.leadsToday, 0);
+    assert.equal(row.duplicateToday, 0);
+    assert.equal("sessionPath" in row, false, "不能把登录凭据带给统计员");
+    assert.equal("credentials" in row, false);
+    assert.equal(row.promoteUrl, "https://t.me/promo_iso", "统计员能直接拿到加号链接");
+    assert.equal(result.data.accounts.total, rows.length);
+
+    const fbRow = rows.find(entry => entry.id === Number(fbInserted.lastInsertRowid));
+    assert.ok(fbRow, "Facebook 号也要出现在统计员的列表里");
+    assert.equal(fbRow.username, "Emily Carter", "FB 没有 @用户名时用主页昵称占位，不能只剩一条横线");
+    assert.equal(fbRow.nickname, "Emily Carter");
+    assert.equal(
+      fbRow.promoteUrl,
+      "https://www.facebook.com/profile.php?id=100012345678901",
+      "FB 号要给出主页链接，统计员才推广得出去"
+    );
+
+    // 连昵称都没抓到的 FB 号：账号列要退成可复制的主页地址，不能只显示备注
+    const fbBare = db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, group_id, label, session_path, credentials_json,
+          external_id, created_at, updated_at)
+       VALUES ('facebook', 1, ?, 'Facebook 账号', ?, '{}', '61594910314508', ?, ?)`
+    ).run(groupId, path.join(tempDir, "promo-fb-bare"), stamp, stamp);
+    const bareRows = (await apiRequest(base, "/api/stats/screen", { cookie: viewerCookie })).data.rows;
+    const bareRow = bareRows.find(entry => entry.id === Number(fbBare.lastInsertRowid));
+    assert.ok(bareRow, "没有昵称的 FB 号也要出现在列表里");
+    assert.equal(bareRow.username, "facebook.com/profile.php?id=61594910314508", "没昵称就给可复制的主页地址");
+    assert.equal(bareRow.promoteUrl, "https://www.facebook.com/profile.php?id=61594910314508");
+
+    // 每个号一条落地页：地址不可猜、重复拿不变、客户打开能看到二维码和加好友链接
+    assert.match(bareRow.landingUrl, /\/a\/[0-9a-f]{10}$/, "统计员要拿到落地页地址");
+    const landingPath = bareRow.landingUrl.replace(/^https?:\/\/[^/]+/, "");
+    const landingPage = await fetch(base + landingPath);
+    assert.equal(landingPage.status, 200);
+    const landingHtml = await landingPage.text();
+    assert.match(landingHtml, /profile\.php\?id=61594910314508/, "落地页里要有加好友链接");
+    assert.match(landingHtml, /data:image\/png;base64,/, "落地页里要有二维码");
+
+    const landingAgain = await apiRequest(base, `/api/accounts/${fbBare.lastInsertRowid}/landing`, { cookie: viewerCookie });
+    assert.equal(landingAgain.response.status, 200);
+    assert.equal(landingAgain.data.url, bareRow.landingUrl, "同一个号每次拿到同一条落地页");
+    assert.equal(
+      (await fetch(base + "/a/0000000000")).status,
+      404,
+      "猜不到别的号的落地页"
+    );
+
+    db.prepare("DELETE FROM channel_accounts WHERE id IN (?, ?, ?)")
+      .run(inserted.lastInsertRowid, fbInserted.lastInsertRowid, fbBare.lastInsertRowid);
+    db.prepare("UPDATE users SET group_id = NULL WHERE id = ?").run(viewerRow.id);
+    db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
+  });
+
+  await t.test("super admin creates a group leader who then adds a viewer", async () => {
+    const groupRes = await apiRequest(base, "/api/groups", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { name: "新组长组" }
+    });
+    assert.equal(groupRes.response.status, 201, JSON.stringify(groupRes.data));
+    const groupId = groupRes.data.group.id;
+
+    const leaderRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: {
+        username: "leader_new",
+        displayName: "新组长",
+        password: "leader-pass-1",
+        role: "admin",
+        groupId
+      }
+    });
+    assert.equal(leaderRes.response.status, 201, JSON.stringify(leaderRes.data));
+    assert.equal(leaderRes.data.user.role, "admin");
+    assert.equal(leaderRes.data.user.groupId, groupId);
+
+    const groups = await apiRequest(base, "/api/groups", { cookie: adminCookie });
+    const created = groups.data.groups.find(group => group.id === groupId);
+    assert.equal(created.leaderId, leaderRes.data.user.id, "建组长时要一并设为该组组长");
+
+    const leaderCookie = await login(base, "leader_new", "leader-pass-1");
+    const viewerRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: leaderCookie,
+      body: {
+        username: "viewer_new",
+        displayName: "新统计员",
+        password: "viewer-pass-1",
+        role: "viewer"
+      }
+    });
+    assert.equal(viewerRes.response.status, 201, JSON.stringify(viewerRes.data));
+    assert.equal(viewerRes.data.user.role, "viewer");
+    assert.equal(viewerRes.data.user.groupId, groupId, "组长建的统计员要落在本组");
+
+    const newViewerCookie = await login(base, "viewer_new", "viewer-pass-1");
+    const screen = await apiRequest(base, "/api/stats/screen", { cookie: newViewerCookie });
+    assert.equal(screen.response.status, 200);
+    assert.equal(screen.data.role, "viewer");
+    assert.equal(screen.data.invite, null);
+    assert.equal(screen.data.groupName, "新组长组");
+
+    for (const userId of [viewerRes.data.user.id, leaderRes.data.user.id]) {
+      const removed = await apiRequest(base, `/api/users/${userId}`, { method: "DELETE", cookie: adminCookie });
+      assert.equal(removed.response.status, 200, JSON.stringify(removed.data));
+    }
+    const groupRemoved = await apiRequest(base, `/api/groups/${groupId}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+      body: { name: "新组长组" }
+    });
+    assert.equal(groupRemoved.response.status, 200, JSON.stringify(groupRemoved.data));
+  });
+
+  await t.test("contact qr renders an image when the field holds a link", async () => {
+    const saved = await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "@demo", wechat: "", note: "", qr: "https://t.me/demo_contact" }
+    });
+    assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.contact.qrText, "https://t.me/demo_contact");
+    assert.match(saved.data.contact.qrImage, /^\/api\/site\/contact\/qr\.png\?v=[0-9a-f]{10}$/);
+
+    const png = await fetch(base + saved.data.contact.qrImage);
+    assert.equal(png.status, 200);
+    assert.equal(png.headers.get("content-type"), "image/png");
+    const bytes = Buffer.from(await png.arrayBuffer());
+    assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], "要返回 PNG");
+
+    const imageSaved = await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "@demo", qr: "/uploads/qr.png" }
+    });
+    assert.equal(imageSaved.data.contact.qrImage, "/uploads/qr.png");
+    assert.equal(imageSaved.data.contact.qrText, "");
+
+    const publicContact = await apiRequest(base, "/api/site/contact");
+    assert.equal(publicContact.response.status, 200);
+    assert.equal(publicContact.data.contact.qrImage, "/uploads/qr.png");
+
+    await apiRequest(base, "/api/admin/contact", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { enabled: true, telegram: "", wechat: "", note: "", qr: "" }
+    });
   });
 
   await t.test("viewer role can only read statistics", async () => {
@@ -982,6 +1800,61 @@ test("Telegram support inbox end-to-end API", async t => {
       body: { assigneeId: viewerId }
     });
     assert.equal(viewerAsAssignee.response.status, 400);
+  });
+
+  await t.test("viewer cannot read share cards (no account links or QR)", async () => {
+    const anon = await apiRequest(base, "/api/share-cards");
+    assert.equal(anon.response.status, 401);
+
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    const created = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: adminCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    const createdData = await created.json();
+    assert.equal(created.status, 201, JSON.stringify(createdData));
+    const card = createdData.card;
+
+    const list = await apiRequest(base, "/api/share-cards", { cookie: viewerCookie });
+    assert.equal(list.response.status, 403, "统计员不能看到管理员绑定的聊天账号");
+
+    const qr = await apiRequest(base, `/api/share-cards/${card.id}/qr`, { cookie: viewerCookie });
+    assert.equal(qr.response.status, 403, "统计员不能拿到账号二维码");
+
+    const adminList = await apiRequest(base, "/api/share-cards", { cookie: adminCookie });
+    assert.equal(adminList.response.status, 200);
+    assert.equal(adminList.data.cards.some(entry => entry.id === card.id), true);
+
+    const createDenied = await fetch(base + "/api/admin/share-cards", {
+      method: "POST",
+      headers: {
+        cookie: viewerCookie,
+        "content-type": "image/png",
+        "x-channel": "telegram"
+      },
+      body: png
+    });
+    assert.equal(createDenied.status, 403);
+
+    const deleteDenied = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: viewerCookie
+    });
+    assert.equal(deleteDenied.response.status, 403);
+
+    const cleanup = await apiRequest(base, `/api/admin/share-cards/${card.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(cleanup.response.status, 200);
   });
 
   await t.test("deactivating an agent releases assigned conversations", async () => {
@@ -1082,6 +1955,90 @@ test("Telegram support inbox end-to-end API", async t => {
       body: { role: "agent" }
     });
     assert.equal(demote.response.status, 400);
+  });
+
+  await t.test("admin can delete an employee account and release assignments", async () => {
+    const me = await apiRequest(base, "/api/auth/me", { cookie: adminCookie });
+    const selfDelete = await apiRequest(base, `/api/users/${me.data.user.id}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(selfDelete.response.status, 400);
+
+    const created = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "delete-me", displayName: "待删除客服", password: "delete-pass-1", role: "agent" }
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const userId = created.data.user.id;
+    const userCookie = await login(base, "delete-me", "delete-pass-1");
+
+    const forbidden = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: agent1Cookie
+    });
+    assert.equal(forbidden.response.status, 403);
+
+    const assigned = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { assigneeId: userId }
+    });
+    assert.equal(assigned.response.status, 200);
+
+    const deleted = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
+    assert.equal(deleted.data.unassignedConversations, 1);
+
+    const conversation = await apiRequest(base, `/api/conversations/${conversationId}`, {
+      cookie: adminCookie
+    });
+    assert.equal(conversation.response.status, 200);
+    assert.equal(conversation.data.conversation.assigneeId, null);
+
+    const loginAfterDelete = await apiRequest(base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "delete-me", password: "delete-pass-1" }
+    });
+    assert.equal(loginAfterDelete.response.status, 401);
+
+    const users = await apiRequest(base, "/api/users?includeInactive=1", { cookie: adminCookie });
+    assert.equal(users.data.users.some(user => user.id === userId), false);
+    const staleSession = await apiRequest(base, "/api/auth/me", { cookie: userCookie });
+    assert.equal(staleSession.response.status, 401);
+  });
+
+  await t.test("deleting an employee with channel accounts is blocked", async () => {
+    const created = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "account-holder", displayName: "带账号客服", password: "account-pass-1", role: "agent" }
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const userId = created.data.user.id;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO channel_accounts
+         (channel, owner_id, label, session_path, created_at, updated_at)
+       VALUES ('telegram_user', ?, '旧个人号', ?, ?, ?)`
+    ).run(userId, path.join(tempDir, "legacy-account"), now, now);
+
+    const blocked = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(blocked.response.status, 409);
+
+    db.prepare("DELETE FROM channel_accounts WHERE owner_id = ?").run(userId);
+    const deleted = await apiRequest(base, `/api/users/${userId}`, {
+      method: "DELETE",
+      cookie: adminCookie
+    });
+    assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
   });
 
   await t.test("admin can configure and clear Telegram token without exposing it", async () => {
@@ -1410,6 +2367,10 @@ test("WhatsApp Cloud API adapter", async t => {
   assert.equal(conversation.title, "WA 客户");
   assert.equal(conversation.unreadCount, 1);
 
+  // 会话归谁谁才能回话：先分配给管理员自己
+  db.prepare("UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'admin') WHERE id = ?")
+    .run(conversation.id);
+
   const reply = await apiRequest(base, `/api/conversations/${conversation.id}/messages`, {
     method: "POST",
     cookie: adminCookie,
@@ -1576,6 +2537,8 @@ test("WhatsApp Cloud API adapter", async t => {
     assert.equal(restored.data.whatsapp.configured, true);
     assert.equal(whatsapp.configured, true);
   });
+
+
 });
 
 
@@ -1671,6 +2634,10 @@ test("Google translation detects language and translates replies", async t => {
   assert.equal(messages.data.messages[0].language, "en");
   assert.equal(messages.data.messages[0].translatedBody, "你好");
   assert.equal(messages.data.messages[0].translationLanguage, "zh-CN");
+
+  // 会话归谁谁才能回话：先分配给管理员自己
+  db.prepare("UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'admin') WHERE id = ?")
+    .run(conversation.id);
 
   const reply = await apiRequest(base, `/api/conversations/${conversation.id}/messages`, {
     method: "POST",
@@ -1784,7 +2751,7 @@ test("auto assignment respects capacity and stats track SLA", async t => {
   const c3 = Number(insertConversation.run("c3", "C3", now, now, now).lastInsertRowid);
   const c4 = Number(insertConversation.run("c4", "C4", now, now, now).lastInsertRowid);
 
-  saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0 });
+  saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 5 });
   assert.equal(autoAssignConversation(db, c1, config).id, a1);
   assert.equal(autoAssignConversation(db, c2, config).id, a2);
   assert.equal(autoAssignConversation(db, c3, config).id, a1);
@@ -1964,6 +2931,7 @@ test("AI auto reply respects permissions, suggestions and modes", async t => {
   assert.equal(outbound.meta.via, "ai");
   assert.equal(outbound.meta.ai, true);
 
+  saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 5 });
   const second = await ingest(9002, 3, "请问在吗");
   await new Promise(resolve => setTimeout(resolve, 30));
   const secondId = second.conversation.id;

@@ -198,3 +198,24 @@ certbot --nginx -d 你的域名
 - 管理员密码使用强密码；
 - 定期备份，并把备份下载到另一台机器；
 - 个人号 session 等同于登录凭证，泄露后他人可以操作该账号。
+
+## 十、换服务器（迁移）
+
+旧机器上打包运行数据：
+
+```bash
+sudo bash deploy/migrate/export.sh /tmp/ti-data.tar.gz
+scp /tmp/ti-data.tar.gz root@新IP:/tmp/
+```
+
+新机器上装代码和依赖，再还原数据：
+
+```bash
+git clone <repo> /opt/-/telegram-inbox && cd /opt/-/telegram-inbox
+sudo bash deploy/setup.sh                       # node / nginx / systemd
+sudo bash deploy/migrate/import.sh /tmp/ti-data.tar.gz
+```
+
+`import.sh` 会停服务、备份现有 `data/`、还原数据库与账号目录、清掉 `FACEBOOK_CDP_URL`（新机器改为本机跑 Chrome）、装 Chrome 和 Playwright、起服务并做健康检查。
+
+迁移后还要手动做三件事：域名解析改到新 IP 并重签证书、WhatsApp 重新扫码、浏览器账号在后台点一次「重连」。旧机器建议保留一周再释放。

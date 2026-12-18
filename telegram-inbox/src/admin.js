@@ -27,11 +27,11 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     }
   }
 
-  function accountSummary() {
+  function accountSummary(viewer) {
     if (!accounts) return { total: 0, online: 0, byChannel: {}, errors: [] };
     let rows = [];
     try {
-      rows = accounts.list({ role: "admin" }, { all: true });
+      rows = accounts.list(viewer || { role: "super_admin" });
     } catch (error) {
       return { total: 0, online: 0, byChannel: {}, errors: [{ message: error.message }] };
     }
@@ -50,6 +50,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         errors.push({
           id: account.id,
           channel,
+          label: account.label,
           ownerName: account.ownerName,
           error: account.status.error
         });
@@ -58,7 +59,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     return { total: rows.length, online, byChannel, errors };
   }
 
-  function systemStatus() {
+  function systemStatus(viewer) {
     const memory = process.memoryUsage();
     const database = {
       path: config.dbPath,
@@ -94,7 +95,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         whatsappWeb: whatsappWeb?.status?.() || { enabled: false, running: false },
         personalAccounts: Boolean(accounts?.enabled)
       },
-      accounts: accountSummary(),
+      accounts: accountSummary(viewer),
       recentErrors: logger?.recent?.(30, "error") || [],
       recentWarnings: logger?.recent?.(20, "warn") || []
     };
@@ -206,7 +207,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     ).all();
     const quote = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const header = [
-      "会话ID", "渠道", "个人号", "个人号归属", "客户", "用户名", "状态",
+      "会话ID", "渠道", "渠道账号", "账号归属管理员", "客户", "用户名", "状态",
       "客服", "创建时间", "最后消息时间", "消息数", "标签", "备注"
     ];
     const lines = [header];
@@ -248,7 +249,62 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
     };
   }
 
-  async function diagnostics() {
+  function accountConversationOverview(viewer) {
+    const scoped = viewer && viewer.role !== "super_admin";
+    const accountWhere = scoped ? "WHERE a.owner_id = ? OR (a.group_id IS NOT NULL AND a.group_id = ?)" : "";
+    const accountParams = scoped ? [viewer.id, Number(viewer.groupId) || null] : [];
+    const accountsRows = db.prepare(
+      `SELECT a.id, a.channel, a.label, a.display_name, a.external_id,
+              COUNT(c.id) AS conversation_count,
+              SUM(CASE WHEN c.id IS NOT NULL AND c.assignee_id IS NULL THEN 1 ELSE 0 END) AS unassigned_count,
+              SUM(COALESCE(c.unread_count, 0)) AS unread_count,
+              MAX(c.last_message_at) AS last_message_at
+       FROM channel_accounts a
+       LEFT JOIN conversations c ON c.account_id = a.id
+       ${accountWhere}
+       GROUP BY a.id
+       ORDER BY a.channel, a.id`
+    ).all(...accountParams).map(row => ({
+      id: row.id,
+      channel: row.channel,
+      label: row.label,
+      displayName: row.display_name || "",
+      externalId: row.external_id || "",
+      conversationCount: Number(row.conversation_count || 0),
+      unassignedCount: Number(row.unassigned_count || 0),
+      unreadCount: Number(row.unread_count || 0),
+      lastMessageAt: row.last_message_at || null
+    }));
+
+    const conversations = db.prepare(
+      `SELECT c.id, c.title, c.channel, c.status, c.assignee_id,
+              c.last_message_at, c.last_message_preview, c.unread_count,
+              a.id AS account_id, a.label AS account_label,
+              u.display_name AS assignee_name
+       FROM conversations c
+       JOIN channel_accounts a ON a.id = c.account_id
+       LEFT JOIN users u ON u.id = c.assignee_id
+       ${scoped ? "WHERE c.group_id = ?" : ""}
+       ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
+       LIMIT 200`
+    ).all(...(scoped ? [Number(viewer.groupId) || null] : [])).map(row => ({
+      id: row.id,
+      title: row.title,
+      channel: row.channel,
+      status: row.status,
+      assigneeId: row.assignee_id,
+      assigneeName: row.assignee_name || "",
+      accountId: row.account_id,
+      accountLabel: row.account_label || "",
+      lastMessageAt: row.last_message_at || null,
+      lastMessagePreview: row.last_message_preview || "",
+      unreadCount: Number(row.unread_count || 0)
+    }));
+
+    return { accounts: accountsRows, conversations };
+  }
+
+  async function diagnostics(viewer) {
     let telegramInfo = null;
     let telegramWarning = null;
     if (telegram?.configured) {
@@ -268,7 +324,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
       }
     }
     const accountRows = accounts
-      ? accounts.list({ role: "admin" }, { all: true }).map(account => ({
+      ? accounts.list(viewer || { role: "super_admin" }).map(account => ({
         id: account.id,
         channel: account.channel,
         ownerId: account.ownerId,
@@ -281,11 +337,15 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
           configured: account.status?.configured,
           running: account.status?.running,
           loginInProgress: account.status?.loginInProgress,
+          qr: account.status?.loginInProgress ? account.status?.qr || null : null,
+          passwordRequired: Boolean(account.status?.passwordRequired),
+          passwordHint: account.status?.passwordHint || "",
           error: account.status?.error,
           me: account.status?.me || null
         }
       }))
       : [];
+    const overview = accountConversationOverview(viewer);
     return {
       telegram: {
         configured: Boolean(telegram?.configured),
@@ -316,6 +376,8 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         };
       })(),
       accounts: accountRows,
+      accountOverview: overview.accounts,
+      accountConversations: overview.conversations,
       recentErrors: logger?.recent?.(50, "error") || [],
       recentWarnings: logger?.recent?.(30, "warn") || []
     };

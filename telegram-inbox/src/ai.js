@@ -78,6 +78,21 @@ function isAfterHours(settings, date = new Date()) {
   return !working;
 }
 
+// 免费公共接口（Pollinations 这类）不接受 system 角色，带了会被路由到不存在的模型直接 400，
+// 所以把系统提示并进第一条用户消息里
+function mergeSystemMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const system = list
+    .filter(item => item?.role === "system")
+    .map(item => String(item.content || ""))
+    .filter(Boolean)
+    .join("\n\n");
+  const rest = list.filter(item => item?.role !== "system");
+  if (!system) return list;
+  if (!rest.length) return [{ role: "user", content: system }];
+  return [{ ...rest[0], content: `${system}\n\n${rest[0].content}` }, ...rest.slice(1)];
+}
+
 function completionUrl(baseUrl) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   return /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
@@ -302,7 +317,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     const user = db.prepare(
       "SELECT id, role, active, ai_allowed, ai_enabled, ai_mode FROM users WHERE id = ?"
     ).get(userId);
-    const allowed = Boolean(user && (user.role === "admin" || user.ai_allowed));
+    const allowed = Boolean(user && (["admin", "super_admin"].includes(user.role) || user.ai_allowed));
     const mode = normalizeMode(user?.ai_mode, defaultMode);
     const personalEnabled = Boolean(user?.ai_enabled);
     let reason = "ready";
@@ -367,7 +382,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
           headers,
           body: JSON.stringify({
             model,
-            messages,
+            messages: publicEndpoint ? mergeSystemMessages(messages) : messages,
             temperature: options.temperature ?? temperature,
             max_tokens: options.maxTokens ?? 600
           }),
@@ -397,15 +412,32 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
         data = await response.json();
       } catch {}
       if (!response.ok) {
-        if (publicEndpoint && attempt < maxAttempts && [402, 429, 500, 502, 503, 504].includes(response.status)) {
+        const upstreamDetail = String(data?.error?.message || data?.message || "");
+        // 免费接口偶尔会把请求路由到不存在的模型（Invalid model or alias），这是他们那边抽风，重试通常就好了
+        const flakyRoute = response.status === 400 && /invalid model|model name or alias/i.test(upstreamDetail);
+        if (publicEndpoint && attempt < maxAttempts
+          && ([402, 429, 500, 502, 503, 504].includes(response.status) || flakyRoute)) {
           await sleep(retryDelayMs(response, data, publicMinIntervalMs));
           lastPublicRequestAt = Date.now();
           return send(attempt + 1);
         }
         if (response.status === 402 || response.status === 429) {
-          throw new AIError("免费 AI 接口限流，请稍后再试，或改用本地 Ollama", "AI_RATE_LIMIT");
+          const wait = String(data?.error?.message || "").match(/retry after\s*(\d+)\s*s/i);
+          throw new AIError(
+            wait
+              ? `免费 AI 接口限流，约 ${wait[1]} 秒后再试，或改用本地 Ollama`
+              : "免费 AI 接口限流，请稍后再试，或改用本地 Ollama",
+            "AI_RATE_LIMIT"
+          );
         }
-        throw new AIError(`AI 接口请求失败（HTTP ${response.status}）`, "AI_HTTP");
+        // 把上游的原话带上，不然只看到「HTTP 400」根本查不出是模型名不对还是参数不对
+        const detail = String(
+          data?.error?.message || data?.error?.code || data?.message || ""
+        ).trim().slice(0, 160);
+        throw new AIError(
+          `AI 接口请求失败（HTTP ${response.status}）${detail ? "：" + detail : ""}`,
+          "AI_HTTP"
+        );
       }
       const content = extractContent(data).trim();
       if (!content) throw new AIError("AI 返回了空内容", "AI_EMPTY");
@@ -543,7 +575,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
       return skip("负责客服不可用");
     }
-    if (assignee.role !== "admin" && !assignee.ai_allowed) return skip("客服没有 AI 权限");
+    if (!["admin", "super_admin"].includes(assignee.role) && !assignee.ai_allowed) return skip("客服没有 AI 权限");
     if (!assignee.ai_enabled) return skip("客服已关闭 AI");
 
     const mode = normalizeMode(assignee.ai_mode, defaultMode);
@@ -632,6 +664,69 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     }
   }
 
+  // 手动要草稿：客服点「AI 草稿」时立刻生成一条，不受自动回复模式限制
+  const draftCooldown = new Map();
+  const DRAFT_COOLDOWN_MS = 3000;
+
+  async function draftFor(conversationId, options = {}) {
+    if (!configured()) {
+      throw new AIError("AI 还没配置，先去「管理 → AI」填接口地址和 Key", "AI_NOT_CONFIGURED");
+    }
+    const conversation = getConversationById(db, conversationId);
+    if (!conversation) throw new AIError("会话不存在", "AI_NOT_FOUND");
+
+    const last = draftCooldown.get(conversationId) || 0;
+    if (Date.now() - last < DRAFT_COOLDOWN_MS) {
+      throw new AIError("刚生成过，缓两秒再点", "AI_TOO_FAST");
+    }
+
+    const context = db.prepare(
+      `SELECT direction, sender_name, body, translated_body
+       FROM messages WHERE conversation_id = ?
+       ORDER BY created_at DESC, id DESC LIMIT ?`
+    ).all(conversationId, Math.min(Math.max(Number(maxContext) || 12, 2), 40)).reverse();
+    if (!context.length) throw new AIError("这个会话还没有消息，没东西可参考", "AI_NO_CONTEXT");
+
+    draftCooldown.set(conversationId, Date.now());
+    const requester = options.user || {};
+    const agent = {
+      id: requester.id || null,
+      display_name: requester.displayName || requester.username || "客服"
+    };
+
+    let reply;
+    try {
+      reply = await requestCompletion(buildPrompt(conversation, agent, context));
+    } catch (error) {
+      draftCooldown.delete(conversationId);
+      logger?.warn("AI 草稿生成失败", error.message);
+      throw error instanceof AIError ? error : new AIError(error.message || "AI 生成草稿失败", "AI_ERROR");
+    }
+
+    const body = reply.slice(0, Math.min(Number(config.maxMessageLength) || 4096, 2000));
+    const latest = db.prepare(
+      "SELECT id FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT 1"
+    ).get(conversationId);
+    const now = nowIso();
+    db.prepare(
+      "UPDATE ai_suggestions SET status = 'dismissed', updated_at = ? WHERE conversation_id = ? AND status = 'pending'"
+    ).run(now, conversationId);
+    const insert = db.prepare(
+      `INSERT INTO ai_suggestions
+         (conversation_id, message_id, agent_id, body, model, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(conversationId, latest?.id || null, agent.id, body, model, now, now);
+    const suggestion = toPublicAiSuggestion(
+      db.prepare("SELECT * FROM ai_suggestions WHERE id = ?").get(Number(insert.lastInsertRowid))
+    );
+    emit({
+      type: "ai.suggestion",
+      conversation: toConversationSummary(getConversationById(db, conversationId)),
+      suggestion
+    });
+    return suggestion;
+  }
+
   function close() {
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -648,6 +743,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     handleInbound,
     resumeQueued,
     processConversation,
+    draftFor,
     close,
     modes: AI_MODES
   };
@@ -655,6 +751,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
 
 module.exports = {
   AIError,
+  mergeSystemMessages,
   AI_MODES,
   DEFAULT_SYSTEM_PROMPT,
   createAIService,

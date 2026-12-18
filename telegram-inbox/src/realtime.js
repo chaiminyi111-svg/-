@@ -25,7 +25,7 @@ function createBroadcaster(logger) {
       for (const res of clients) {
         const user = res.__user;
         if (targetUserId !== null && user?.id !== targetUserId) continue;
-        if (targetUserId === null && user && user.role !== "admin") {
+        if (targetUserId === null && user && user.role !== "admin" && user.role !== "super_admin") {
           const assigneeId = event.conversation
             ? event.conversation.assigneeId
             : event.assigneeId;
@@ -51,6 +51,15 @@ function createBroadcaster(logger) {
           logger?.warn("SSE 客户端写入失败", error.message);
         }
       }
+    },
+    // 在线 = 至少有一条 SSE 长连接还开着（页面关掉/断网会随心跳清理）
+    onlineUserIds() {
+      const ids = new Set();
+      for (const res of clients) {
+        const id = Number(res.__user?.id);
+        if (id) ids.add(id);
+      }
+      return ids;
     },
     close() {
       clearInterval(heartbeat);

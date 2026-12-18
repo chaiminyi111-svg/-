@@ -2,19 +2,20 @@
 
 一个可私有化部署的多渠道客服工作台，适合小团队集中接收 Telegram / WhatsApp 消息、分配客服、跟进客户并统一回复。
 
-这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API 和 WhatsApp 个人号（Web 扫码）三个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
+这是「海外聚合客服」方向的 MVP：当前支持 Telegram、WhatsApp Cloud API、WhatsApp 个人号（Web 扫码）和 Facebook 账号（Playwright 驱动网页版 Messenger）四个渠道，后续可以按同样的渠道适配器模式扩展 Instagram、Line 等平台。
 
 ## 已实现功能
 
 - Telegram Bot 长轮询收消息，无需公网 webhook
 - WhatsApp Cloud API webhook 收消息，支持文本回复；出站消息展示已发送/已送达/已读回执
 - WhatsApp 个人号（WhatsApp Web / Baileys，实验渠道）：管理员扫码登录，收私聊文本并回复，session 保存在本地
-- 双模式收件箱：**共用收件箱（B 模式）**保留原来的多渠道共享；**个人号模式（A 模式）**让每个员工绑定自己的 WhatsApp / Telegram 个人号，一人一个账号，消息只进入本人收件箱，顶栏可随时切换两种模式
+- Facebook 账号（Playwright 驱动网页版 Messenger，实验渠道）：管理员上传一次登录状态，收私聊文本并回复；网页版没有二维码，登录在有界面的电脑上完成
+- 管理员渠道账号池：Telegram 个人号（飞机号）和 WhatsApp 个人号只允许管理员添加、扫码、退出和删除；每个渠道可挂多个账号，客户消息统一进入共用收件箱，回复自动从收到消息的账号发出
 - 消息回执：出站消息下方显示单勾（已发送）和双勾（已送达/对方已读）；Telegram Bot API 不提供已读回执，WhatsApp 支持
-- 界面风格：顶栏「外观」提供 6 套主题（夕阳橙默认、熔岩红、森林绿、夜樱粉、深海蓝、暖纸白），保存在当前浏览器
+- 界面风格：顶栏 🎨 图标提供 6 套主题（夕阳橙默认、熔岩红、森林绿、夜樱粉、深海蓝、暖纸白），保存在当前浏览器
 - 统一收件箱：私聊、群聊、未读计数、已读/未读状态、手动标记未读、消息预览、渠道标识
 - 翻译服务：自动识别客户语言，外文消息自动翻译为中文；回复时可选择「跟随客户语言」或指定其他语言。支持官方 Cloud Translation API，以及 4 个无需 Key 的备用通道：Google 网页翻译（`translate.googleapis.com` / `translate.google.com`）、Google Chrome 翻译接口、MyMemory，可在「渠道」中随时切换
-- AI 自动回复：管理员在「渠道」接入任意 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、智谱等），也可选择 Pollinations 免费接口或本地 Ollama，这两种方式无需 API Key；可设置模型、系统提示词、工作时间和默认模式；支持「只生成建议 / 自动回复 / 仅首次接待 / 非工作时间」四种模式。管理员在「团队」中按员工授权，员工可在「AI 助手」中单独开关并选择模式
+- AI 自动回复：管理员在「管理 → 账号与渠道 → 渠道配置」接入任意 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、智谱等），也可选择 Pollinations 免费接口或本地 Ollama，这两种方式无需 API Key；可设置模型、系统提示词、工作时间和默认模式；支持「只生成建议 / 自动回复 / 仅首次接待 / 非工作时间」四种模式。管理员在「管理 → 员工与分组」中按员工授权，员工可在「AI 助手」中单独开关并选择模式
 - 客服分配：管理员可分配给任意客服；支持自动分配（当前接待最少/轮询）和每人接待上限
 - 会话可见范围：管理员可查看全部；普通客服只能查看自己名下和未分配的会话，不能查看其他客服的会话
 - 会话状态：待处理、跟进中、已关闭；管理员可以删除整个客户会话及其工作台消息记录
@@ -25,7 +26,8 @@
 - 入站媒体（Telegram）：图片、文件、语音、音频、视频、贴纸展示与下载代理
 - 统计看板：最近 7/14/30 天会话、消息趋势、客服工作量、平均首响、平均解决时长、SLA 超时，支持导出 CSV
 - 团队管理：管理员创建客服、调整角色、停用/启用、重置密码
-- 渠道设置：管理员可在网页顶栏「渠道」中配置 Telegram、WhatsApp、Google 翻译和 AI 服务，保存后立即生效，无需改 `.env` 或重启
+- 渠道设置：管理员在「管理 → 账号与渠道 → 渠道配置」里配置 WhatsApp、Google 翻译和 AI 服务，保存后立即生效，无需改 `.env` 或重启
+- 上号：顶栏「上号」是唯一的加号入口，Bot / 飞机号 / WhatsApp / Facebook 都在这里添加、扫码、上传登录状态
 - 实时更新：SSE 推送新消息和会话变更，断线自动降级轮询
 - 本地账号体系：scrypt 密码哈希、HttpOnly 会话 Cookie、登录限流
 - 安全基线：CSRF 同源校验、CSP、参数化 SQL、审计日志
@@ -56,8 +58,9 @@ telegram-inbox/
 │   ├── telegram.js        # Telegram Bot 长轮询、收发消息、媒体
 │   ├── whatsapp.js        # WhatsApp Cloud API webhook、文本收发
 │   ├── whatsapp-web.js    # WhatsApp 个人号（Baileys）扫码、私聊收发
+│   ├── facebook.js        # Facebook 账号（Playwright）轮询 Messenger 私聊收发
 │   ├── telegram-user.js   # Telegram 个人号（MTProto）扫码、私聊收发
-│   ├── accounts.js        # 多员工个人号账号绑定、登录与消息路由
+│   ├── accounts.js        # 管理员渠道账号池、登录与消息路由
 │   ├── translate.js       # Google Cloud Translation 识别与翻译
 │   ├── ai.js              # OpenAI 兼容 AI 自动回复、建议与模式
 │   ├── assignment.js      # 新会话自动分配
@@ -68,7 +71,7 @@ telegram-inbox/
 ├── public/                # 中文工作台前端
 ├── deploy/                # 阿里云/Ubuntu 一键部署、Nginx、systemd、备份
 ├── test/app.test.js       # 使用 mock Telegram / WhatsApp 的端到端 API 测试
-├── test/accounts.test.js  # 个人号账号、模式过滤与发送路由测试
+├── test/accounts.test.js  # 渠道账号池、共享收件箱与发送路由测试
 ├── Dockerfile
 ├── docker-compose.yml
 └── .env.example
@@ -103,7 +106,7 @@ WHATSAPP_APP_SECRET=...
 npm start
 ```
 
-打开 `http://localhost:3000/app`，用 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 登录。根路径 `http://localhost:3000/` 是给客户的 Snapchat 引流页。
+打开 `http://localhost:3000/app`，用 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 登录。根路径 `http://localhost:3000/` 是给客户的引流页。
 
 如果首次启动没有设置 `ADMIN_PASSWORD`，服务会生成一个随机密码并打印在启动日志里。登录后请立即在「修改密码」里改掉。
 
@@ -119,7 +122,7 @@ docker compose exec telegram-inbox node scripts/reset-password.js admin '新的�
 
 1. 在 Meta for Developers 创建 Business 应用，添加 WhatsApp 产品。
 2. 在 WhatsApp → API Setup 里拿到 **Phone number ID** 和访问 Token。
-3. 用管理员账号登录工作台，点击顶栏「渠道」，在 WhatsApp 区域填写访问 Token、Phone Number ID、Verify Token 和 App Secret。保存前会调用 Graph API 校验 Token 和 Phone Number ID，成功后立即生效，无需重启。
+3. 用管理员账号登录工作台，打开「管理 → 账号与渠道 → 渠道配置」，在 WhatsApp 区域填写访问 Token、Phone Number ID、Verify Token 和 App Secret。保存前会调用 Graph API 校验 Token 和 Phone Number ID，成功后立即生效，无需重启。
 4. 把服务暴露到公网 HTTPS，然后在 Meta 后台配置 Webhook：
    - Callback URL：`https://你的域名/webhook/whatsapp`（页面里会显示完整地址）
    - Verify token：与页面里填写的 Verify Token 一致
@@ -161,10 +164,10 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
    WHATSAPP_WEB_SESSION_PATH=
    ```
 
-2. 用管理员账号登录，打开顶栏「渠道」，在「WhatsApp 个人号（Web 扫码）」区域点击「生成登录二维码」。
+2. 用管理员账号登录，点顶栏「上号」，账号类型选「WhatsApp 个人号（WS）」，填写账号名称后点「添加账号」，再点账号上的「扫码登录」。
 3. 手机 WhatsApp → 设置 → 已关联的设备 → 关联设备，扫描页面上的二维码。
-4. 连接成功后，客户发来的私聊文本会进入统一收件箱；在会话里回复即可通过个人号发出。
-5. 需要更换账号时点击「退出登录」，会清除本地 session 并要求重新扫码。
+4. 连接成功后，客户发来的私聊文本会进入统一收件箱，并记录来源账号；在会话里回复即可通过该账号发出。
+5. 同一渠道可以继续添加多个账号；每个账号都可以单独扫码登录、重连、退出或删除。
 
 注意：
 
@@ -174,12 +177,92 @@ WhatsApp 个人号通过 Baileys 连接 WhatsApp Web，不需要 Meta 应用和�
 - 连接断开后会自动重连；登录失效（被手机端退出）需要重新扫码。
 - 当前未实现消息历史同步，只接收服务在线期间的新消息。
 
-## 双模式：共用收件箱（B 模式）与个人号模式（A 模式）
+## 配置 Facebook 账号（实验）
 
-两种模式并存，顶栏的「共用收件箱 / 个人号模式」开关可以随时切换，原有功能不受影响。
+Facebook 走的是同一套思路：Playwright 驱动 Messenger 网页版（`facebook.com/messages`），按间隔轮询会话列表、抓取私聊文本，回复时在输入框里输入并回车。登录状态同样是 `storage-state.json`，由管理员上传。
 
-- **共用收件箱（B 模式）**：Telegram Bot、WhatsApp Cloud API 和旧的 WhatsApp 个人号仍然进入同一个共享收件箱，由管理员分配给客服。
-- **个人号模式（A 模式）**：每个员工在「我的个人号」中绑定自己的 WhatsApp / Telegram 个人号。一个员工在每个渠道只能绑定一个账号；客户消息只进入该员工自己的收件箱，管理员可以在个人号模式中查看全部员工的个人号会话。
+> 非官方接入方式，存在封号风险；Facebook 对自动化更敏感，建议先用测试号，并且只在同一台常用 IP 上登录。
+
+1. 服务器复用系统 Chrome：
+
+   ```bash
+   npm i --no-save playwright
+   apt-get install -y chromium        # 已经装过就不用重复
+   ```
+
+2. `.env` 里打开开关：
+
+   ```dotenv
+   FACEBOOK_ENABLED=true
+   FACEBOOK_BROWSER_EXECUTABLE=/usr/bin/google-chrome
+   FACEBOOK_SELECTORS=
+   FACEBOOK_POLL_MS=8000
+   ```
+
+3. 在**有图形界面的电脑**上登录一次，生成登录状态：
+
+   ```bash
+   npm i --no-save playwright && npx playwright install chromium
+   node scripts/facebook-login.js        # 浏览器里登录完回车，生成 facebook-storage-state.json
+   ```
+
+4. 回到台子：顶栏「上号」→ 账号类型选「Facebook 账号」→ 添加后在该账号上点「上传登录状态」，选第 3 步生成的文件。
+
+注意：
+
+- 登录状态文件等同于账号凭证，权限 `600`；不要提交到 Git、不要外发。
+- 只处理**私聊文本**；群聊、附件、表情包暂不支持。
+- 网页版拿不到远端消息 ID，去重靠「会话 + 方向 + 内容 + 出现次数」；会话里同一条内容重复出现会分别入库，这是预期行为。
+- 页面改版导致抓不到消息时，优先调整 `FACEBOOK_SELECTORS`（例如 `conversationItem`、`messageRow`、`composer`），不需要改代码。
+- 每个账号会常驻一个无头 Chrome，2 核 / 1G 内存的机器建议最多挂 1～2 个，再多要加内存。
+
+### 内存不够时：远端浏览器（CDP）模式
+
+服务器内存 < 2G 时不要在服务器上起 Chrome，让浏览器跑在你自己电脑上，服务器只通过 CDP 连过去：
+
+```dotenv
+FACEBOOK_ENABLED=true
+FACEBOOK_CDP_URL=http://127.0.0.1:9222
+```
+
+你电脑上带调试端口起 Chrome（必须带 `--user-data-dir`，否则端口不生效）：
+
+```bat
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\fb-cdp --window-size=1000,700
+```
+
+再把端口反向隧道到服务器：`ssh -N -R 127.0.0.1:9222:127.0.0.1:9222 admin@<服务器IP>`。
+
+> 绝不要把 9222 暴露到公网：拿到 CDP 端口就等于拿到那台机器上 Chrome 的完全控制权。
+> CDP 模式下服务只关自己建的浏览器上下文，不会去关你电脑上的 Chrome。
+
+## 界面结构（管理员的入口都在这两处）
+
+顶栏只留两个管理入口，其余都收进「管理」里，避免按钮堆一排：
+
+| 入口 | 放什么 |
+| --- | --- |
+| **上号**（顶栏，橙色边框） | 唯一的加号入口：Telegram Bot（粘 Token，可批量）、飞机号、WhatsApp 个人号、Facebook；添加后可扫码或上传登录状态，也能改归属分组、删除账号 |
+| **管理**（顶栏） | 左侧七项：运行概览 / 账号与渠道 / 员工与分组 / 会话调配 / 数据与备份 / 操作记录 / 安全设置 |
+| 🎨 🔔 🔑（顶栏图标） | 界面风格、提示音、修改密码 |
+
+- **账号与渠道**：只看状态和客户，不再放添加表单；右上角「去上号」「渠道配置」两个按钮跳到对应位置。
+- **渠道配置**：WhatsApp Cloud API、翻译、AI、客户页跳转等密钥都在这。
+- **员工与分组**：新建账号、重置密码、停用，以及「团队管理」「分组与管理员」两个子入口。
+- **会话调配**：跨组批量改负责人；单个会话在聊天窗口右上角改即可。
+- **左侧会话列表**：管理员看到的组标题（一号组、未分组…）可以点击折叠 / 展开，状态记在浏览器里；折叠时标题上显示「N · M 未读」。
+
+## 管理员渠道账号池（多个 Bot / 飞机号 / WhatsApp 号）
+
+Telegram Bot、Telegram 个人号、WhatsApp 个人号、Facebook 账号统一由管理员维护，普通员工不能添加、扫码、上传登录状态、退出或删除账号。
+
+- 管理员在顶栏「上号」里挂载多个账号；每个渠道不再限制只能有一个账号，Telegram Bot 可以挂多个不同 Token（也支持批量粘贴）。
+- 客户发给哪个账号，会话就记录来源账号；所有消息进入同一个共用收件箱。
+- 员工在会话里回复时，系统自动从收到该消息的账号发出，不需要手动选择账号。
+- 管理员在「管理 → 账号与渠道」里可以直观看到每个账号的客户会话数，并直接把会话分配给某个客服。
+- 普通员工只能看到分配给自己的会话，看不到账号登录入口，也不能管理渠道账号。
+- 旧版本中员工绑定的个人号会在启动时自动迁移到管理员名下，会话和 session 目录保持不变。
+- 旧版本 `.env` 或网页里配置的单个 Telegram Bot 会在首次启动时自动迁移到渠道账号池；原 `TELEGRAM_BOT_TOKEN` 入口会停用，之后统一在顶栏「上号」里维护。
 
 启用方式：
 
@@ -199,26 +282,28 @@ TELEGRAM_USER_API_HASH=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 使用步骤：
 
-1. 员工登录后切换到「个人号模式」，点击「我的个人号」。
-2. WhatsApp：点击「绑定并扫码」，用手机 WhatsApp 扫描二维码。
-3. Telegram：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后在页面点击「绑定并扫码」；如果账号开启了两步验证，页面会要求输入密码。
-4. 绑定成功后客户消息会出现在「个人号模式」；在会话里回复即可通过该员工的个人号发出。
+1. 管理员登录后点顶栏「上号」。
+2. Telegram Bot：选择「Telegram Bot（多机器人）」，填写账号名称和 BotFather 返回的 Token，点击「添加账号」。系统会先调用 `getMe` 验证，成功后立即启动长轮询。
+3. WhatsApp：选择「WhatsApp 个人号」，填写账号名称后点击「添加并扫码」，用手机 WhatsApp 扫描二维码。
+4. Telegram 个人号：先到 https://my.telegram.org 创建应用并配置 `TELEGRAM_USER_API_ID` / `TELEGRAM_USER_API_HASH`，然后添加账号并扫码；如果账号开启了两步验证，页面会要求输入密码。
+5. 需要挂更多账号时重复以上步骤；每个账号都可单独重连、退出或删除。多个 Bot 的客户会话互相隔离，回复自动从对应 Bot 发出。
+6. 客户消息进入共用收件箱后，管理员可在「管理 → 账号与渠道」里按账号查看会话并直接分配给客服。
 
 注意：
 
-- 个人号 session 保存在 `ACCOUNTS_DIR/<渠道>/<员工>-<随机ID>`，等同于登录凭证；目录权限为 `700`、文件为 `600`，不要提交到 Git 或打包分享。
-- 管理员可以在会话顶部「删除会话」删除任意会话，包括个人号会话；删除只会移除工作台里的会话和消息，不会删除客户手机上的聊天记录。删除个人号账号前仍建议先处理或删除相关会话。
+- 渠道账号 session 保存在 `ACCOUNTS_DIR/<渠道>/<管理员>-<随机ID>`，等同于登录凭证；目录权限为 `700`、文件为 `600`，不要提交到 Git 或打包分享。
+- 管理员可以在会话顶部「删除会话」删除任意会话，删除只会移除工作台里的会话和消息，不会删除客户手机上的聊天记录。删除渠道账号前仍建议先处理或删除相关会话。
 - Telegram 个人号使用 MTProto，首次登录需要在服务器上能访问 Telegram；二维码和两步验证密码只通过当前登录会话返回。
 
 ## 配置 Telegram Bot
 
 1. 在 Telegram 搜索 `@BotFather`。
-2. 发送 `/newbot`，按提示创建机器人。
+2. 发送 `/newbot`，按提示创建机器人。需要多个 Bot 时重复这一步，每个 Bot 有独立 Token。
 3. 复制 BotFather 返回的 Token。不要把 Token 发到聊天、Issue 或提交到 Git。
-4. 用管理员账号登录工作台，点击顶栏「渠道」，粘贴 Token 后点击「保存并连接」。服务会先调用 Telegram `getMe` 验证，成功后立即开始接收消息，无需重启。
-5. 用客户账号给机器人发送 `/start`，然后发一条消息；工作台就会出现会话。
+4. 用管理员账号登录工作台，点顶栏「上号」，账号类型选「Telegram Bot」，填写名称和 Token 后点「添加账号」。服务会先调用 Telegram `getMe` 验证，成功后立即开始接收消息，无需重启。
+5. 用客户账号给对应机器人发送 `/start`，然后发一条消息；工作台就会出现该 Bot 的会话，并标记来源账号。
 
-也可以继续用 `.env` 的 `TELEGRAM_BOT_TOKEN` 配置。网页中保存的 Token 存在 SQLite 数据库里，并会覆盖环境变量；页面不会回显 Token，数据库文件权限为 `600`。需要停用时点击「清除 Token」。
+Token 存在 SQLite 的渠道账号记录里，页面不会回显。旧版本的 `.env` `TELEGRAM_BOT_TOKEN` 或「渠道」页单 Bot 配置会在首次启动时迁移为一个渠道账号，之后请统一在顶栏「上号」里添加、重连或删除。
 
 命令行验证（可选）：
 
@@ -246,8 +331,8 @@ TELEGRAM_DELETE_WEBHOOK=true
 
 ## 配置 AI 自动回复
 
-1. 管理员打开顶栏「渠道」，滚动到「AI 自动回复」，选择服务商预设或填写任意 OpenAI 兼容接口地址、API Key 和模型，保存后点「测试连接」。没有 API Key 时可选「Pollinations 免费接口（无需 Key）」或「本地 Ollama（无需 Key）」。
-2. 打开「团队」，在员工行勾选「允许 AI」，给需要使用的客服授权。
+1. 管理员打开「管理 → 账号与渠道 → 渠道配置」，滚动到「AI 自动回复」，选择服务商预设或填写任意 OpenAI 兼容接口地址、API Key 和模型，保存后点「测试连接」。没有 API Key 时可选「Pollinations 免费接口（无需 Key）」或「本地 Ollama（无需 Key）」。
+2. 打开「管理 → 员工与分组」，在员工行勾选「允许 AI」，给需要使用的客服授权。
 3. 员工登录后点顶栏「AI 助手」，打开自己的 AI 开关并选择回复模式。
 
 模式说明：
@@ -328,9 +413,29 @@ TRUST_PROXY=true
 - 私有化：把同一套 Docker Compose 放到内网服务器，按需开放给团队 VPN/内网。
 - 如果不用反向代理、直接通过 HTTP 访问，`COOKIE_SECURE=false`，但生产环境不建议这样做。
 
-## Snapchat 引流落地页
+## Windows 客户端
 
-如果客户主要在 Snapchat，但 Snapchat 没有开放私信 API，可以把 Snapchat 当作引流入口：
+仓库里的 `desktop/` 是一个 Electron 壳，打开的就是线上的 `/app` 工作台，本身不存数据。
+下载页 `/download` 的版本号和安装包都来自 `public/downloads/latest.json`。
+
+发版步骤（版本号只改一处）：
+
+```bash
+# 1. 改版本号：desktop/package.json 的 version
+# 2. 打包，产出 public/downloads/ailis-agent-win-x64-<版本>.zip 和 latest.json
+./desktop/build-win.sh
+# 3. 把 zip 和 latest.json 传到服务器的 public/downloads/
+#    （部署 tar 默认排除 public/downloads，安装包要单独传）
+```
+
+- `build-win.sh` 会同时刷新 `public/download.html` 里的静态兜底版本号，避免写死后过期。
+- 老客户端启动后会读 `latest.json`，版本比自己的新就下载、校验 sha256、退出后替换文件。
+- 旧版本的 zip 建议在服务器上留一份，回滚时把 `latest.json` 指回去即可。
+- 客户端快捷键：F5 / Ctrl+R 刷新界面，Ctrl+Shift+R 清缓存并刷新。
+
+## 引流落地页
+
+如果客户主要在 Snapchat / Instagram 这类没有开放私信 API 的平台，可以把它们当作引流入口，把人导到 WhatsApp 或 Telegram 上聊：
 
 1. 用管理员登录工作台，打开「渠道 → 客户页跳转」，填写 WhatsApp 号码和 Telegram 用户名。保存后立即生效，不需要重启。
    - 也可以先在 `.env` 配置默认值，再在「渠道」页面覆盖：
@@ -338,7 +443,7 @@ TRUST_PROXY=true
      SUPPORT_WHATSAPP_NUMBER=8613800138000
      SUPPORT_TELEGRAM_BOT=your_support_bot
      ```
-2. 把下面的链接放到 Snapchat 主页、Story 链接或广告落地页：
+2. 把下面的链接放到主页简介、Story 链接或广告落地页：
    - 客户页：`https://你的域名/`
    - 让客户选择渠道：`https://你的域名/go`
    - 直接跳 WhatsApp：`https://你的域名/?to=whatsapp`
@@ -366,10 +471,10 @@ TRUST_PROXY=true
 | `WHATSAPP_VERIFY_TOKEN` | 空 | Meta Webhook 校验串；也可在「渠道」页面保存 |
 | `WHATSAPP_APP_SECRET` | 空 | Meta 应用密钥，用于 Webhook 验签；也可在「渠道」页面保存 |
 | `WHATSAPP_API_BASE` | `https://graph.facebook.com/v20.0` | Meta Graph API 地址 |
-| `WHATSAPP_WEB_ENABLED` | `false` | 是否启用 WhatsApp 个人号（实验渠道） |
+| `WHATSAPP_WEB_ENABLED` | `false` | 是否启用 WhatsApp 个人号（实验渠道，仅管理员可挂载） |
 | `WHATSAPP_WEB_SESSION_PATH` | `$DATA_DIR/whatsapp-web` | WhatsApp 个人号 session 目录，等同于登录凭证 |
-| `PERSONAL_ACCOUNTS_ENABLED` | `true` | 是否启用个人号模式（A 模式） |
-| `ACCOUNTS_DIR` | `$DATA_DIR/accounts` | 多员工个人号 session 根目录，每个账号使用独立子目录 |
+| `PERSONAL_ACCOUNTS_ENABLED` | `true` | 是否启用管理员渠道账号池 |
+| `ACCOUNTS_DIR` | `$DATA_DIR/accounts` | 渠道账号 session 根目录，每个账号使用独立子目录 |
 | `TELEGRAM_USER_ENABLED` | `false` | 是否启用 Telegram 个人号（MTProto 扫码） |
 | `TELEGRAM_USER_API_ID` | 空 | 在 my.telegram.org 创建应用后获得的 api_id |
 | `TELEGRAM_USER_API_HASH` | 空 | 对应的 api_hash |
@@ -396,7 +501,7 @@ TRUST_PROXY=true
 | `AI_TIMEOUT_MS` | `30000` | AI 接口请求超时毫秒数 |
 | `AI_PUBLIC_MIN_INTERVAL_MS` | `45000` | Pollinations 免费接口的最小请求间隔；本地 Ollama 不需要 |
 | `AI_MAX_CONTEXT` | `12` | 发送给 AI 的最近消息条数 |
-| `AUTO_ASSIGN` | `false` | 是否自动分配新会话；也可在「团队」页面开启 |
+| `AUTO_ASSIGN` | `false` | 是否自动分配新会话；也可在「管理 → 员工与分组」里开启 |
 | `AUTO_ASSIGN_STRATEGY` | `least_active` | `least_active`（当前接待最少）/ `round_robin`（轮询） |
 | `AGENT_MAX_ACTIVE` | `0` | 每位客服同时接待上限，0 表示不限制 |
 | `SLA_FIRST_RESPONSE_MINUTES` | `15` | 首次响应 SLA 分钟数，用于统计超时 |
@@ -457,7 +562,7 @@ sqlite3 data/inbox.db ".backup 'data/inbox-backup.db'"
 - WhatsApp 个人号（实验）只处理私聊文本；群聊/状态广播会被忽略，非官方接入有封号风险，且不保证长期可用。
 - 出站附件上限 20MB；Telegram Bot API 下载文件通常也限制在 20MB 内。
 - 统计看板是基础版，暂未计算平均首响、满意度等指标。
-- Snapchat 没有公开的双向客服消息 API（Marketing API 主要面向广告，Snap Kit 面向登录/分享），因此暂不能像 Telegram/WhatsApp 一样直接接入；如果你指的是其他平台，请确认名称。
+- Snapchat 已于 2026-12 整体下线（没有公开的双向客服消息 API，非官方网页自动化在生产机上跑不动），现在只作为引流入口；Facebook 走 Playwright 网页版 Messenger，属于实验渠道。
 - SQLite 适合单实例小团队；多实例部署需要换 PostgreSQL 并处理 SSE 广播。
 - 没有多租户计费；当前是单团队工作台。
 

@@ -1,0 +1,18 @@
+{
+  "name": "ailis-agent-desktop",
+  "version": "1.5.1",
+  "private": true,
+  "description": "ailis Windows 桌面客户端",
+  "main": "main.js",
+  "author": "ailis",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "pack:win": "electron-packager . \"ailis\" --platform=win32 --arch=x64 --out=dist --overwrite --asar --icon=assets/icon.ico --ignore=\"^/(dist|node_modules|build-win\\.sh|README\\.txt|\\.gitignore)$\" --ignore=\"\\.test\\.js$\" --win32metadata.CompanyName=ailis --win32metadata.ProductName=\"ailis\" --win32metadata.FileDescription=\"ailis\""
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.5.0"
+  }
+}

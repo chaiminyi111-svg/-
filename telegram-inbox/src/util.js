@@ -100,6 +100,10 @@ function createLogger(level = "info") {
   };
 }
 
+function isAdminRole(role) {
+  return role === "admin" || role === "super_admin";
+}
+
 function toPublicUser(row) {
   if (!row) return null;
   return {
@@ -107,6 +111,8 @@ function toPublicUser(row) {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    groupId: row.group_id || null,
+    groupName: row.group_name || "",
     active: Boolean(row.active),
     aiAllowed: Boolean(row.ai_allowed),
     aiEnabled: Boolean(row.ai_enabled),
@@ -161,6 +167,11 @@ function toConversationSummary(row) {
     accountName: row.account_display_name || "",
     accountOwnerId: row.account_owner_id || null,
     accountOwnerName: row.account_owner_name || "",
+    groupId: row.group_id || null,
+    groupName: row.group_name || "",
+    groupLeaderId: row.group_leader_id || null,
+    groupLeaderName: row.group_leader_name || "",
+    groupLeaderUsername: row.group_leader_username || "",
     chatType: row.chat_type,
     title: row.title,
     username: row.username || "",
@@ -178,6 +189,8 @@ function toConversationSummary(row) {
     unreadCount: Number(row.unread_count || 0),
     tags: parseTags(row.tags_json),
     notes: row.notes || "",
+    followUpAt: row.follow_up_at || null,
+    followUpNote: row.follow_up_note || "",
     assigneeAiAllowed: Boolean(row.assignee_ai_allowed),
     assigneeAiEnabled: Boolean(row.assignee_ai_enabled),
     assigneeAiMode: row.assignee_ai_mode || "auto",
@@ -207,6 +220,16 @@ function toCannedReply(row) {
     id: row.id,
     title: row.title,
     content: row.content,
+    category: row.category || "",
+    assetId: row.asset_id || null,
+    asset: row.asset_id
+      ? {
+        id: row.asset_id,
+        name: row.asset_name || "",
+        mime: row.asset_mime || "",
+        url: `/api/assets/${row.asset_id}/file`
+      }
+      : null,
     createdBy: row.created_by,
     createdByName: row.created_by_name || "",
     createdAt: row.created_at,
@@ -215,6 +238,7 @@ function toCannedReply(row) {
 }
 
 module.exports = {
+  isAdminRole,
   nowIso,
   randomToken,
   sha256,

@@ -181,7 +181,8 @@ test("admin console, audit, backup and security APIs", async t => {
     assert.equal(team.data.stats.duplicates.length, 0);
 
     const users = await apiRequest(base, "/api/users", { cookie: agentCookie });
-    assert.equal(users.response.status, 403);
+    assert.equal(users.response.status, 200, "组长级能看本组成员名单，派单要用");
+    assert.deepEqual(users.data.users.map(item => item.id), [agentId], "没有分组时只看得到自己");
 
     const adminStats = await apiRequest(base, "/api/stats?days=1", { cookie: adminCookie });
     assert.equal(adminStats.data.stats.agents.length, 2);
@@ -395,5 +396,47 @@ test("admin console, audit, backup and security APIs", async t => {
     ]) {
       assert.ok(actions.has(action), `missing audit action ${action}`);
     }
+  });
+
+  await t.test("超管可以随时插话，其他客服仍然只能回自己的会话", async () => {
+    // 超管兜底：会话分配给别人也能直接回，不用先改分配
+    const assignedToOther = await apiRequest(base, `/api/conversations/${firstConversation}/messages`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: { text: "超管插话" }
+    });
+    assert.notEqual(assignedToOther.response.status, 403, JSON.stringify(assignedToOther.data));
+
+    const media = await fetch(`${base}/api/conversations/${firstConversation}/media`, {
+      method: "POST",
+      headers: { cookie: adminCookie, "content-type": "application/octet-stream", "x-file-name": "note.txt" },
+      body: Buffer.from("x")
+    });
+    assert.notEqual(media.status, 403, "超管发附件同样放行");
+
+    const freeId = Number(insertConversation.run(
+      "admin-free-1", "未分配客户", "free_customer", null, now, now, now, now
+    ).lastInsertRowid);
+    const unassigned = await apiRequest(base, `/api/conversations/${freeId}/messages`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: { text: "先回一句" }
+    });
+    assert.notEqual(unassigned.response.status, 403, JSON.stringify(unassigned.data));
+
+    // 换一个客服来抢这条已分配的会话：连会话都看不到
+    const otherAgent = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "agent2", displayName: "客服二", password: "agent-pass-2", role: "agent" }
+    });
+    assert.equal(otherAgent.response.status, 201, JSON.stringify(otherAgent.data));
+    const otherCookie = (await login(base, "agent2", "agent-pass-2")).cookie;
+    const blocked = await apiRequest(base, `/api/conversations/${firstConversation}/messages`, {
+      method: "POST",
+      cookie: otherCookie,
+      body: { text: "抢一句" }
+    });
+    assert.equal(blocked.response.status, 404, JSON.stringify(blocked.data));
   });
 });

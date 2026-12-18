@@ -5,22 +5,61 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#ff8a3d">
-  <title>聚合客服台 · 统一收件箱</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ailis">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="ailis：按客户要求打造所有主流与非主流聊天工具的统一工作台，解决 IP 与地域问题，私有化部署、安全防泄露，账号、派单、统计集成化管理。">
+  <title>ailis · 统一收件箱</title>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/screen.css">
 </head>
 <body>
   <section id="loginView" class="login-view">
-    <div class="login-card">
+    <div class="landing">
+      <div class="landing-hero">
+        <div class="landing-brand">
+          <div class="brand-mark">a</div>
+          <div>
+            <strong>ailis</strong>
+            <span>多平台聊天 · 一体化工作台</span>
+          </div>
+        </div>
+        <h1>按你的要求，专业打造<br><em>所有主流与非主流</em>聊天工具</h1>
+        <p class="landing-lede">
+          Telegram、WhatsApp、Facebook，到 Line、Zalo、KakaoTalk、Signal、Discord——主流与非主流都能接进同一个工作台。
+          IP 与地域问题一并解决，账号、消息、客服、统计集中管理。
+        </p>
+        <ul class="landing-points">
+          <li><b>全平台接入</b><span>主流与非主流聊天工具都能接，字段、话术、流程按你的业务定制。</span></li>
+          <li><b>IP 与地域</b><span>每个号独立线路与落地地区，解决登录地不符、验证失败、频繁掉线。</span></li>
+          <li><b>安全防泄露</b><span>私有化部署，消息与客户资料只存在你自己的服务器，员工离职带不走客户。</span></li>
+          <li><b>集成化管理</b><span>账号池、分组、派单、翻译、SLA 与数据大屏，一个后台全部管完。</span></li>
+          <li><b>健康工作</b><span>接单上限、轮班分组、超时提醒，把节奏定在团队扛得住的范围内。</span></li>
+        </ul>
+        <div class="landing-cta">
+          <a class="primary landing-btn" href="/download">下载 Windows 客户端</a>
+          <button id="landingContactBtn" class="ghost landing-btn" type="button" hidden>咨询定制</button>
+          <a class="ghost landing-btn" href="/go" target="_blank" rel="noopener">客户接待页</a>
+        </div>
+        <p class="landing-trust">私有化部署 · 数据保存在你的服务器 · 支持按客户需求定制</p>
+      </div>
+
+      <div class="login-card">
       <div class="login-brand">
-        <div class="brand-mark">CS</div>
+        <div class="brand-mark">a</div>
         <div>
-          <strong>聚合客服台</strong>
-          <span>Telegram · WhatsApp · 个人号</span>
+          <strong>ailis</strong>
+          <span>客服工作台登录</span>
         </div>
       </div>
-      <h1>登录客服工作台</h1>
-      <p class="login-desc">集中接收 Telegram、WhatsApp 和个人号消息，分配客服、跟进客户、统一回复。</p>
+      <h1>登录工作台</h1>
+      <p class="login-desc">Telegram、WhatsApp、Facebook 等平台消息集中在一个收件箱，管理员统一挂载账号池，分配客服、跟进客户、统一回复。</p>
       <form id="loginForm" class="login-form">
         <label>
           用户名
@@ -36,38 +75,97 @@
         </label>
         <button id="loginButton" class="primary" type="submit">登录</button>
         <div id="loginError" class="form-error" hidden></div>
+        <div class="login-invite-row">
+          <span>第一次来、手里有邀请码？</span>
+          <button id="registerToggleBtn" class="ghost login-invite-btn" type="button">用邀请码开通管理员账号</button>
+        </div>
       </form>
-      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      <form id="registerForm" class="login-form" hidden>
+        <p class="login-desc">首次使用管理员邀请码开通账号：输入超级管理员发给你的邀请码，自己设置用户名和密码。邀请码只能用一次。</p>
+        <label>
+          邀请码
+          <input id="registerCode" name="code" autocomplete="one-time-code" maxlength="16" placeholder="8 位邀请码" required>
+        </label>
+        <label>
+          用户名
+          <input id="registerUsername" name="username" autocomplete="username" placeholder="3-32 位字母或数字" required>
+        </label>
+        <label>
+          显示名称
+          <input id="registerDisplayName" name="displayName" maxlength="40" placeholder="例如：华东一组管理员">
+        </label>
+        <label>
+          密码
+          <input id="registerPassword" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required>
+        </label>
+        <button id="registerButton" class="primary" type="submit">创建管理员账号</button>
+        <div id="registerError" class="form-error" hidden></div>
+        <button id="registerBackBtn" class="link-button" type="button">返回登录</button>
+      </form>
+      <details class="help-panel login-help">
+        <summary>第一次用？查看登录与角色说明</summary>
+        <div class="help-body">
+          <h4>谁能登录、登录后看到什么</h4>
+          <ul>
+            <li><b>管理员</b>：本组的客服与统计员、本组账号池（飞机号 / WhatsApp）、本组分配规则与本组统计。</li>
+            <li><b>客服</b>：收件箱，接待分配到自己名下的客户。</li>
+            <li><b>统计员</b>：只读数据看板，只看本组数字，看不到客户会话与账号。</li>
+          </ul>
+          <h4>开通与登录</h4>
+          <ul>
+            <li>管理员账号由超级管理员发一次性邀请码，点下方「用邀请码开通管理员账号」自己设置用户名和密码。</li>
+            <li>客服、统计员账号由超级管理员或管理员在「团队」里创建。</li>
+            <li>开启了两步验证（TOTP）的账号，登录时会多一个 6 位验证码输入框。</li>
+            <li>改自己的密码：管理员点顶栏「团队」右上角的「修改密码」；客服点顶栏的钥匙图标。忘记了就找超级管理员重置。</li>
+            <li>登录提示「本组服务已到期」：说明所在分组的套餐到期了，联系超级管理员续期即可，数据不会丢。</li>
+          </ul>
+          <h4>常见问题</h4>
+          <ul>
+            <li>登录后界面还是旧的、按钮不见了：按 <code>Ctrl + Shift + R</code> 强制刷新一次。</li>
+            <li>提示用户名或密码错误：确认没有被停用，停用后需要管理员重新启用。</li>
+            <li>验证码收不到：登录验证码由 Telegram 应用内下发，不通过短信。</li>
+          </ul>
+          <p class="help-note">生产地址建议收藏，客户接待页是 <code>/go</code>，Windows 客服端在 <code>/download</code>。</p>
+        </div>
+      </details>
+      <p class="login-foot">私有化部署 · 数据保存在你的服务器 · <a class="link-button" href="/go" target="_blank" rel="noopener">客户接待页</a> · <a class="link-button" href="/download">下载 Windows 客户端</a> · <button id="loginContactBtn" class="link-button" type="button" hidden>租用 / 定制</button> · <button id="loginThemeBtn" class="link-button" type="button">切换外观</button></p>
+      </div>
     </div>
   </section>
 
   <section id="inboxView" class="inbox-view" hidden>
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark small">CS</div>
+        <div class="brand-mark small">a</div>
         <div class="brand-text">
-          <strong>聚合客服台</strong>
-          <span>Telegram · WhatsApp · 个人号</span>
+          <strong>ailis</strong>
+          <span>多平台聊天 · 账号池</span>
         </div>
       </div>
       <div class="topbar-right">
-        <div id="modeSwitch" class="mode-switch" role="tablist" aria-label="工作模式">
-          <button class="mode-tab active" type="button" data-mode="shared">共用收件箱</button>
-          <button class="mode-tab" type="button" data-mode="personal">个人号模式</button>
-        </div>
         <span id="connectionStatus" class="connection"><i></i><span>连接中</span></span>
         <span id="currentUser" class="current-user"></span>
-        <button id="personalAccountsBtn" class="ghost" type="button" hidden>个人号</button>
-        <button id="appearanceBtn" class="ghost" type="button" title="切换界面风格">外观</button>
+        <button id="appearanceBtn" class="ghost topbar-pref" type="button" title="切换界面风格与提示音">
+          <span class="topbar-pref-icon" aria-hidden="true">🎨</span><span>外观</span>
+        </button>
+        <button id="passwordBtn" class="icon-ghost" type="button" title="修改密码" aria-label="修改密码" hidden>🔑</button>
+        <span class="topbar-divider" aria-hidden="true"></span>
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
-        <button id="channelsBtn" class="ghost" type="button" hidden>渠道</button>
-        <button id="teamBtn" class="ghost" type="button" hidden>团队</button>
-        <button id="adminBtn" class="ghost" type="button" hidden>管理</button>
-        <button id="passwordBtn" class="ghost" type="button">修改密码</button>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
+        <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Facebook 账号">上号</button>
+        <button id="teamBtn" class="ghost" type="button" hidden title="本组客服与接待规则">团队</button>
+        <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
       </div>
     </header>
+
+    <div id="alertBanner" class="alert-banner" hidden>
+      <span class="alert-banner-icon" aria-hidden="true">⚠️</span>
+      <div id="alertBannerText" class="alert-banner-text"></div>
+      <button id="alertBannerClose" class="alert-banner-close" type="button" title="暂时收起（问题仍在时会再次提示）">✕</button>
+    </div>
 
     <div class="shell">
       <aside class="sidebar">
@@ -89,26 +187,66 @@
           <button class="scope-tab active" type="button" data-scope="all">全部 <span id="countAll">0</span></button>
         </div>
 
-        <div class="status-tabs" role="tablist" aria-label="会话状态">
-          <button class="status-tab active" type="button" data-status="open">待处理</button>
-          <button class="status-tab" type="button" data-status="pending">跟进中</button>
-          <button class="status-tab" type="button" data-status="closed">已关闭</button>
-          <button class="status-tab" type="button" data-status="all">全部</button>
+        <div class="quick-filters" role="group" aria-label="快速筛选">
+          <button class="quick-filter active" type="button" data-filter="all">全部</button>
+          <button class="quick-filter" type="button" data-filter="unread">未读 <span id="filterUnread">0</span></button>
+          <button class="quick-filter" type="button" data-filter="pending">待处理 <span id="filterPending">0</span></button>
+          <button class="quick-filter" type="button" data-filter="timeout">超时 <span id="filterTimeout">0</span></button>
+          <button class="quick-filter" type="button" data-filter="followup">待跟进 <span id="filterFollowUp">0</span></button>
         </div>
 
-        <section class="sidebar-stats" id="sidebarStats" aria-label="今日客服统计">
+        <div id="bulkAssignBar" class="bulk-assign-bar" hidden>
+          <button id="bulkAssignBtn" class="bulk-assign-btn" type="button">一键派单 <span id="bulkAssignCount">0</span></button>
+          <span id="bulkAssignLoads" class="bulk-assign-loads"></span>
+        </div>
+
+        <details class="sidebar-stats-details" id="sidebarStatsDetails">
+          <summary class="sidebar-stats-summary">
+            <span id="sidebarStatsSummaryLabel">今日统计</span>
+            <span class="sidebar-stats-summary-values">
+              进 <strong id="sumIncoming">0</strong>
+              待 <strong id="sumOpen">0</strong>
+              首响 <strong id="sumFirst">—</strong>
+            </span>
+          </summary>
+        <section class="sidebar-stats" id="sidebarStats" aria-label="今日客服统计，每日 12:00 重新计数">
           <div class="sidebar-stats-head">
             <span>今日统计</span>
             <span id="sidebarStatsHint">全团队</span>
           </div>
           <div class="sidebar-stats-grid">
-            <div><strong id="sidebarIncoming">0</strong><span>进人</span></div>
-            <div><strong id="sidebarActive">0</strong><span>接待</span></div>
-            <div><strong id="sidebarUnread">0</strong><span>未读</span></div>
+            <div title="今日 12:00 重置后首次进店的客户数，昨天来过的今天再来不重复计数"><strong id="sidebarIncoming">0</strong><span>进人</span></div>
+            <div title="当前分配给我的会话"><strong id="sidebarActive">0</strong><span>接待</span></div>
+            <div title="客户发来且未读的消息"><strong id="sidebarUnread">0</strong><span>未读</span></div>
+            <div title="当前待处理会话"><strong id="sidebarOpen">0</strong><span>待处理</span></div>
+            <div title="今日平均首次响应时间（每日 12:00 重新计数）"><strong id="sidebarFirstResponse">—</strong><span>平均首响</span></div>
+            <div title="今日首次响应超过 SLA 的会话（每日 12:00 重新计数）"><strong id="sidebarSla">0</strong><span>SLA超时</span></div>
+          </div>
+          <div class="sidebar-leads" id="sidebarLeads" title="今日 12:00 重置后的进店客户；同一个客户只算一次入客，再次进来的记重复">
+            <span>入客：<strong id="leadsValid">0</strong></span>
+            <span>重复：<strong id="leadsDuplicate">0</strong></span>
+          </div>
+          <div class="sidebar-group-block" id="sidebarGroupBlock" hidden>
+            <div class="sidebar-group-head">按小组</div>
+            <div id="sidebarGroupRows" class="sidebar-group-rows"></div>
           </div>
           <div id="sidebarAgentRows" class="sidebar-agent-rows"></div>
         </section>
+        </details>
 
+        <div id="bulkBar" class="bulk-bar" hidden>
+          <button id="dayGroupBtn" class="bulk-btn" type="button" aria-pressed="false"
+            title="把昨日和更早的会话收进「昨日」「更早」标题，不和今天的混在一起">按日分组</button>
+          <button id="toggleSelectBtn" class="bulk-btn" type="button">勾选</button>
+          <button id="cleanOldBtn" class="bulk-btn" type="button" title="删除昨日之前创建的所有会话">清理昨日之前</button>
+        </div>
+        <div id="bulkSelectFooter" class="bulk-select-footer" hidden>
+          <span id="bulkSelectCount">已选 0 个</span>
+          <div class="bulk-footer-actions">
+            <button id="bulkSelectCancel" class="bulk-btn" type="button">取消</button>
+            <button id="bulkSelectDelete" class="bulk-btn danger" type="button" disabled>删除所选</button>
+          </div>
+        </div>
         <div id="conversationList" class="conversation-list"></div>
         <div id="listEmpty" class="list-empty" hidden>
           <div class="empty-icon">💬</div>
@@ -121,10 +259,10 @@
         <div id="chatEmpty" class="chat-empty">
           <div class="empty-illustration">CS</div>
           <h2>选择一个会话开始回复</h2>
-          <p>左侧集中展示 Telegram、WhatsApp 和个人号会话。分配客服、标记状态，回复会通过对应渠道发出。</p>
+          <p>左侧集中展示 Telegram、WhatsApp 和渠道账号的会话。管理员可看到客户从哪个账号进来，并在面板直接分配客服。</p>
           <div id="setupHint" class="setup-hint" hidden>
             <strong>还没有配置消息渠道</strong>
-            <p>点击顶栏「渠道」，填写 Telegram 或 WhatsApp 凭据，保存后即可收发消息；也可以在 <code>.env</code> 中配置。</p>
+            <p>点顶栏「上号」挂账号，Bot Token / WhatsApp 凭据在「管理 → 账号与渠道 → 渠道配置」里填；也可以在 <code>.env</code> 中配置。</p>
           </div>
         </div>
 
@@ -139,27 +277,21 @@
                 <div class="chat-badges">
                   <span id="chatLanguage" class="chat-language" hidden></span>
                   <span id="chatAiState" class="chat-ai-state" hidden></span>
+                  <span id="chatStatusState" class="chat-status-state" hidden></span>
                   <span id="chatReadState" class="chat-read-state" hidden></span>
                 </div>
               </div>
             </div>
             <div class="chat-actions">
-              <button id="customerBtn" class="ghost" type="button">资料</button>
-              <button id="markUnreadBtn" class="ghost" type="button" title="把当前会话标记为未读">标记未读</button>
-              <label class="select-label">
-                <span>状态</span>
-                <select id="statusSelect">
-                  <option value="open">待处理</option>
-                  <option value="pending">跟进中</option>
-                  <option value="closed">已关闭</option>
-                </select>
-              </label>
               <label class="select-label" id="assigneeLabel">
                 <span>客服</span>
                 <select id="assigneeSelect"></select>
+                <em id="assigneeHint" class="assignee-hint" hidden>组长安排</em>
               </label>
               <button id="claimBtn" class="ghost" type="button" hidden>分配给我</button>
-              <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅管理员可删除会话" hidden>删除会话</button>
+              <button id="assigneeQuickBtn" class="ghost" type="button" hidden title="自动挑一个当前接待最少的客服">派给最闲的</button>
+              <button id="commentsBtn" class="ghost" type="button" title="组内讨论，客户看不到">内部备注 <span id="commentsCount">0</span></button>
+              <button id="deleteConversationBtn" class="ghost danger" type="button" title="仅超级管理员可删除会话，组长请用「已关闭」状态归档" hidden>删除会话</button>
             </div>
           </header>
 
@@ -189,6 +321,32 @@
                 <textarea id="customerNotes" rows="3" maxlength="2000" placeholder="记录客户需求、报价、跟进进度……"></textarea>
               </label>
             </div>
+            <div class="follow-up-block">
+              <div class="section-label">跟进提醒</div>
+              <div class="follow-up-row">
+                <input id="followUpAt" type="datetime-local" aria-label="跟进时间">
+                <input id="followUpNote" maxlength="200" placeholder="提醒内容，例如：问报价是否满意" autocomplete="off">
+                <button id="followUpSave" class="ghost" type="button">设置</button>
+                <button id="followUpClear" class="ghost" type="button">清除</button>
+              </div>
+              <div class="follow-up-presets">
+                <button type="button" data-preset="2h">2 小时后</button>
+                <button type="button" data-preset="tomorrow">明天 10 点</button>
+                <button type="button" data-preset="3d">3 天后</button>
+              </div>
+              <div id="followUpStatus" class="muted-hint">还没设置跟进提醒</div>
+            </div>
+            <div class="customer-related">
+              <div class="customer-related-head">
+                <strong>同一客户</strong>
+                <span id="relatedHint" class="muted-hint">同一客户在别的号、别的渠道上的会话</span>
+              </div>
+              <ul id="relatedList" class="related-list"></ul>
+              <div class="related-add">
+                <select id="relatedTarget" aria-label="选择要关联的会话"></select>
+                <button id="relatedAddBtn" class="ghost" type="button">关联</button>
+              </div>
+            </div>
             <div class="customer-actions">
               <span id="customerDirtyHint" class="muted-hint">修改后记得保存</span>
               <button id="saveCustomerBtn" class="primary" type="button">保存资料</button>
@@ -200,6 +358,7 @@
           </div>
 
           <div id="messageList" class="message-list" aria-live="polite"></div>
+          <button id="jumpLatestBtn" class="jump-latest" type="button" hidden>回到最新 ↓</button>
 
           <div id="aiSuggestion" class="ai-suggestion" hidden>
             <div class="ai-suggestion-head">
@@ -213,22 +372,42 @@
             </div>
           </div>
 
+          <section id="commentsPanel" class="comments-panel" hidden>
+            <div class="comments-head">
+              <strong>内部备注</strong>
+              <span>只有团队能看到，客户那边不会收到</span>
+            </div>
+            <div id="commentsList" class="comments-list"></div>
+            <form id="commentForm" class="comment-form">
+              <div class="comment-input-wrap">
+                <textarea id="commentInput" rows="2" maxlength="1000" placeholder="讨论这个客户怎么跟……输入 @ 可以叫同事"></textarea>
+                <div id="mentionPicker" class="mention-picker" hidden></div>
+              </div>
+              <button class="primary" type="submit">发送</button>
+            </form>
+          </section>
+
           <form id="composer" class="composer">
-            <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行" autocomplete="off"></textarea>
+            <div id="slashPicker" class="slash-picker" hidden></div>
+            <button id="cannedBtn" class="composer-side" type="button" title="快捷回复：点开挑一条常用话术，也可以在输入框里直接打 /">
+              <span class="composer-side-icon" aria-hidden="true">⚡</span><span class="composer-side-text">快捷回复</span>
+            </button>
+            <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行；输入 / 调出快捷回复" autocomplete="off"></textarea>
             <div class="composer-actions">
               <label id="replyLanguageWrap" class="reply-language" hidden>
                 <span>回复语言</span>
                 <select id="replyLanguage" aria-label="回复语言"></select>
               </label>
               <button id="attachBtn" class="ghost" type="button">附件</button>
-              <button id="cannedBtn" class="ghost" type="button">快捷回复</button>
+              <button id="aiDraftBtn" class="ghost" type="button" title="让 AI 按这段对话写一条回复，写完可以改">✨ AI 草稿</button>
+              <button id="assetsBtn" class="ghost" type="button" title="常用报价单、产品图，一键发送">素材</button>
               <span id="charCount">0 / 4096</span>
               <button id="sendBtn" class="primary" type="submit">发送</button>
             </div>
-            <div id="translateHint" class="composer-hint" hidden>Google 翻译未配置，管理员可在「渠道」中启用后自动识别语言并翻译。</div>
-            <input id="fileInput" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip" hidden>
+            <div id="translateHint" class="composer-hint" hidden>Google 翻译未配置，管理员可在「管理 → 账号与渠道 → 渠道配置」里启用后自动识别语言并翻译。</div>
+            <input id="fileInput" type="file" hidden>
           </form>
-          <div id="composerHint" class="composer-hint">Enter 发送 · Shift + Enter 换行</div>
+          <div id="composerHint" class="composer-hint">Enter 发送 · Shift + Enter 换行 · 可粘贴或拖入文件</div>
         </section>
       </main>
     </div>
@@ -237,7 +416,7 @@
   <section id="viewerView" class="viewer-view" hidden>
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark small">CS</div>
+        <div class="brand-mark small">a</div>
         <div class="brand-text">
           <strong>客服统计</strong>
           <span>只读数据看板</span>
@@ -246,6 +425,7 @@
       <div class="topbar-right">
         <span id="viewerUser" class="current-user"></span>
         <button id="viewerAppearanceBtn" class="ghost" type="button" title="切换界面风格">外观</button>
+        <button id="viewerScreenBtn" class="ghost" type="button" title="数据大屏">大屏</button>
         <button id="viewerRefresh" class="ghost" type="button">刷新</button>
         <button id="viewerPasswordBtn" class="ghost" type="button">修改密码</button>
         <button id="viewerLogoutBtn" class="ghost" type="button">退出</button>
@@ -270,7 +450,42 @@
         </label>
       </div>
 
-      <div id="viewerCards" class="stats-cards"></div>
+      <details class="help-panel viewer-help">
+        <summary>统计说明 · 数据口径与权限</summary>
+        <div class="help-body">
+          <h4>这个账号能看什么</h4>
+          <ul>
+            <li>看得到：本组推广账号（账号名、昵称、备注、今日进人、今日重复、总进人、总重复、在线状态）、进人数、新分配、当前接待、未读、待处理、跟进中、已关闭、平均首响、平均解决、SLA 超时、每日进人 / 有效聊天、客服明细、团队汇总，可导出 CSV。</li>
+            <li>看不到：客户会话内容与消息正文、账号登录凭据、账号二维码和加好友链接、邀请码；也不能修改分配或回复客户。</li>
+            <li>数据范围：只统计你所属分组，其他组的数据不会出现。</li>
+          </ul>
+          <h4>指标口径</h4>
+          <ul>
+            <li><b>进人</b>：区间内新建会话的不同联系人数量。</li>
+            <li><b>新分配</b>：按管理员分配会话的时间统计，不是客户进来的时间。</li>
+            <li><b>有效聊天</b>：区间内客户主动发过至少 1 条消息的联系人。</li>
+            <li><b>重复客户</b>：同一个客户在同一个分组里通过多个号进来（不同号各开一个会话）。每个分组是一个独立个体，同一个客户出现在两个组里不算重复。下方「重复客户」面板会列出客户、涉及的号和时间。</li>
+            <li><b>重复联系人</b>：同一联系人同时出现在多个客服名下；重复率 = 重复 / 进人。</li>
+            <li><b>平均首响</b>：会话创建到客服第一条回复的时长；<b>SLA</b> 默认 15 分钟。</li>
+            <li><b>未回复会话</b>：最后一条是客户消息、且会话未关闭。</li>
+          </ul>
+          <p class="help-note">「今日」每天中午 12:00 重新计数；切换上方「统计范围」可看最近 7 / 14 / 30 天。组长手动重置过当日统计时，今日的数字从重置那一刻算起，历史数据不受影响。</p>
+        </div>
+      </details>
+
+      <div class="viewer-kpi-head">
+        <span class="section-label">数据概览</span>
+        <span id="viewerRangeHint">今日</span>
+      </div>
+      <div id="viewerCards" class="stats-cards viewer-kpis"></div>
+
+      <section class="stats-section duplicate-panel" id="viewerDuplicatePanel" hidden>
+        <div class="stats-section-head">
+          <div class="section-label">重复客户</div>
+          <span class="viewer-table-hint" id="viewerDuplicateHint"></span>
+        </div>
+        <div id="viewerDuplicateList" class="duplicate-cards"></div>
+      </section>
 
       <section class="stats-section viewer-table-section">
         <div class="stats-section-head">
@@ -302,6 +517,31 @@
 
       <section class="stats-section viewer-table-section">
         <div class="stats-section-head">
+          <div class="section-label">推广账号</div>
+          <span class="viewer-table-hint" id="viewerAccountHint">本组挂的号 · 今日进人按会话创建时间统计</span>
+        </div>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>落地页</th>
+                <th>昵称</th>
+                <th>备注</th>
+                <th>今日进人</th>
+                <th>今日重复</th>
+                <th>总进人</th>
+                <th>总重复</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="viewerAccountRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="stats-section viewer-table-section">
+        <div class="stats-section-head">
           <div class="section-label">每日进人 / 有效聊天</div>
           <span class="viewer-table-hint">同一联系人出现在多个员工名下会标为重复</span>
         </div>
@@ -321,9 +561,16 @@
       <header class="modal-head">
         <div>
           <h3 id="teamTitle">团队与客服</h3>
-          <p>创建客服账号、调整角色或停用账号。</p>
+          <p>创建客服和统计员账号、调整角色、停用或删除账号。</p>
+          <p id="teamPlanLine" class="channel-note" hidden></p>
+          <p id="teamPlanContact" class="channel-note" hidden></p>
+          <p id="teamSummary" class="team-summary"></p>
         </div>
-        <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button id="teamPasswordBtn" class="ghost" type="button">修改密码</button>
+          <button id="teamOpenGroups" class="ghost" type="button" hidden>分组与管理员</button>
+          <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div class="team-layout">
@@ -333,7 +580,7 @@
         </div>
 
         <form id="createUserForm" class="team-create">
-          <div class="section-label">新增客服</div>
+          <div class="section-label">新增成员</div>
           <label>
             用户名
             <input id="newUsername" name="username" placeholder="例如 xiaowang" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.-]+">
@@ -350,10 +597,11 @@
             角色
             <select id="newRole" name="role">
               <option value="agent">客服</option>
-              <option value="viewer">统计员（只读）</option>
+              <option value="viewer">统计员 / 推广（只读）</option>
               <option value="admin">管理员</option>
             </select>
           </label>
+          <p class="channel-note">统计员只能看本组的推广账号、进人和重复数据，看不到客户会话，也不能改分配。</p>
           <label class="checkline ai-create-check">
             <input id="newAiAllowed" type="checkbox">
             允许使用 AI 助手
@@ -363,8 +611,13 @@
         </form>
       </div>
 
-      <div class="team-auto">
-        <div class="section-label">自动分配</div>
+      <details class="team-fold" id="teamAutoFold">
+        <summary>
+          <span class="team-fold-title" id="teamAutoTitle">自动分配</span>
+          <span class="team-fold-meta" id="teamAutoMeta"></span>
+        </summary>
+      <div class="team-auto" id="teamAutoBlock">
+        <p id="teamAutoScope" class="channel-note" hidden>这里是平台默认：只影响没有分组的会话。分组内的自动分配归组长，在「分组与管理员」里只读查看。</p>
         <form id="assignmentForm" class="assignment-form">
           <label class="checkline">
             <input id="autoAssignEnabled" type="checkbox">
@@ -375,17 +628,84 @@
             <select id="autoAssignStrategy">
               <option value="least_active">当前接待最少</option>
               <option value="round_robin">轮询</option>
+              <option value="least_backlog">未读积压最少</option>
             </select>
           </label>
           <label>
-            每人接待上限
-            <input id="autoAssignMax" type="number" min="0" max="999" step="1" value="0">
+            每人接待上限（0 = 不限制）
+            <input id="autoAssignMax" type="number" min="0" max="50" step="1" value="1">
           </label>
+          <label class="checkline">
+            <input id="autoAssignOnlineOnly" type="checkbox">
+            只派给在线的客服
+          </label>
+          <label>
+            超时升级（分钟，0 = 关闭）
+            <input id="autoAssignEscalate" type="number" min="0" max="1440" step="5" value="0">
+          </label>
+          <div class="dispatch-rules">
+            <div class="section-label">按渠道 / 标签指定客服</div>
+            <ul id="dispatchRuleList" class="dispatch-rule-list"></ul>
+            <div class="dispatch-rule-form">
+              <select id="dispatchRuleType">
+                <option value="channel">渠道</option>
+                <option value="tag">标签</option>
+              </select>
+              <input id="dispatchRuleValue" list="dispatchChannelOptions" placeholder="telegram_user / VIP" maxlength="40">
+              <datalist id="dispatchChannelOptions">
+                <option value="telegram_user">飞机号</option>
+                <option value="telegram_bot">机器人</option>
+                <option value="whatsapp_web">WhatsApp 个人号</option>
+                <option value="whatsapp">WhatsApp 官方</option>
+                <option value="facebook">Facebook</option>
+                <option value="snapchat">Snapchat</option>
+              </datalist>
+              <select id="dispatchRuleAgent"></select>
+              <button type="button" id="dispatchRuleAdd">添加规则</button>
+            </div>
+            <p class="channel-note">命中的会话优先派给指定客服；那个人不在线、已满或不是本组客服时，照常用上面的策略派。</p>
+          </div>
           <button class="primary" type="submit" id="autoAssignSaveBtn">保存自动分配</button>
           <div id="assignmentError" class="form-error" hidden></div>
         </form>
-        <p class="channel-note">上限填 0 表示不限制。自动分配只会选择已启用、角色为客服的成员，已关闭会话不占用名额。</p>
+        <p class="channel-note">默认 1：一个客服同时只跟一个客户，客户结束后才会接到下一个。手动分配也受这个上限约束。已关闭的会话不占名额。</p>
       </div>
+      </details>
+
+      <details class="team-fold" id="teamLanguageFold" hidden>
+        <summary>
+          <span class="team-fold-title">本组默认回复语言</span>
+          <span class="team-fold-meta" id="teamLanguageMeta"></span>
+        </summary>
+      <div class="team-auto" id="teamReplyLanguageBlock">
+        <form id="groupReplyLanguageForm" class="assignment-form">
+          <label>
+            客服打开会话时默认用
+            <select id="groupReplyLanguage"></select>
+          </label>
+          <p class="channel-note">只影响本组的会话：客服打开聊天时回复语言默认就是它，单条会话里还能临时改。选「跟随客户」就按客户说的语言回。</p>
+          <button class="primary" type="submit">保存默认语言</button>
+          <div id="groupReplyLanguageError" class="form-error" hidden></div>
+        </form>
+      </div>
+      </details>
+
+    </div>
+  </div>
+
+  <div id="pasteSessionModal" class="modal modal-stacked" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pasteSessionTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="pasteSessionTitle">粘贴登录状态</h3>
+          <p id="pasteSessionHint">在你自己电脑的 Chrome 里登录网页版，用 Cookie-Editor 导出 JSON 后粘贴到这里。</p>
+        </div>
+        <button id="pasteSessionClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <p class="channel-note">支持 Cookie-Editor 导出的 cookies 数组，也支持本机 <code>npm run facebook:login</code> 生成的 storage-state.json 全文。</p>
+      <textarea id="pasteSessionText" rows="10" spellcheck="false" placeholder='[{"name":"c_user","value":"...","domain":".facebook.com","path":"/","secure":true,"sameSite":"no_restriction"}]'></textarea>
+      <div id="pasteSessionError" class="form-error" hidden></div>
+      <div class="channel-actions"><button id="pasteSessionSave" class="primary" type="button">保存并上线</button></div>
     </div>
   </div>
 
@@ -397,6 +717,8 @@
           <p id="statsSubtitle">会话、消息和客服工作量概览。</p>
         </div>
         <div class="stats-head-actions">
+          <button id="statsReset" class="ghost" type="button" hidden
+                  title="把今天的统计从现在重新计数，消息和会话一条都不删">重置今日统计</button>
           <button id="statsExport" class="ghost export-btn" type="button">导出 CSV</button>
           <select id="statsRange" aria-label="统计范围">
             <option value="1">今日</option>
@@ -408,7 +730,17 @@
         </div>
       </header>
 
+      <p id="statsResetHint" class="stats-reset-hint" hidden></p>
+
       <div id="statsCards" class="stats-cards"></div>
+
+      <div class="stats-section duplicate-panel" id="statsDuplicatePanel" hidden>
+        <div class="stats-section-head">
+          <div class="section-label">重复客户</div>
+          <span class="viewer-table-hint" id="statsDuplicateHint"></span>
+        </div>
+        <div id="statsDuplicateList" class="duplicate-cards"></div>
+      </div>
 
       <div class="stats-section">
         <div class="stats-section-head">
@@ -419,6 +751,32 @@
           </div>
         </div>
         <div id="statsChart" class="stats-chart"></div>
+      </div>
+
+      <div class="stats-section" id="statsGroupSection">
+        <div class="stats-section-head">
+          <div class="section-label">按小组</div>
+          <span class="viewer-table-hint">会话与响应按小组汇总，未挂分组的会话单列</span>
+        </div>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>小组</th>
+                <th>进人</th>
+                <th>新分配</th>
+                <th>当前接待</th>
+                <th>待处理</th>
+                <th>未读</th>
+                <th>重复</th>
+                <th>收到消息</th>
+                <th>平均首响</th>
+                <th>SLA 超时</th>
+              </tr>
+            </thead>
+            <tbody id="statsGroupRows"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="stats-section">
@@ -457,12 +815,32 @@
     </div>
   </div>
 
+  <div id="assetsModal" class="modal" hidden>
+    <div class="modal-card assets-card" role="dialog" aria-modal="true" aria-labelledby="assetsModalTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="assetsModalTitle">素材库</h3>
+          <p>报价单、产品图这些反复要发的文件，点一下直接发到当前会话。</p>
+        </div>
+        <button id="assetsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="assets-toolbar">
+        <label class="mini-button">
+          上传素材
+          <input id="assetsUpload" type="file" hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,.mp4">
+        </label>
+        <span id="assetsHint" class="muted-hint">支持图片、PDF、Word、Excel、txt、zip、mp4，单个不超过 12MB</span>
+      </div>
+      <div id="assetsGrid" class="assets-grid"></div>
+    </div>
+  </div>
+
   <div id="cannedModal" class="modal" hidden>
     <div class="modal-card canned-card" role="dialog" aria-modal="true" aria-labelledby="cannedModalTitle">
       <header class="modal-head">
         <div>
-          <h3 id="cannedModalTitle">快捷回复</h3>
-          <p>团队共享的常用话术，点击即可插入输入框。</p>
+          <h3 id="cannedModalTitle">我的快捷回复</h3>
+          <p>只有你自己能看到，点一下插进输入框，用 ↑ ↓ 调顺序。</p>
         </div>
         <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -470,6 +848,7 @@
       <div class="canned-layout">
         <div class="canned-list-wrap">
           <div class="section-label">已有回复</div>
+          <div id="cannedCategoryFilter" class="canned-category-filter"></div>
           <div id="cannedList" class="canned-list"></div>
         </div>
 
@@ -480,9 +859,29 @@
             <input id="cannedTitle" maxlength="40" required placeholder="例如：报价说明">
           </label>
           <label>
-            内容
-            <textarea id="cannedContent" rows="5" maxlength="2000" required placeholder="点击插入后可以直接发送给客户……"></textarea>
+            分类（可选）
+            <input id="cannedCategory" maxlength="20" placeholder="例如：报价 / 售后 / 物流">
           </label>
+          <label>
+            内容
+            <textarea id="cannedContent" rows="5" maxlength="2000" placeholder="点击插入后可以直接发送给客户……（只发图片时可以不写）"></textarea>
+          </label>
+          <div class="canned-image-field">
+            <span class="canned-image-title">配图（可选）</span>
+            <div class="canned-image-row">
+              <button id="cannedImagePick" class="mini-button" type="button">选择图片</button>
+              <span id="cannedImageName" class="canned-image-name">未选择</span>
+            </div>
+            <div id="cannedImagePreview" class="canned-image-preview" hidden>
+              <img id="cannedImageThumb" alt="配图预览">
+              <button id="cannedImageRemove" class="mini-button danger" type="button">移除</button>
+            </div>
+            <input id="cannedImageInput" type="file" accept="image/*" hidden>
+            <span id="cannedImageHint" class="canned-image-hint">配图存进素材库，发的时候和文字一起走，单张不超过 12MB。</span>
+          </div>
+          <p class="canned-var-hint">
+            可用变量：<code>{客户名}</code> <code>{账号}</code> <code>{客服}</code> <code>{日期}</code>，插入时自动替换。
+          </p>
           <div class="canned-form-actions">
             <button id="cannedCancel" class="ghost" type="button" hidden>取消编辑</button>
             <button class="primary" type="submit">保存</button>
@@ -493,355 +892,442 @@
     </div>
   </div>
 
-  <div id="personalModal" class="modal" hidden>
-    <div class="modal-card channels-card" role="dialog" aria-modal="true" aria-labelledby="personalTitle">
-      <header class="modal-head">
-        <div>
-          <h3 id="personalTitle">我的个人号</h3>
-          <p>每个员工绑定自己的 WhatsApp / Telegram 个人号，一人一个账号，消息只进入自己的收件箱。</p>
-        </div>
-        <button id="personalClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
-      <div id="personalModeNote" class="channel-note"></div>
-      <div id="personalAccountsList" class="personal-accounts"></div>
-      <div id="personalError" class="form-error" hidden></div>
-    </div>
-  </div>
-
   <div id="channelsModal" class="modal" hidden>
     <div class="modal-card channels-card" role="dialog" aria-modal="true" aria-labelledby="channelsTitle">
       <header class="modal-head">
         <div>
           <h3 id="channelsTitle">管理员渠道设置</h3>
-          <p>配置 Telegram、WhatsApp 凭据，或扫码登录 WhatsApp 个人号。保存后立即生效，无需重启。</p>
+          <p>这里只填密钥和参数；Bot、飞机号、WhatsApp、Facebook 账号都在顶栏「上号」里添加。保存后立即生效，无需重启。</p>
         </div>
         <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <div class="channel-status appearance-entry">
-        <span class="channel-dot on" aria-hidden="true"></span>
-        <div>
-          <strong>界面风格</strong>
-          <span id="appearanceSummary">夕阳橙 · 落日暖橙</span>
+      <details class="channel-section" data-section="appearance" open>
+        <summary class="channel-section-head">
+          <span class="channel-section-title">外观风格</span>
+          <span class="channel-section-desc">选择界面主题，保存后立即生效</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status appearance-entry">
+            <span class="channel-dot on" aria-hidden="true"></span>
+            <div>
+              <strong>界面风格</strong>
+              <span id="appearanceSummary">夕阳橙 · 落日暖橙</span>
+            </div>
+            <button class="ghost" type="button" id="channelsAppearanceBtn">选择主题</button>
+          </div>
         </div>
-        <button class="ghost" type="button" id="channelsAppearanceBtn">选择主题</button>
-      </div>
+      </details>
+      <details class="channel-section" data-section="customer-page">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">客户页跳转</span>
+          <span class="channel-section-desc">客户打开 /go 时跳到哪个 WhatsApp 号和 Telegram 号</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="supportLinksStatus">
+            <span class="channel-dot on" aria-hidden="true"></span>
+            <div>
+              <strong>客户页跳转</strong>
+              <span id="supportLinksStatusText">客户打开 /go 时使用的 WhatsApp 和 Telegram 账号</span>
+            </div>
+            <button class="ghost" type="button" id="supportLinksPreviewBtn">预览客户页</button>
+          </div>
 
-      <div class="channel-status" id="supportLinksStatus">
-        <span class="channel-dot on" aria-hidden="true"></span>
-        <div>
-          <strong>客户页跳转</strong>
-          <span id="supportLinksStatusText">客户打开 /go 时使用的 WhatsApp 和 Telegram 账号</span>
+          <form id="supportLinksForm" class="channel-form">
+            <label>
+              WhatsApp 号码
+              <input
+                id="supportWhatsappInput"
+                type="text"
+                inputmode="tel"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="国际格式，只填数字，例如 8617350578910"
+                maxlength="30"
+              >
+            </label>
+            <label>
+              Telegram 用户名
+              <input
+                id="supportTelegramInput"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="例如 Ricky0099887bot，不需要 @"
+                maxlength="40"
+              >
+            </label>
+            <p class="channel-note">保存后立即生效，不需要重启服务。这里修改的是客户页按钮的跳转账号；留空则隐藏对应按钮。</p>
+            <div class="channel-note" id="supportLinksPreview">正在读取当前账号…</div>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="supportLinksSaveBtn">保存客户页账号</button>
+            </div>
+            <div id="supportLinksError" class="form-error" hidden></div>
+          </form>
         </div>
-        <button class="ghost" type="button" id="supportLinksPreviewBtn">预览客户页</button>
-      </div>
-
-      <form id="supportLinksForm" class="channel-form">
-        <label>
-          WhatsApp 号码
-          <input
-            id="supportWhatsappInput"
-            type="text"
-            inputmode="tel"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="国际格式，只填数字，例如 8617350578910"
-            maxlength="30"
-          >
-        </label>
-        <label>
-          Telegram 用户名
-          <input
-            id="supportTelegramInput"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="例如 Ricky0099887bot，不需要 @"
-            maxlength="40"
-          >
-        </label>
-        <p class="channel-note">保存后立即生效，不需要重启服务。这里修改的是客户页按钮的跳转账号；留空则隐藏对应按钮。</p>
-        <div class="channel-note" id="supportLinksPreview">正在读取当前账号…</div>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="supportLinksSaveBtn">保存客户页账号</button>
+      </details>
+      <details class="channel-section" data-section="jump-image">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">客户跳转图片</span>
+          <span class="channel-section-desc">生成或上传一张带热区的跳转图</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="supportImageStatus">
+            <span class="channel-dot" id="supportImageDot" aria-hidden="true"></span>
+            <div>
+              <strong>客户跳转图片</strong>
+              <span id="supportImageStatusText">生成一张图片，客户点击图片中的区域即可跳转</span>
+            </div>
+          </div>
+          <div class="support-image-editor">
+            <div class="support-image-actions">
+              <button class="ghost" type="button" id="supportImageGenerateBtn">生成默认跳转图</button>
+              <button class="ghost" type="button" id="supportImageUploadBtn">上传自己的图片</button>
+              <button class="ghost" type="button" id="supportImageDownloadBtn" disabled>下载图片</button>
+              <button class="ghost danger" type="button" id="supportImageClearBtn">清除图片</button>
+              <input id="supportImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+            </div>
+            <p class="channel-note" id="supportImageHint">可以先生成默认图，也可以上传自己的海报，然后在图片上框选 WhatsApp 和 Telegram 的点击区域。</p>
+            <p class="channel-note">客户页通过 /go 展示图片并让热区可点击；单纯把下载的图片发到聊天软件里，图片本身不会带多个跳转链接。</p>
+            <div class="support-image-stage" id="supportImageStage" hidden>
+              <img id="supportImagePreview" alt="客户跳转图预览">
+              <div class="support-image-hotspots" id="supportImageHotspots"></div>
+            </div>
+            <div class="support-image-hotspot-tools">
+              <button class="ghost" type="button" data-hotspot-channel="whatsapp">框选 WhatsApp 区域</button>
+              <button class="ghost" type="button" data-hotspot-channel="telegram">框选 Telegram 区域</button>
+              <span id="supportImageHotspotHint">未设置热区</span>
+            </div>
+            <div class="channel-actions">
+              <button class="primary" type="button" id="supportImageSaveBtn" disabled>保存跳转图</button>
+              <button class="ghost" type="button" id="supportImagePreviewBtn">预览图片客户页</button>
+            </div>
+            <div id="supportImageError" class="form-error" hidden></div>
+          </div>
         </div>
-        <div id="supportLinksError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="channelStatus">
-        <span class="channel-dot" id="channelDot" aria-hidden="true"></span>
-        <div>
-          <strong>Telegram Bot</strong>
-          <span id="channelStatusText">正在检查配置…</span>
+      </details>
+      <details class="channel-section" data-section="share-card">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">分享卡 / 分享码</span>
+          <span class="channel-section-desc">给每个渠道生成分享卡和分享码</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="share-card-panel">
+            <div class="channel-status">
+              <span class="channel-dot on" aria-hidden="true"></span>
+              <div>
+                <strong>分享卡 / 分享码</strong>
+                <span>每个渠道生成一张分享卡和分享码；客户点击聊天软件里的卡片预览，直达对应聊天工具</span>
+              </div>
+            </div>
+            <p class="channel-note">分享卡按当前保存的账号生成。复制分享链接发给客户即可；下载图片本身不会带跳转。换号后请删除旧卡并重新生成。</p>
+            <div class="channel-actions">
+              <button class="ghost" type="button" id="shareCardWhatsappBtn">生成 WhatsApp 分享卡</button>
+              <button class="ghost" type="button" id="shareCardTelegramBtn">生成 Telegram 分享卡</button>
+            </div>
+            <div id="shareCardError" class="form-error" hidden></div>
+            <div id="shareCardList" class="share-card-list"></div>
+          </div>
         </div>
-      </div>
+      </details>
+      <details class="channel-section" data-section="telegram">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">Telegram Bot</span>
+          <span class="channel-section-desc">填 Bot Token，保存后立即连接</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="channelStatus" hidden>
+            <span class="channel-dot" id="channelDot" aria-hidden="true"></span>
+            <div>
+              <strong>Telegram Bot</strong>
+              <span id="channelStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <form id="telegramForm" class="channel-form">
-        <label>
-          Bot Token
-          <input
-            id="telegramTokenInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="从 @BotFather 获取，例如 123456:ABC..."
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">保存前会调用 Telegram getMe 验证。Token 只保存在服务器数据库，不会回显到页面。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="telegramSaveBtn">保存并连接</button>
-          <button class="ghost" type="button" id="telegramClearBtn" hidden>清除 Token</button>
+          <form id="telegramForm" class="channel-form" hidden>
+            <label>
+              Bot Token
+              <input
+                id="telegramTokenInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="从 @BotFather 获取，例如 123456:ABC..."
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">保存前会调用 Telegram getMe 验证。Token 只保存在服务器数据库，不会回显到页面。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="telegramSaveBtn">保存并连接</button>
+              <button class="ghost" type="button" id="telegramClearBtn" hidden>清除 Token</button>
+            </div>
+            <div id="channelError" class="form-error" hidden></div>
+          </form>
+
+          <div class="channel-help" hidden>
+            <strong>怎么获取 Token？</strong>
+            <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
+          </div>
+
+          <p class="channel-note">Bot 统一在顶栏「上号」里添加，支持多个 Bot，每个 Bot 使用独立 Token。旧版单个 Bot 会在启动时自动迁移。</p>
         </div>
-        <div id="channelError" class="form-error" hidden></div>
-      </form>
+      </details>
+      <details class="channel-section" data-section="whatsapp">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">WhatsApp</span>
+          <span class="channel-section-desc">Cloud API 与个人号扫码登录</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="whatsappStatus">
+            <span class="channel-dot" id="whatsappDot" aria-hidden="true"></span>
+            <div>
+              <strong>WhatsApp Cloud API</strong>
+              <span id="whatsappStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <div class="channel-help">
-        <strong>怎么获取 Token？</strong>
-        <p>在 Telegram 搜索 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示创建机器人，复制它返回的 Token。</p>
-      </div>
+          <form id="whatsappForm" class="channel-form">
+            <label>
+              WhatsApp 访问 Token
+              <input
+                id="whatsappTokenInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Meta 永久访问 Token"
+                maxlength="1000"
+              >
+            </label>
+            <label>
+              Phone Number ID
+              <input
+                id="whatsappPhoneInput"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Meta 后台的 Phone Number ID"
+                maxlength="100"
+              >
+            </label>
+            <label>
+              Webhook Verify Token
+              <input
+                id="whatsappVerifyInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="自定义校验串，与 Meta 后台填写一致"
+                maxlength="200"
+              >
+            </label>
+            <label>
+              App Secret
+              <input
+                id="whatsappSecretInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="用于校验 X-Hub-Signature-256"
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">保存前会调用 Graph API 校验 Token 和 Phone Number ID。留空的密钥字段保持原值，页面不会回显密钥。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="whatsappSaveBtn">保存 WhatsApp 配置</button>
+              <button class="ghost" type="button" id="whatsappClearBtn" hidden>清除 WhatsApp 配置</button>
+            </div>
+            <div id="whatsappError" class="form-error" hidden></div>
+          </form>
 
-      <div class="channel-divider"></div>
+          <div class="channel-help">
+            <strong>Webhook 地址</strong>
+            <p><code id="whatsappWebhookUrl">/webhook/whatsapp</code></p>
+            <p>在 Meta 后台把回调地址填成上面的完整 HTTPS 地址，并填写相同的 Verify Token。App Secret 用于校验消息签名。</p>
+          </div>
 
-      <div class="channel-status" id="whatsappStatus">
-        <span class="channel-dot" id="whatsappDot" aria-hidden="true"></span>
-        <div>
-          <strong>WhatsApp Cloud API</strong>
-          <span id="whatsappStatusText">正在检查配置…</span>
+
+          <div class="channel-status" id="whatsappWebStatus" hidden>
+            <span class="channel-dot" id="whatsappWebDot" aria-hidden="true"></span>
+            <div>
+              <strong>WhatsApp 个人号（Web 扫码）</strong>
+              <span id="whatsappWebStatusText">正在检查配置…</span>
+            </div>
+          </div>
+
+          <div class="channel-help" hidden>
+            <strong>扫码登录个人号</strong>
+            <p>需要在服务器设置 <code>WHATSAPP_WEB_ENABLED=true</code>。点击按钮后，用手机 WhatsApp「已关联的设备」扫描二维码。</p>
+            <p>二维码只显示在当前管理员页面，不会写入日志。个人号属于非官方接入，存在封号风险，建议使用测试号。</p>
+            <div class="channel-actions">
+              <button class="primary" type="button" id="whatsappWebLoginBtn">生成登录二维码</button>
+              <button class="ghost" type="button" id="whatsappWebLogoutBtn" hidden>退出登录</button>
+            </div>
+            <div id="whatsappWebQrWrap" class="qr-wrap" hidden>
+              <img id="whatsappWebQr" alt="WhatsApp 登录二维码" width="320" height="320">
+              <p>手机 WhatsApp → 设置 → 已关联的设备 → 关联设备，扫描上方二维码。</p>
+            </div>
+            <div id="whatsappWebError" class="form-error" hidden></div>
+          </div>
+
+          <p class="channel-note">WhatsApp 个人号统一在顶栏「上号」里添加、扫码和管理，可以挂多个账号。</p>
         </div>
-      </div>
+      </details>
+      <details class="channel-section" data-section="translate">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">翻译</span>
+          <span class="channel-section-desc">把客户消息自动翻译成中文</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="translateStatus">
+            <span class="channel-dot" id="translateDot" aria-hidden="true"></span>
+            <div>
+              <strong>翻译服务</strong>
+              <span id="translateStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <form id="whatsappForm" class="channel-form">
-        <label>
-          WhatsApp 访问 Token
-          <input
-            id="whatsappTokenInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Meta 永久访问 Token"
-            maxlength="1000"
-          >
-        </label>
-        <label>
-          Phone Number ID
-          <input
-            id="whatsappPhoneInput"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Meta 后台的 Phone Number ID"
-            maxlength="100"
-          >
-        </label>
-        <label>
-          Webhook Verify Token
-          <input
-            id="whatsappVerifyInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="自定义校验串，与 Meta 后台填写一致"
-            maxlength="200"
-          >
-        </label>
-        <label>
-          App Secret
-          <input
-            id="whatsappSecretInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="用于校验 X-Hub-Signature-256"
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">保存前会调用 Graph API 校验 Token 和 Phone Number ID。留空的密钥字段保持原值，页面不会回显密钥。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="whatsappSaveBtn">保存 WhatsApp 配置</button>
-          <button class="ghost" type="button" id="whatsappClearBtn" hidden>清除 WhatsApp 配置</button>
+          <form id="translateForm" class="channel-form">
+            <label>
+              翻译通道
+              <select id="translateProvider">
+                <option value="google">Google Cloud Translation API（官方，需要 Key）</option>
+                <option value="google-web">Google 网页翻译 · translate.googleapis.com（无需 Key）</option>
+                <option value="google-web-main">Google 网页翻译 · translate.google.com（无需 Key）</option>
+                <option value="google-chrome">Google Chrome 翻译接口（无需 Key）</option>
+                <option value="mymemory">MyMemory 免费翻译（无需 Key，有额度限制）</option>
+              </select>
+            </label>
+            <label id="translateKeyLabel">
+              Google Cloud Translation API Key
+              <input
+                id="translateKeyInput"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="AIza...（需要启用 Cloud Translation API）"
+                maxlength="200"
+              >
+            </label>
+            <p class="channel-note">官方 API 需要 Key，保存前会验证。其余通道均无需 Key：Google 网页翻译、Chrome 翻译接口、MyMemory。它们都不是 Google 官方 API，可能限流或失效；当前通道失败时会自动尝试其他免费通道。</p>
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="translateSaveBtn">验证并保存</button>
+              <button class="ghost" type="button" id="translateClearBtn" hidden>清除 Key</button>
+            </div>
+            <div id="translateError" class="form-error" hidden></div>
+          </form>
+
+          <div class="channel-help" id="translateKeyHelp">
+            <strong>怎么获取 Key？</strong>
+            <p>在 Google Cloud Console 启用 Cloud Translation API，创建 API Key 后填入这里。Key 仅用于服务端调用，不会发送到浏览器。没有 Key 时可在上方切换任意一个免费备用通道。</p>
+          </div>
         </div>
-        <div id="whatsappError" class="form-error" hidden></div>
-      </form>
+      </details>
+      <details class="channel-section" data-section="ai">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">AI 自动回复</span>
+          <span class="channel-section-desc">配置模型、回复模式和回复时段</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="aiStatus">
+            <span class="channel-dot" id="aiDot" aria-hidden="true"></span>
+            <div>
+              <strong>AI 自动回复</strong>
+              <span id="aiStatusText">正在检查配置…</span>
+            </div>
+          </div>
 
-      <div class="channel-help">
-        <strong>Webhook 地址</strong>
-        <p><code id="whatsappWebhookUrl">/webhook/whatsapp</code></p>
-        <p>在 Meta 后台把回调地址填成上面的完整 HTTPS 地址，并填写相同的 Verify Token。App Secret 用于校验消息签名。</p>
-      </div>
+          <form id="aiForm" class="channel-form">
+            <label class="checkline">
+              <input id="aiEnabled" type="checkbox">
+              启用 AI 自动回复（总开关）
+            </label>
 
-      <div class="channel-divider"></div>
+            <label>
+              服务商预设
+              <select id="aiPreset">
+                <option value="custom">自定义 OpenAI 兼容接口</option>
+                <option value="pollinations">Pollinations 免费接口（无需 Key）</option>
+                <option value="ollama">本地 Ollama（无需 Key）</option>
+                <option value="openai">OpenAI</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="qwen">通义千问（DashScope 兼容模式）</option>
+                <option value="zhipu">智谱 GLM</option>
+              </select>
+              <span class="channel-note preset-hint" id="aiPresetHint" hidden></span>
+            </label>
 
-      <div class="channel-status" id="whatsappWebStatus">
-        <span class="channel-dot" id="whatsappWebDot" aria-hidden="true"></span>
-        <div>
-          <strong>WhatsApp 个人号（Web 扫码）</strong>
-          <span id="whatsappWebStatusText">正在检查配置…</span>
+            <label>
+              API 地址
+              <input id="aiBaseUrl" type="url" spellcheck="false" maxlength="300" placeholder="https://api.openai.com/v1">
+            </label>
+
+            <label id="aiKeyLabel">
+              API Key <span class="channel-note">（免费/本地接口可留空）</span>
+              <input id="aiApiKey" type="password" autocomplete="off" spellcheck="false" maxlength="500" placeholder="sk-...">
+            </label>
+
+            <label>
+              模型
+              <input id="aiModel" type="text" spellcheck="false" maxlength="100" placeholder="gpt-4o-mini">
+            </label>
+
+            <label>
+              默认回复模式
+              <select id="aiDefaultMode">
+                <option value="suggest">只生成建议</option>
+                <option value="auto">自动回复</option>
+                <option value="first">仅首次接待</option>
+                <option value="after_hours">非工作时间</option>
+                <option value="off">关闭</option>
+              </select>
+            </label>
+
+            <label>
+              系统提示词
+              <textarea id="aiSystemPrompt" rows="5" maxlength="4000" placeholder="定义 AI 的身份、语气和业务边界"></textarea>
+            </label>
+
+            <div class="ai-form-grid">
+              <label>
+                工作时间开始
+                <input id="aiWorkStart" type="time" value="09:00">
+              </label>
+              <label>
+                工作时间结束
+                <input id="aiWorkEnd" type="time" value="18:00">
+              </label>
+              <label>
+                时区
+                <input id="aiWorkTimezone" type="text" maxlength="60" value="Asia/Shanghai">
+              </label>
+            </div>
+
+            <label>
+              回复延迟（毫秒）
+              <input id="aiDelayMs" type="number" min="0" max="60000" step="100" value="1500">
+            </label>
+
+            <label class="checkline">
+              <input id="aiIncludeGroups" type="checkbox">
+              群聊也启用 AI 自动回复
+            </label>
+
+            <p class="channel-note">支持 OpenAI、DeepSeek、通义千问、智谱等 OpenAI 兼容接口。Key 只保存在服务器数据库，不会回显到页面。AI 只处理已分配给客服的会话，并受员工权限和员工自己的 AI 开关控制。</p>
+
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="aiSaveBtn">保存 AI 配置</button>
+              <button class="ghost" type="button" id="aiTestBtn">测试连接</button>
+              <button class="ghost" type="button" id="aiClearBtn" hidden>清除 Key</button>
+            </div>
+            <div id="aiError" class="form-error" hidden></div>
+          </form>
+
+          <div class="channel-help">
+            <strong>回复模式说明</strong>
+            <p><b>只生成建议</b>：AI 生成草稿，客服确认后发送。<b>自动回复</b>：每条新客户消息自动回复。<b>仅首次接待</b>：只在还没有人工回复时自动回复一次。<b>非工作时间</b>：只在设置的工作时间之外自动回复。</p>
+          </div>
         </div>
-      </div>
-
-      <div class="channel-help">
-        <strong>扫码登录个人号</strong>
-        <p>需要在服务器设置 <code>WHATSAPP_WEB_ENABLED=true</code>。点击按钮后，用手机 WhatsApp「已关联的设备」扫描二维码。</p>
-        <p>二维码只显示在当前管理员页面，不会写入日志。个人号属于非官方接入，存在封号风险，建议使用测试号。</p>
-        <div class="channel-actions">
-          <button class="primary" type="button" id="whatsappWebLoginBtn">生成登录二维码</button>
-          <button class="ghost" type="button" id="whatsappWebLogoutBtn" hidden>退出登录</button>
-        </div>
-        <div id="whatsappWebQrWrap" class="qr-wrap" hidden>
-          <img id="whatsappWebQr" alt="WhatsApp 登录二维码" width="320" height="320">
-          <p>手机 WhatsApp → 设置 → 已关联的设备 → 关联设备，扫描上方二维码。</p>
-        </div>
-        <div id="whatsappWebError" class="form-error" hidden></div>
-      </div>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="translateStatus">
-        <span class="channel-dot" id="translateDot" aria-hidden="true"></span>
-        <div>
-          <strong>翻译服务</strong>
-          <span id="translateStatusText">正在检查配置…</span>
-        </div>
-      </div>
-
-      <form id="translateForm" class="channel-form">
-        <label>
-          翻译通道
-          <select id="translateProvider">
-            <option value="google">Google Cloud Translation API（官方，需要 Key）</option>
-            <option value="google-web">Google 网页翻译 · translate.googleapis.com（无需 Key）</option>
-            <option value="google-web-main">Google 网页翻译 · translate.google.com（无需 Key）</option>
-            <option value="google-chrome">Google Chrome 翻译接口（无需 Key）</option>
-            <option value="mymemory">MyMemory 免费翻译（无需 Key，有额度限制）</option>
-          </select>
-        </label>
-        <label id="translateKeyLabel">
-          Google Cloud Translation API Key
-          <input
-            id="translateKeyInput"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="AIza...（需要启用 Cloud Translation API）"
-            maxlength="200"
-          >
-        </label>
-        <p class="channel-note">官方 API 需要 Key，保存前会验证。其余通道均无需 Key：Google 网页翻译、Chrome 翻译接口、MyMemory。它们都不是 Google 官方 API，可能限流或失效；当前通道失败时会自动尝试其他免费通道。</p>
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="translateSaveBtn">验证并保存</button>
-          <button class="ghost" type="button" id="translateClearBtn" hidden>清除 Key</button>
-        </div>
-        <div id="translateError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-help" id="translateKeyHelp">
-        <strong>怎么获取 Key？</strong>
-        <p>在 Google Cloud Console 启用 Cloud Translation API，创建 API Key 后填入这里。Key 仅用于服务端调用，不会发送到浏览器。没有 Key 时可在上方切换任意一个免费备用通道。</p>
-      </div>
-
-      <div class="channel-divider"></div>
-
-      <div class="channel-status" id="aiStatus">
-        <span class="channel-dot" id="aiDot" aria-hidden="true"></span>
-        <div>
-          <strong>AI 自动回复</strong>
-          <span id="aiStatusText">正在检查配置…</span>
-        </div>
-      </div>
-
-      <form id="aiForm" class="channel-form">
-        <label class="checkline">
-          <input id="aiEnabled" type="checkbox">
-          启用 AI 自动回复（总开关）
-        </label>
-
-        <label>
-          服务商预设
-          <select id="aiPreset">
-            <option value="custom">自定义 OpenAI 兼容接口</option>
-            <option value="pollinations">Pollinations 免费接口（无需 Key）</option>
-            <option value="ollama">本地 Ollama（无需 Key）</option>
-            <option value="openai">OpenAI</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="qwen">通义千问（DashScope 兼容模式）</option>
-            <option value="zhipu">智谱 GLM</option>
-          </select>
-          <span class="channel-note preset-hint" id="aiPresetHint" hidden></span>
-        </label>
-
-        <label>
-          API 地址
-          <input id="aiBaseUrl" type="url" spellcheck="false" maxlength="300" placeholder="https://api.openai.com/v1">
-        </label>
-
-        <label id="aiKeyLabel">
-          API Key <span class="channel-note">（免费/本地接口可留空）</span>
-          <input id="aiApiKey" type="password" autocomplete="off" spellcheck="false" maxlength="500" placeholder="sk-...">
-        </label>
-
-        <label>
-          模型
-          <input id="aiModel" type="text" spellcheck="false" maxlength="100" placeholder="gpt-4o-mini">
-        </label>
-
-        <label>
-          默认回复模式
-          <select id="aiDefaultMode">
-            <option value="suggest">只生成建议</option>
-            <option value="auto">自动回复</option>
-            <option value="first">仅首次接待</option>
-            <option value="after_hours">非工作时间</option>
-            <option value="off">关闭</option>
-          </select>
-        </label>
-
-        <label>
-          系统提示词
-          <textarea id="aiSystemPrompt" rows="5" maxlength="4000" placeholder="定义 AI 的身份、语气和业务边界"></textarea>
-        </label>
-
-        <div class="ai-form-grid">
-          <label>
-            工作时间开始
-            <input id="aiWorkStart" type="time" value="09:00">
-          </label>
-          <label>
-            工作时间结束
-            <input id="aiWorkEnd" type="time" value="18:00">
-          </label>
-          <label>
-            时区
-            <input id="aiWorkTimezone" type="text" maxlength="60" value="Asia/Shanghai">
-          </label>
-        </div>
-
-        <label>
-          回复延迟（毫秒）
-          <input id="aiDelayMs" type="number" min="0" max="60000" step="100" value="1500">
-        </label>
-
-        <label class="checkline">
-          <input id="aiIncludeGroups" type="checkbox">
-          群聊也启用 AI 自动回复
-        </label>
-
-        <p class="channel-note">支持 OpenAI、DeepSeek、通义千问、智谱等 OpenAI 兼容接口。Key 只保存在服务器数据库，不会回显到页面。AI 只处理已分配给客服的会话，并受员工权限和员工自己的 AI 开关控制。</p>
-
-        <div class="channel-actions">
-          <button class="primary" type="submit" id="aiSaveBtn">保存 AI 配置</button>
-          <button class="ghost" type="button" id="aiTestBtn">测试连接</button>
-          <button class="ghost" type="button" id="aiClearBtn" hidden>清除 Key</button>
-        </div>
-        <div id="aiError" class="form-error" hidden></div>
-      </form>
-
-      <div class="channel-help">
-        <strong>回复模式说明</strong>
-        <p><b>只生成建议</b>：AI 生成草稿，客服确认后发送。<b>自动回复</b>：每条新客户消息自动回复。<b>仅首次接待</b>：只在还没有人工回复时自动回复一次。<b>非工作时间</b>：只在设置的工作时间之外自动回复。</p>
-      </div>
+      </details>
     </div>
   </div>
 
@@ -892,17 +1378,61 @@
     <div class="modal-card appearance-card" role="dialog" aria-modal="true" aria-labelledby="appearanceTitle">
       <header class="modal-head">
         <div>
-          <h3 id="appearanceTitle">界面风格</h3>
-          <p>选一个喜欢的配色。设置只保存在当前浏览器。</p>
+          <h3 id="appearanceTitle">外观与提示音</h3>
+          <p>配色和铃声都只保存在当前浏览器。</p>
         </div>
         <button id="appearanceClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
+      <div class="section-label">界面风格</div>
       <div id="themeGrid" class="theme-grid"></div>
-      <p class="channel-note">夕阳橙是默认主题；如果觉得左侧和右侧反差太大，可以试试暖纸白或深海蓝。</p>
+      <div class="section-label appearance-sound-label">新消息提示音</div>
+      <div id="soundGrid" class="theme-grid"></div>
+      <p id="soundSummary" class="channel-note"></p>
     </div>
   </div>
 
-  <div id="passwordModal" class="modal" hidden>
+  <div id="contactModal" class="modal" hidden>
+    <div class="modal-card contact-card" role="dialog" aria-modal="true" aria-labelledby="contactTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="contactTitle">租用 / 续费联系</h3>
+          <p>整套系统可按月租用，也可以代部署到你自己的服务器。</p>
+        </div>
+        <button id="contactClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="contact-body">
+        <img id="contactQr" class="contact-qr" alt="联系二维码" hidden>
+        <dl class="contact-list">
+          <div id="contactTelegramRow" hidden><dt>Telegram</dt><dd id="contactTelegram"></dd></div>
+          <div id="contactWechatRow" hidden><dt>微信</dt><dd id="contactWechat"></dd></div>
+        </dl>
+        <p id="contactNote" class="channel-note" hidden></p>
+      </div>
+    </div>
+  </div>
+
+  <div id="accountQrModal" class="modal" hidden>
+    <div class="modal-card qr-card" role="dialog" aria-modal="true" aria-labelledby="accountQrTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="accountQrTitle">扫码添加账号</h3>
+          <p id="accountQrSub">用手机扫一下就能加上这个号</p>
+        </div>
+        <button id="accountQrClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="qr-body">
+        <img id="accountQrImage" alt="添加账号二维码">
+        <p id="accountQrLink" class="qr-link"></p>
+        <div id="accountQrManual" class="qr-manual" hidden>
+          <input id="accountQrHandle" type="text" autocomplete="off" placeholder="输入这个号在平台上的用户名">
+          <button id="accountQrGenerate" class="primary" type="button">生成二维码</button>
+        </div>
+        <button id="accountQrCopy" class="ghost" type="button">复制链接</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="passwordModal" class="modal modal-stacked" hidden>
     <div class="modal-card password-card" role="dialog" aria-modal="true" aria-labelledby="passwordTitle">
       <header class="modal-head">
         <div>
@@ -930,30 +1460,136 @@
     </div>
   </div>
 
+  <div id="accountsModal" class="modal" hidden>
+    <div class="modal-card accounts-card" role="dialog" aria-modal="true" aria-labelledby="accountsTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="accountsTitle">上号 · 账号池</h3>
+          <p>本组的人在这里上本组的号：① 选类型填名称 → ② 添加 → ③ 按提示扫码，或上传登录状态。Bot 只要粘 Token，不用扫码。组长、客服能上号，号自动归到本组；统计员只读。超级管理员可以替任意小组上号，在「归属分组」里选好是哪个组。</p>
+        </div>
+        <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <div id="accountsPoolSummary" class="admin-channel-summary"></div>
+
+      <div class="accounts-layout">
+        <section class="accounts-add">
+          <div class="section-label">挂新账号</div>
+          <form id="accountsAddForm" class="admin-form">
+            <label>账号类型
+              <select id="accountsNewChannel">
+                <option value="telegram_bot">Telegram Bot（填 Token，不用扫码）</option>
+                <option value="telegram_user">Telegram 个人号</option>
+                <option value="whatsapp_web">WhatsApp 个人号</option>
+                <option value="facebook">Facebook 账号</option>
+              </select>
+            </label>
+            <label>账号名称
+              <input id="accountsNewLabel" maxlength="60" placeholder="例如：客服号 1（Bot 可留空）">
+            </label>
+            <label id="accountsNewTokenWrap" hidden>Bot Token
+              <input id="accountsNewToken" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="从 @BotFather 获取，例如 123456:ABC...">
+            </label>
+            <label>归属分组
+              <select id="accountsNewGroup">
+                <option value="">不分组（超管可见）</option>
+              </select>
+              <span id="accountsNewGroupHint" class="field-hint" hidden></span>
+            </label>
+            <button class="primary" type="submit">添加账号</button>
+            <div id="accountsAddMessage" class="form-error" hidden></div>
+          </form>
+
+          <details class="admin-advanced" id="accountsBatchWrap" hidden>
+            <summary>批量上 Bot（每行一个 Token）</summary>
+            <div class="admin-block">
+              <p class="channel-note">每行一个 BotFather Token，可写成「Token 名称」，名称可省略；省略时自动使用机器人用户名。一次最多 20 个。</p>
+              <form id="adminBatchBotForm" class="admin-form batch-bot-form">
+                <textarea id="adminBatchBotTokens" rows="6" spellcheck="false" placeholder="123456:ABC... 客服 Bot 1&#10;789012:DEF... 客服 Bot 2"></textarea>
+                <button class="primary" type="submit">批量添加并启动</button>
+                <div id="adminBatchBotMessage" class="batch-result" hidden></div>
+              </form>
+            </div>
+          </details>
+
+          <p class="channel-note">Bot 粘 Token 即上线；飞机号 / WhatsApp 添加后点「扫码登录」用手机扫；Facebook 没有二维码，先在本机执行 <code>npm run facebook:login</code> 生成 storage-state.json，再点「上传登录状态」。二维码只显示在当前管理员页面。</p>
+        </section>
+
+        <section class="accounts-list-wrap">
+          <div class="accounts-list-head">
+            <div class="section-label">已挂账号</div>
+            <button id="accountsRefresh" class="ghost" type="button">刷新</button>
+          </div>
+          <div id="accountsList" class="accounts-list admin-account-list"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="groupsModal" class="modal" hidden>
+    <div class="modal-card team-card groups-card" role="dialog" aria-modal="true" aria-labelledby="groupsTitle">
+      <header class="modal-head">
+        <div>
+          <h3 id="groupsTitle">分组与管理员</h3>
+          <p>超级管理员建分组、发一次性邀请码；管理员用邀请码自己开通账号，再管理本组客服和接待规则。</p>
+          <p class="build-stamp">界面版本 <span data-build-stamp>读取中…</span>（看不到「本组接单号」说明还是旧界面，按 F5 或 Ctrl+Shift+R 强刷）</p>
+        </div>
+        <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      </header>
+
+      <div class="group-toolbar">
+        <span class="group-toolbar-hint">点分组里的标题展开或收起；套餐、管理员、接单号、接待规则各占一段。</span>
+        <div class="group-toolbar-actions">
+          <button id="groupsExpandAll" class="ghost" type="button">全部展开</button>
+          <button id="groupsCollapseAll" class="ghost" type="button">全部收起</button>
+        </div>
+      </div>
+
+      <details id="createGroupBox" class="group-create" hidden>
+        <summary class="group-create-head">新建分组</summary>
+        <form id="createGroupForm" class="group-create-body">
+          <label>
+            分组名称
+            <input id="newGroupName" maxlength="40" placeholder="例如 华东一组" required>
+          </label>
+          <button class="primary" type="submit">创建分组</button>
+          <div id="createGroupError" class="form-error" hidden></div>
+        </form>
+      </details>
+
+      <div class="section-label">分组列表</div>
+      <div id="groupList" class="group-list"></div>
+    </div>
+  </div>
+
   <div id="adminModal" class="modal" hidden>
     <div class="modal-card admin-card" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
       <header class="modal-head">
         <div>
           <h3 id="adminTitle">管理员控制台</h3>
-          <p>系统状态、员工、审计、数据、渠道和安全设置。</p>
+          <p id="adminSubtitle">左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。</p>
         </div>
         <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
-      <div class="admin-tabs" role="tablist" aria-label="管理功能">
-        <button class="admin-tab active" type="button" data-admin-tab="overview">系统状态</button>
-        <button class="admin-tab" type="button" data-admin-tab="employees">员工账号</button>
-        <button class="admin-tab" type="button" data-admin-tab="audit">审计日志</button>
-        <button class="admin-tab" type="button" data-admin-tab="data">数据管理</button>
-        <button class="admin-tab" type="button" data-admin-tab="channels">渠道诊断</button>
-        <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
-      </div>
+      <div class="admin-shell">
+        <nav class="admin-nav" role="tablist" aria-label="管理功能">
+          <button class="admin-tab active" type="button" data-admin-tab="overview">运行概览</button>
+          <button class="admin-tab" type="button" data-admin-tab="channels">账号与渠道</button>
+          <button class="admin-tab" type="button" data-admin-tab="employees">员工与分组</button>
+          <button class="admin-tab" type="button" data-admin-tab="data">数据与备份</button>
+          <button class="admin-tab" type="button" data-admin-tab="audit">操作记录</button>
+          <button class="admin-tab" type="button" data-admin-tab="security">安全设置</button>
+          <button class="admin-tab" type="button" data-admin-tab="contact">平台信息</button>
+        </nav>
 
-      <div class="admin-panels">
+        <div class="admin-main">
+          <p id="adminTabHint" class="admin-tab-hint"></p>
+          <div class="admin-panels">
         <section class="admin-panel" data-admin-panel="overview">
           <div class="admin-toolbar">
             <div>
-              <h4>系统状态</h4>
+              <h4>运行状态</h4>
               <p>服务、内存、磁盘、数据库和渠道连接情况。</p>
             </div>
             <button id="adminSystemRefresh" class="ghost" type="button">刷新</button>
@@ -961,7 +1597,7 @@
           <div id="adminSystemCards" class="stats-cards"></div>
           <div class="admin-two-col">
             <div class="admin-block">
-              <h4>个人号在线</h4>
+              <h4>渠道账号在线</h4>
               <div id="adminAccountSummary" class="admin-kv"></div>
             </div>
             <div class="admin-block">
@@ -969,15 +1605,39 @@
               <div id="adminRecentErrors" class="admin-log"></div>
             </div>
           </div>
+          <div class="admin-block">
+            <h4>分组套餐</h4>
+            <p>每个组的客服席位与到期时间；到期后该组全员登不上，数据保留。</p>
+            <div id="adminPlanList" class="admin-kv"></div>
+            <div class="channel-actions">
+              <button id="adminOpenPlans" class="ghost" type="button">设置套餐 / 续期</button>
+            </div>
+          </div>
         </section>
 
         <section class="admin-panel" data-admin-panel="employees" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>员工账号</h4>
-              <p>新建、重置密码、停用/启用、强制下线，并查看个人号绑定数量和当前接待会话。</p>
+              <h4>员工与分组</h4>
+              <p>新建、重置密码、停用/启用、强制下线、删除账号，并查看当前接待会话。渠道账号由管理员统一管理。</p>
             </div>
-            <button id="adminOpenTeam" class="ghost" type="button">完整团队管理</button>
+            <button id="adminOpenTeam" class="ghost" type="button">团队管理</button>
+            <button id="adminOpenGroups" class="ghost" type="button">分组 / 套餐</button>
+          </div>
+          <div class="admin-filter-bar">
+            <input id="adminUserSearch" type="search" placeholder="搜用户名或显示名" autocomplete="off">
+            <select id="adminUserRoleFilter" aria-label="按角色筛选">
+              <option value="">全部角色</option>
+              <option value="super_admin">超级管理员</option>
+              <option value="admin">管理员（组长）</option>
+              <option value="agent">客服</option>
+              <option value="viewer">统计员</option>
+            </select>
+            <select id="adminUserStatusFilter" aria-label="按状态筛选">
+              <option value="">全部状态</option>
+              <option value="1">启用</option>
+              <option value="0">停用</option>
+            </select>
           </div>
           <div class="admin-table-wrap">
             <table class="admin-table">
@@ -987,14 +1647,16 @@
                   <th>角色</th>
                   <th>状态</th>
                   <th>接待中</th>
-                  <th>个人号</th>
+                  <th>渠道账号</th>
                   <th>两步验证</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody id="adminUserRows"></tbody>
             </table>
+            <p id="adminUserEmpty" class="admin-empty" hidden>没有符合条件的员工。</p>
           </div>
+          <div id="adminAgentQuota" class="admin-quota" hidden></div>
           <form id="adminCreateUserForm" class="admin-form admin-create-user">
             <h4>新增员工</h4>
             <div class="admin-form-grid">
@@ -1005,10 +1667,14 @@
                 <select id="adminNewRole">
                   <option value="agent">客服</option>
                   <option value="viewer">统计员（只读）</option>
-                  <option value="admin">管理员</option>
+                  <option value="admin">管理员（组长）</option>
                 </select>
               </label>
+              <label>分组
+                <select id="adminNewGroup"></select>
+              </label>
             </div>
+            <p class="channel-note">选「管理员（组长）」会同时把他设为该组组长，原组长降为客服；统计员不选分组就看不到任何账号。</p>
             <button class="primary" type="submit">创建账号</button>
             <div id="adminUserMessage" class="form-error" hidden></div>
           </form>
@@ -1017,8 +1683,8 @@
         <section class="admin-panel" data-admin-panel="audit" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>审计日志</h4>
-              <p>登录、账号变更、个人号绑定、导出、备份和渠道配置都会记录。</p>
+              <h4>操作记录</h4>
+              <p>登录、账号变更、渠道账号管理、导出、备份和渠道配置都会记录。</p>
             </div>
             <div class="admin-toolbar-actions">
               <input id="adminAuditAction" placeholder="筛选动作，例如 auth.login">
@@ -1031,7 +1697,7 @@
         <section class="admin-panel" data-admin-panel="data" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>数据管理</h4>
+              <h4>数据与备份</h4>
               <p>备份数据库、下载备份、导出会话 CSV 和清理旧消息。</p>
             </div>
             <button id="adminDataRefresh" class="ghost" type="button">刷新</button>
@@ -1063,23 +1729,54 @@
         <section class="admin-panel" data-admin-panel="channels" hidden>
           <div class="admin-toolbar">
             <div>
-              <h4>渠道诊断</h4>
-              <p>查看 Telegram、WhatsApp 和个人号连接状态、最近错误，并重连账号。</p>
+              <h4>账号与渠道</h4>
+              <p>这一页只看：每个号在不在线、每个号进来过多少客户。账号由各分组组长在「上号」里添加并归到本组，渠道密钥在「渠道配置」里填；客户分给谁由组长在会话里处理。</p>
             </div>
-            <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
+            <div class="admin-toolbar-actions">
+              <button id="adminOpenPool" class="primary" type="button">去上号</button>
+              <button id="adminOpenChannels" class="ghost" type="button">渠道配置</button>
+              <button id="adminDiagRefresh" class="ghost" type="button">刷新</button>
+            </div>
           </div>
-          <div id="adminDiagnostics" class="admin-diag"></div>
-          <form id="adminTelegramTestForm" class="admin-form">
-            <h4>测试 Telegram Bot Token</h4>
-            <div class="admin-inline">
-              <input id="adminTelegramTestToken" type="password" placeholder="只测试，不保存">
-              <button class="primary" type="submit">测试</button>
-            </div>
-            <div id="adminTelegramTestResult" class="channel-note"></div>
-          </form>
+
+          <div id="adminChannelSummary" class="admin-channel-summary"></div>
+
           <div class="admin-block">
-            <h4>个人号账号</h4>
+            <h4 class="admin-step-title"><span class="admin-step">①</span> 每个号的状态</h4>
+            <p class="channel-note">在线 = 正在收消息；待扫码 = 还没登录；掉线 = 需要重新扫码。</p>
+            <div id="adminDiagnostics" class="admin-diag"></div>
             <div id="adminDiagnosticAccounts" class="admin-account-list"></div>
+          </div>
+
+        </section>
+
+        <section class="admin-panel" data-admin-panel="contact" hidden>
+          <div class="admin-toolbar">
+            <div>
+              <h4>平台信息</h4>
+              <p>联系方式显示在登录页（招租）和组长看到的套餐到期提示（续费）。留空则那一处不显示。</p>
+            </div>
+            <button id="adminContactRefresh" class="ghost" type="button">刷新</button>
+          </div>
+
+          <div class="admin-block">
+            <form id="adminContactForm" class="admin-form">
+              <label class="admin-check">
+                <input id="adminContactEnabled" type="checkbox" checked>
+                在页面上显示联系方式
+              </label>
+              <div class="admin-form-grid">
+                <label>Telegram<input id="adminContactTelegram" maxlength="64" placeholder="例如 @yourid"></label>
+                <label>微信<input id="adminContactWechat" maxlength="64" placeholder="例如 your_wechat"></label>
+              </div>
+              <label>一句话说明<input id="adminContactNote" maxlength="200" placeholder="例如：整套系统按月租用，可代部署到你的服务器"></label>
+              <label>二维码<input id="adminContactQr" maxlength="500" placeholder="https://t.me/yourid 或图片地址，可留空"></label>
+              <p class="channel-note">填 t.me、微信这类链接会自动生成二维码；已经有图片就填图片地址（png/jpg/svg 等）。</p>
+              <div class="admin-actions">
+                <button class="primary" type="submit">保存</button>
+              </div>
+              <div id="adminContactMessage" class="channel-note"></div>
+            </form>
           </div>
         </section>
 
@@ -1110,8 +1807,9 @@
 
           <div class="admin-block">
             <h4>管理员 IP 白名单</h4>
-            <p class="channel-note">留空表示不限制。支持 IPv4、IPv6 和 CIDR，每行一个或用逗号分隔。当前 IP：<code id="adminCurrentIp">—</code></p>
+            <p class="channel-note">留空表示不限制。支持 IPv4、IPv6 和 CIDR，每行一个或用逗号分隔。</p>
             <textarea id="adminIpAllowlist" rows="4" placeholder="例如：&#10;127.0.0.1&#10;10.0.0.0/8"></textarea>
+            <p class="channel-note">当前 IP：<code id="adminCurrentIp">—</code></p>
             <div class="admin-actions">
               <button id="adminIpSave" class="primary" type="button">保存白名单</button>
             </div>
@@ -1148,6 +1846,118 @@
     </div>
   </div>
 
+    </div>
+  </div>
+
+
+  <div id="imageViewer" class="image-viewer" role="dialog" aria-modal="true" aria-label="图片预览" hidden>
+    <div class="image-viewer-bar">
+      <span id="imageViewerTitle">图片预览</span>
+      <div class="image-viewer-actions">
+        <a id="imageViewerDownload" class="image-viewer-button" href="#" download>下载原图</a>
+        <button id="imageViewerClose" class="image-viewer-button" type="button" aria-label="关闭图片预览">关闭 ×</button>
+      </div>
+    </div>
+    <img id="imageViewerImage" alt="">
+  </div>
+
+  <section id="screenBoard" class="screen-board" hidden aria-label="数据大屏">
+    <div class="screen-sky" aria-hidden="true"></div>
+
+    <header class="screen-top">
+      <div class="screen-top-left">
+        <span class="screen-flag">CN</span>
+        <span class="screen-refresh"><i></i>数据 10 秒自动刷新</span>
+      </div>
+      <div class="screen-title">
+        <h1>ailis 数据分析大屏</h1>
+        <p>Data Visualization Page Design</p>
+      </div>
+      <div class="screen-top-right">
+        <span>新加坡时间(GMT+8)</span>
+        <span id="screenClock" class="screen-clock">—</span>
+        <button id="screenLogout" class="screen-logout" type="button" title="退出登录" aria-label="退出登录" hidden>退出</button>
+        <button id="screenReset" class="screen-reset" type="button" hidden
+                title="把今天的统计从现在重新计数，消息和会话一条都不删"
+                aria-label="重置今日统计">重置今日</button>
+        <button id="screenDetailBtn" class="screen-close" type="button" title="查看明细表" aria-label="查看明细表">≡</button>
+        <button id="screenClose" class="screen-close" type="button" aria-label="关闭大屏">×</button>
+      </div>
+    </header>
+
+    <div class="screen-grid">
+      <section class="panel panel-invite">
+        <header class="panel-head">
+          <h2 id="screenInviteTitle">邀请码：—</h2>
+        </header>
+        <p class="panel-sub">开启权限</p>
+        <ul id="screenFeatures" class="feature-list"></ul>
+        <footer class="panel-foot">端口型报表</footer>
+      </section>
+
+      <div id="screenKpis" class="kpi-row"></div>
+
+      <section class="gauge-wrap">
+        <div class="gauge">
+          <div class="gauge-ring ring-1"></div>
+          <div class="gauge-ring ring-2"></div>
+          <div class="gauge-ring ring-3"></div>
+          <div class="gauge-core">
+            <div>
+              <span class="gauge-label">今日总线索/有效</span>
+              <strong id="screenGaugeValue" class="gauge-value">0/0</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="screenTiles" class="tile-row"></div>
+
+      <section class="panel panel-leads">
+        <header class="panel-head">
+          <h2>线索情况</h2>
+          <span class="panel-deco">/////</span>
+        </header>
+        <div id="screenLeadCards" class="lead-cards"></div>
+      </section>
+
+      <section class="panel panel-note">
+        <header class="panel-head">
+          <h2>账号概况</h2>
+          <span class="panel-deco">/////</span>
+        </header>
+        <div id="screenNoteList" class="note-list"></div>
+      </section>
+
+      <section class="panel panel-table">
+        <header class="panel-head">
+          <h2>实时列表数据</h2>
+          <span class="panel-deco">/////</span>
+        </header>
+        <div class="table-wrap">
+          <table class="screen-table">
+            <thead>
+              <tr>
+                <th>APP</th>
+                <th>头像</th>
+                <th>用户名</th>
+                <th>昵称</th>
+                <th>备注</th>
+                <th>今日重复/总重复</th>
+                <th>今日线索/总线索</th>
+                <th>在线</th>
+              </tr>
+            </thead>
+            <tbody id="screenRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div id="screenLoading" class="screen-loading" hidden>加载中…</div>
+  </section>
+
   <script src="/app.js"></script>
+  <script src="/screen.js"></script>
 </body>
 </html>

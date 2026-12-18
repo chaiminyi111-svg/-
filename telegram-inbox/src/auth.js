@@ -110,7 +110,7 @@ function attachUser(db) {
     const tokenHash = sha256(token);
     const row = db.prepare(
       `SELECT s.token_hash, s.expires_at,
-              u.id, u.username, u.display_name, u.role, u.active,
+              u.id, u.username, u.display_name, u.role, u.active, u.group_id,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -133,13 +133,66 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function isSuperAdmin(user) {
+  return Boolean(user) && user.role === "super_admin";
+}
+
+function isGroupAdmin(user) {
+  return Boolean(user) && user.role === "admin";
+}
+
+function isAdmin(user) {
+  return isSuperAdmin(user) || isGroupAdmin(user);
+}
+
+// 组长级权限：本组管理员、客服、统计员一视同仁（超管只做配置，不参与上号）
+const LEADER_ROLES = new Set(["admin", "agent", "viewer"]);
+
+function isGroupLeader(user) {
+  return Boolean(user) && LEADER_ROLES.has(user.role);
+}
+
+// 超管保留只读/配置访问，具体能不能上号由服务层判断
+function requireLeaderOrAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isGroupLeader(req.user) && !isAdmin(req.user)) {
+    return res.status(403).json({ error: "需要组长权限" });
+  }
+  next();
+}
+
+function requireGroupLeader(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isGroupLeader(req.user)) return res.status(403).json({ error: "需要组长权限" });
+  next();
+}
+
 function requireAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: "请先登录" });
-  if (req.user.role !== "admin") return res.status(403).json({ error: "需要管理员权限" });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: "需要管理员权限" });
+  next();
+}
+
+function requireStaff(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (req.user.role === "viewer") return res.status(403).json({ error: "统计员账号只能查看统计数据" });
+  next();
+}
+
+function requireSuperAdmin(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "请先登录" });
+  if (!isSuperAdmin(req.user)) return res.status(403).json({ error: "需要超级管理员权限" });
   next();
 }
 
 module.exports = {
+  isSuperAdmin,
+  isGroupAdmin,
+  isAdmin,
+  isGroupLeader,
+  requireSuperAdmin,
+  requireGroupLeader,
+  requireLeaderOrAdmin,
   COOKIE_NAME,
   hashPassword,
   verifyPassword,
@@ -151,5 +204,6 @@ module.exports = {
   getSessionToken,
   attachUser,
   requireAuth,
-  requireAdmin
+  requireAdmin,
+  requireStaff
 };

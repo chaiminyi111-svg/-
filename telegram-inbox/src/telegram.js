@@ -1,7 +1,9 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
-const { getConversationById } = require("./store");
-const { autoAssignConversation } = require("./assignment");
+const { applyPendingOutbound, getConversationById } = require("./store");
+const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   displayNameFromTelegram,
   messagePreview,
@@ -12,6 +14,45 @@ const {
   toConversationSummary,
   toPublicMessage
 } = require("./util");
+
+// Bot API 只能下载 20MB 以内的文件，超过这个体积的媒体缓存也没意义。
+const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+const MEDIA_TYPES = new Set(["photo", "document", "video", "voice", "audio", "video_note", "sticker"]);
+const MEDIA_EXTENSION_BY_MIME = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/mp4": ".m4a",
+  "application/pdf": ".pdf"
+};
+const RETRYABLE_CODES = new Set(["NETWORK_ERROR", "BAD_RESPONSE", "FILE_ERROR"]);
+
+// 到 api.telegram.org 的连接会间歇性抖动，单次失败就让整张图片显示不出来。
+async function withRetry(task, { attempts = 3, baseDelayMs = 400 } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await task(attempt);
+    } catch (error) {
+      lastError = error;
+      const retryable = RETRYABLE_CODES.has(error?.code);
+      if (!retryable || attempt === attempts) break;
+      await sleep(baseDelayMs * attempt);
+    }
+  }
+  throw lastError;
+}
+
+function mediaExtension(fileName, mimeType) {
+  const fromName = path.extname(String(fileName || "")).toLowerCase();
+  if (fromName) return fromName;
+  return MEDIA_EXTENSION_BY_MIME[String(mimeType || "").toLowerCase()] || "";
+}
 
 class TelegramError extends Error {
   constructor(message, code = "TELEGRAM_ERROR", retryAfter = 0) {
@@ -312,23 +353,29 @@ function extractContent(message) {
   return { type: "unknown", body: "[暂不支持的消息类型]", meta: {} };
 }
 
-function createTelegramService({ db, config, logger, broadcaster, translate, hooks = {} }) {
-  const storedToken = getSetting(db, "telegram_bot_token", null);
-  const initialToken = storedToken !== null ? storedToken : config.telegramToken;
+function createTelegramService({ db, config, logger, broadcaster, translate, hooks = {}, token, accountId = null }) {
+  const storedToken = accountId ? null : getSetting(db, "telegram_bot_token", null);
+  const initialToken = token || (storedToken !== null ? storedToken : config.telegramToken);
   const client = new TelegramClient({
     token: initialToken,
     apiBase: config.telegramApiBase,
     logger
   });
 
-  let tokenSource = storedToken !== null
-    ? "database"
-    : (config.telegramToken ? "environment" : "none");
-  let tokenKey = client.configured
-    ? "telegram_offset_" + sha256(client.token).slice(0, 16)
-    : "telegram_offset_disabled";
+  let tokenSource = accountId
+    ? "account"
+    : storedToken !== null
+      ? "database"
+      : (config.telegramToken ? "environment" : "none");
+  let tokenKey = accountId
+    ? `telegram_bot_offset_${accountId}`
+    : client.configured
+      ? "telegram_offset_" + sha256(client.token).slice(0, 16)
+      : "telegram_offset_disabled";
   let offset = Number(getSetting(db, tokenKey, "0")) || 0;
   let running = false;
+  let botInfo = null;
+  let lastError = null;
   let loopPromise = null;
   let abortController = null;
   let updateQueue = Promise.resolve();
@@ -338,13 +385,25 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     else if (broadcaster && typeof broadcaster.broadcast === "function") broadcaster.broadcast(event);
   }
 
+  function conversationKey(rawChatId) {
+    return accountId ? `tgbot:${accountId}:${rawChatId}` : String(rawChatId);
+  }
+
+  function rawChatId(conversation) {
+    const key = String(conversation?.telegram_chat_id || "");
+    if (!accountId) return key;
+    const prefix = `tgbot:${accountId}:`;
+    return key.startsWith(prefix) ? key.slice(prefix.length) : key;
+  }
+
   async function ingestUpdate(update) {
     const message = update?.message || update?.edited_message;
     if (!message || !message.chat) return null;
     if (message.from?.is_bot) return null;
     if (!["private", "group", "supergroup", "channel"].includes(message.chat.type)) return null;
+    if (config.opsChatId && String(message.chat.id) === String(config.opsChatId)) return null;
 
-    const chatId = String(message.chat.id);
+    const chatId = conversationKey(String(message.chat.id));
     const from = message.from || message.chat;
     const content = extractContent(message);
     let translation = null;
@@ -374,12 +433,13 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
         const now = nowIso();
         db.prepare(
           `INSERT INTO conversations
-             (telegram_chat_id, channel, chat_type, title, username, status, assignee_id,
+             (telegram_chat_id, channel, account_id, chat_type, title, username, status, assignee_id,
               last_message_at, last_message_preview, last_message_direction,
               unread_count, created_at, updated_at)
-           VALUES (?, 'telegram', ?, ?, ?, 'open', NULL, ?, ?, 'in', 0, ?, ?)`
+           VALUES (?, 'telegram', ?, ?, ?, ?, 'open', NULL, ?, ?, 'in', 0, ?, ?)`
         ).run(
           chatId,
+          accountId,
           message.chat.type,
           title,
           username,
@@ -391,14 +451,15 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatId);
-        autoAssignConversation(db, conversation.id, config);
+        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
         created = true;
       } else {
         db.prepare(
           `UPDATE conversations
-           SET channel = 'telegram', chat_type = ?, title = ?, username = ?, updated_at = ?
+           SET channel = 'telegram', account_id = COALESCE(account_id, ?),
+               chat_type = ?, title = ?, username = ?, updated_at = ?
            WHERE id = ?`
-        ).run(message.chat.type, title, username, nowIso(), conversation.id);
+        ).run(accountId, message.chat.type, title, username, nowIso(), conversation.id);
       }
 
       const insert = db.prepare(
@@ -489,6 +550,16 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       });
     }
     emit(payload);
+    if (messageRow && MEDIA_TYPES.has(messageRow.message_type) && !payload.message?.meta?.localFile) {
+      cacheInboundMedia(messageRow.id, payload.message?.meta || {})
+        .then(cached => {
+          if (!cached) return;
+          const fresh = db.prepare("SELECT * FROM messages WHERE id = ?").get(messageRow.id);
+          if (!fresh) return;
+          emit({ type: "message.updated", conversation: payload.conversation, message: toPublicMessage(fresh) });
+        })
+        .catch(error => logger?.warn("缓存 Telegram 媒体失败", error.message));
+    }
     try {
       await hooks?.onInbound?.({
         conversation: payload.conversation,
@@ -510,29 +581,41 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       ? await translate.prepareOutbound(text, options.targetLanguage, conversation)
       : { text, language: null, meta: {} };
     const outboundText = prepared.text;
-    const sent = await client.sendMessage(conversation.telegram_chat_id, outboundText);
+    const sent = await client.sendMessage(rawChatId(conversation), outboundText);
     const createdAt = new Date(
       Number(sent.date || Math.floor(Date.now() / 1000)) * 1000
     ).toISOString();
     const now = nowIso();
 
     const messageId = withTransaction(db, () => {
-      const insert = db.prepare(
-        `INSERT INTO messages
-           (conversation_id, telegram_message_id, direction, sender_id, sender_name,
-            body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
-         VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
-      ).run(
-        conversation.id,
-        String(sent.message_id),
-        user.id,
-        user.displayName,
-        outboundText,
-        JSON.stringify({ via: options.via || "bot", ...(options.meta || {}), ...prepared.meta }),
-        prepared.language || null,
-        now,
-        createdAt
-      );
+      let rowId = options.pendingMessageId ? Number(options.pendingMessageId) : null;
+      if (rowId) {
+        applyPendingOutbound(db, rowId, {
+          telegramMessageId: String(sent.message_id),
+          body: outboundText,
+          meta: { via: options.via || "bot", ...(options.meta || {}), ...prepared.meta },
+          language: prepared.language,
+          createdAt,
+          now
+        });
+      } else {
+        rowId = Number(db.prepare(
+          `INSERT INTO messages
+             (conversation_id, telegram_message_id, direction, sender_id, sender_name,
+              body, message_type, meta_json, language, delivery_status, delivery_updated_at, created_at)
+           VALUES (?, ?, 'out', ?, ?, ?, 'text', ?, ?, 'sent', ?, ?)`
+        ).run(
+          conversation.id,
+          String(sent.message_id),
+          user.id,
+          user.displayName,
+          outboundText,
+          JSON.stringify({ via: options.via || "bot", ...(options.meta || {}), ...prepared.meta }),
+          prepared.language || null,
+          now,
+          createdAt
+        ).lastInsertRowid);
+      }
 
       db.prepare(
         `UPDATE conversations
@@ -544,7 +627,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
          WHERE id = ?`
       ).run(createdAt, messagePreview(outboundText), now, now, conversation.id);
 
-      return Number(insert.lastInsertRowid);
+      return rowId;
     });
 
     const conversationRow = getConversationById(db, conversation.id);
@@ -563,7 +646,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     if (!message?.telegram_message_id) {
       throw new TelegramError("这条消息缺少 Telegram 消息 ID，无法撤回", "INVALID_INPUT");
     }
-    await client.deleteMessage(conversation.telegram_chat_id, message.telegram_message_id);
+    await client.deleteMessage(rawChatId(conversation), message.telegram_message_id);
     return { remote: true };
   }
 
@@ -573,7 +656,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     }
 
     const sent = await client.sendMedia(
-      conversation.telegram_chat_id,
+      rawChatId(conversation),
       file.buffer,
       file.fileName,
       file.mimeType,
@@ -587,13 +670,22 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       Number(sent.date || Math.floor(Date.now() / 1000)) * 1000
     ).toISOString();
     const now = nowIso();
+    let localFile = "";
+    try {
+      localFile = `${Date.now()}-${crypto.randomUUID()}${mediaExtension(file.fileName, file.mimeType)}`;
+      fs.writeFileSync(path.join(mediaDir("outbound-media"), localFile), file.buffer, { mode: 0o600 });
+    } catch (error) {
+      localFile = "";
+      logger?.warn("保存外发媒体失败", error.message);
+    }
     const meta = {
       via: "bot",
       fileId: sentFile?.file_id || null,
       fileName: file.fileName,
       mimeType: file.mimeType,
       fileSize: file.buffer.length,
-      caption: file.caption || ""
+      caption: file.caption || "",
+      ...(localFile ? { localFile } : {})
     };
 
     const messageId = withTransaction(db, () => {
@@ -635,19 +727,59 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     return { message, conversation: summary };
   }
 
+  function mediaDir(subdir) {
+    const base = config.dataDir || path.join(config.root || process.cwd(), "data");
+    const dir = path.join(base, subdir);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    return dir;
+  }
+
+  async function downloadMedia(meta) {
+    const file = await withRetry(() => client.getFile(meta.fileId));
+    if (!file?.file_path) return null;
+    const response = await withRetry(() => client.downloadFile(file.file_path));
+    return {
+      response,
+      fileName: meta.fileName || path.basename(file.file_path),
+      mimeType: meta.mimeType || response.headers.get("content-type") || "application/octet-stream",
+      fileSize: Number(file.file_size || meta.fileSize || 0)
+    };
+  }
+
   async function getMedia(messageRow) {
     const meta = safeJsonParse(messageRow.meta_json, {});
     if (!meta.fileId) return null;
+    return downloadMedia(meta);
+  }
 
-    const file = await client.getFile(meta.fileId);
-    if (!file?.file_path) return null;
-    const response = await client.downloadFile(file.file_path);
-    const fallbackName = path.basename(file.file_path);
-    return {
-      response,
-      fileName: meta.fileName || fallbackName,
-      mimeType: meta.mimeType || response.headers.get("content-type") || "application/octet-stream"
-    };
+  // 收到媒体就落盘：显示不再依赖实时访问 api.telegram.org，file_id 过期后也还能看。
+  async function cacheInboundMedia(messageId, meta) {
+    if (!meta?.fileId) return null;
+    if (Number(meta.fileSize) > MEDIA_MAX_BYTES) return null;
+    const row = db.prepare("SELECT meta_json FROM messages WHERE id = ?").get(messageId);
+    if (!row) return null;
+    const current = safeJsonParse(row.meta_json, {});
+    if (current.localFile) return null;
+
+    const media = await downloadMedia(meta);
+    if (!media?.response?.body) return null;
+    const buffer = Buffer.from(await new Response(media.response.body).arrayBuffer());
+    if (!buffer.length || buffer.length > MEDIA_MAX_BYTES) return null;
+
+    const localFile = `${Date.now()}-${crypto.randomUUID()}${mediaExtension(media.fileName, media.mimeType)}`;
+    fs.writeFileSync(path.join(mediaDir("inbound-media"), localFile), buffer, { mode: 0o600 });
+    db.prepare("UPDATE messages SET meta_json = ? WHERE id = ?").run(
+      JSON.stringify({
+        ...current,
+        localFile,
+        fileName: current.fileName || media.fileName,
+        mimeType: current.mimeType || media.mimeType,
+        fileSize: current.fileSize || buffer.length
+      }),
+      messageId
+    );
+    return { localFile, fileSize: buffer.length };
   }
 
   async function pollLoop() {
@@ -692,6 +824,15 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     }
     if (running) return true;
 
+    try {
+      botInfo = normalizeBotInfo(await client.getMe({ timeoutMs: 10000 }));
+      lastError = null;
+    } catch (error) {
+      lastError = error.message;
+      logger.warn("Telegram Bot 校验失败", error.message);
+      if (accountId) return false;
+    }
+
     if (config.telegramDeleteWebhook) {
       try {
         await client.deleteWebhook();
@@ -725,8 +866,34 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     return {
       id: String(info.id),
       username: info.username ? String(info.username) : "",
-      firstName: info.first_name ? String(info.first_name) : ""
+      firstName: info.first_name ? String(info.first_name) : "",
+      name: info.first_name ? String(info.first_name) : (info.username ? String(info.username) : "")
     };
+  }
+
+  function status() {
+    return {
+      enabled: Boolean(client.configured),
+      accountId,
+      configured: Boolean(client.configured),
+      running,
+      loginInProgress: false,
+      qr: null,
+      me: botInfo,
+      error: lastError,
+      passwordRequired: false,
+      passwordHint: ""
+    };
+  }
+
+  async function beginLogin() {
+    await start();
+    return status();
+  }
+
+  async function logout() {
+    await stop();
+    return status();
   }
 
   async function validateToken(nextToken) {
@@ -785,16 +952,20 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     get configured() { return client.configured; },
     get tokenSource() { return tokenSource; },
     get running() { return running; },
+    status,
     validateToken,
     getBotInfo,
     updateToken,
+    beginLogin,
+    logout,
     start,
     stop,
     ingestUpdate,
     sendReply,
     sendMedia,
     deleteMessage,
-    getMedia
+    getMedia,
+    cacheInboundMedia
   };
 }
 
@@ -803,5 +974,6 @@ module.exports = {
   TelegramError,
   createTelegramService,
   extractContent,
-  chatTitle
+  chatTitle,
+  withRetry
 };

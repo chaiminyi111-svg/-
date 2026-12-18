@@ -1,0 +1,42 @@
+name: agent-pr
+
+# 服务器上的 agent 推送 agent/** 分支后，用仓库自带的 GITHUB_TOKEN 自动开 PR
+on:
+  push:
+    branches: ["agent/**"]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 开 PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+          BASE: feat/snapchat-channel
+        run: |
+          existing=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            echo "PR 已存在：#$existing"
+            exit 0
+          fi
+          if gh pr create --head "$BRANCH" --base "$BASE" \
+              --title "agent: ${BRANCH#agent/}" \
+              --body "由服务器上的 agent 自动提交，请审阅后再合并。" > /tmp/pr.log 2>&1; then
+            cat /tmp/pr.log
+            exit 0
+          fi
+          echo "::error::建 PR 失败，错误已推到 agent-pr-error 分支"
+          cat /tmp/pr.log
+          git config user.name "agent-pr"
+          git config user.email "agent-pr@local"
+          { echo "分支: $BRANCH"; echo "退出码: $?"; echo; cat /tmp/pr.log; } > pr-error.txt
+          git add pr-error.txt
+          git commit -q -m "chore: PR 创建失败日志"
+          git push -q origin HEAD:agent-pr-error
+          exit 1

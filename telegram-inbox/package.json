@@ -1,6 +1,6 @@
 {
   "name": "telegram-support-inbox",
-  "version": "0.1.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Telegram 客服统一收件箱，支持多客服分配、会话状态与私有化部署",
   "type": "commonjs",
@@ -13,14 +13,19 @@
     "test": "node --test",
     "reset-password": "node scripts/reset-password.js",
     "check:telegram": "node scripts/check-telegram.js",
-    "backup": "node scripts/backup.js"
+    "backup": "node scripts/backup.js",
+    "facebook:login": "node scripts/facebook-login.js",
+    "canned:template": "node scripts/copy-canned-template.js"
   },
   "dependencies": {
     "baileys": "7.0.0-rc14",
     "big-integer": "^1.6.52",
+    "compression": "^1.8.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "https-proxy-agent": "^7.0.6",
     "qrcode": "^1.5.4",
+    "socks-proxy-agent": "^8.0.5",
     "teleproto": "^1.234.0"
   }
 }
