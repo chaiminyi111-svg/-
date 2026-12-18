@@ -842,3 +842,14 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 三个分组分支（超管按管理员、按日、按组）都以 `const nodes = [...unreadNodes];` 开头，不分组的路径是 `syncChildren(list, [...unreadNodes, ...itemNodes(rest)])`；各分组只吃 `rest`，否则未读会在下面重复出现一次。
 - 快捷筛选是「未读」时不再套一层未读分组（`pinUnread = quickFilter() !== "unread"`），直接把未读铺开。
 - 注意：进收件箱会自动选中列表第一条，现在第一条可能是最老的未读，等于顺手把它标成已读——这是期望行为（确实打开看了）。
+
+## 快捷回复：文字 + 配图一起发（2026-12-18）
+
+以前「插入」只把文字塞进输入框，配图得另外点「发图」立刻发走，客服改不了字。现在：
+
+- 点「插入」（或点整条卡片）→ 文字进输入框，配图挂到输入框上方的 `#composerPending` 条（缩略图 + 文件名 + 移除），可以改完文字再发。
+- 按发送 / Enter → `sendMessage()` 一进来先看 `state.pendingMedia`：有图就走 `uploadAttachment(file, 文字)`，文字当 caption，图片和文字一条发出去（caption ≤ 1024 字）。
+- `uploadAttachment()` 现在返回 `true/false`；发失败时 `sendMessage` 把文字写回输入框、把图重新挂上，客服不用重打。
+- 切会话 `selectConversation()` 会 `clearComposerMedia()`，避免把上一条的图发给别的客户；挂的图不跨刷新保存。
+- 「发图」按钮保留，给「不想改、直接发」的场景。
+- 样式用 `--ui-card` / `--ui-ink`（别用没定义的 `--ui-surface`，深色主题会白底白字）。
