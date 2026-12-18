@@ -222,3 +222,147 @@ test("快捷回复的文字和配图能在一个输入框里一起发出去", ()
   assert.match(selectBody, /clearComposerMedia\(\)/, "切会话要清掉挂着的图，别发错客户");
   assert.match(css, /\.composer-pending\[hidden\] \{ display: none; \}/);
 });
+
+// 快捷回复是每人一份：超管能切到任意客服的列表，客服只能看自己的
+async function createUser(base, cookie, body) {
+  const response = await fetch(`${base}/api/users`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(data));
+  return data.user;
+}
+
+async function createReply(base, cookie, body) {
+  const response = await fetch(`${base}/api/canned-replies`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(data));
+  return data.reply;
+}
+
+test("超管能在快捷回复顶部切换到任意客服的列表，客服只能看自己的", async t => {
+  const ctx = await startApi();
+  t.after(() => ctx.close());
+  const rootCookie = await apiLogin(ctx.base, "root", "root-pass-123");
+
+  const alice = await createUser(ctx.base, rootCookie, {
+    username: "canned_alice", displayName: "客服小爱", password: "alice-pass-123", role: "agent"
+  });
+  const bob = await createUser(ctx.base, rootCookie, {
+    username: "canned_bob", displayName: "客服小博", password: "bob-pass-123", role: "agent"
+  });
+  const aliceCookie = await apiLogin(ctx.base, "canned_alice", "alice-pass-123");
+  const bobCookie = await apiLogin(ctx.base, "canned_bob", "bob-pass-123");
+
+  const aliceReply = await createReply(ctx.base, aliceCookie, { title: "小爱的开场白", content: "亲，在的～" });
+  const bobReply = await createReply(ctx.base, bobCookie, { title: "小博的报价", content: "这款 39.9 哦" });
+
+  // 自己看自己：带出 owners 方便切换，但只能看到自己那一条
+  const mine = await (await fetch(`${ctx.base}/api/canned-replies`, { headers: { cookie: bobCookie } })).json();
+  assert.equal(mine.items.length, 1);
+  assert.equal(mine.items[0].id, bobReply.id);
+  assert.equal(mine.owner.displayName, "客服小博");
+  assert.equal(mine.editable, true);
+  assert.equal(mine.owners.length, 0, "客服没有切换下拉");
+
+  // 超管切到小爱：列表换成她的，下拉里两个客服都在
+  const asAlice = await (await fetch(`${ctx.base}/api/canned-replies?owner=${alice.id}`, { headers: { cookie: rootCookie } })).json();
+  assert.equal(asAlice.owner.displayName, "客服小爱");
+  assert.deepEqual(asAlice.items.map(item => item.id), [aliceReply.id]);
+  assert.equal(asAlice.editable, true, "超管能改别人的");
+  assert.ok(asAlice.owners.length >= 3, "超管下拉里能看到所有客服");
+  assert.ok(asAlice.owners.some(item => item.id === alice.id && item.total === 1));
+  assert.ok(asAlice.owners.some(item => item.id === bob.id && item.total === 1));
+
+  // 客服想切到别人：403
+  const denied = await fetch(`${ctx.base}/api/canned-replies?owner=${alice.id}`, { headers: { cookie: bobCookie } });
+  assert.equal(denied.status, 403);
+
+  // 客服不能替别人建 / 改 / 删
+  const deniedCreate = await fetch(`${ctx.base}/api/canned-replies`, {
+    method: "POST",
+    headers: { cookie: bobCookie, "content-type": "application/json" },
+    body: JSON.stringify({ title: "塞给小爱", content: "偷偷加一条", ownerId: alice.id })
+  });
+  assert.equal(deniedCreate.status, 403);
+  const deniedPatch = await fetch(`${ctx.base}/api/canned-replies/${aliceReply.id}`, {
+    method: "PATCH",
+    headers: { cookie: bobCookie, "content-type": "application/json" },
+    body: JSON.stringify({ content: "改掉" })
+  });
+  assert.equal(deniedPatch.status, 403);
+  const deniedDelete = await fetch(`${ctx.base}/api/canned-replies/${aliceReply.id}`, {
+    method: "DELETE",
+    headers: { cookie: bobCookie }
+  });
+  assert.equal(deniedDelete.status, 403);
+
+  // 超管替小爱新增、改、删
+  const forAlice = await createReply(ctx.base, rootCookie, { title: "超管补的话术", content: "有货哦", ownerId: alice.id });
+  assert.equal(forAlice.createdBy, alice.id);
+  const patched = await fetch(`${ctx.base}/api/canned-replies/${aliceReply.id}`, {
+    method: "PATCH",
+    headers: { cookie: rootCookie, "content-type": "application/json" },
+    body: JSON.stringify({ content: "亲，在的，稍等哈～" })
+  });
+  assert.equal(patched.status, 200);
+  assert.equal((await patched.json()).reply.content, "亲，在的，稍等哈～");
+
+  const aliceList = await (await fetch(`${ctx.base}/api/canned-replies?owner=${alice.id}`, { headers: { cookie: rootCookie } })).json();
+  assert.equal(aliceList.items.length, 2, "两条都挂在小爱名下");
+  const removed = await fetch(`${ctx.base}/api/canned-replies/${forAlice.id}`, { method: "DELETE", headers: { cookie: rootCookie } });
+  assert.equal(removed.status, 200);
+  const afterRemove = await (await fetch(`${ctx.base}/api/canned-replies?owner=${alice.id}`, { headers: { cookie: rootCookie } })).json();
+  assert.equal(afterRemove.items.length, 1);
+});
+
+test("超管可以调整别人列表的顺序，客服动不了别人的", async t => {
+  const ctx = await startApi();
+  t.after(() => ctx.close());
+  const rootCookie = await apiLogin(ctx.base, "root", "root-pass-123");
+  const carol = await createUser(ctx.base, rootCookie, {
+    username: "canned_carol", displayName: "客服小卡", password: "carol-pass-123", role: "agent"
+  });
+  const carolCookie = await apiLogin(ctx.base, "canned_carol", "carol-pass-123");
+  const first = await createReply(ctx.base, carolCookie, { title: "第一条", content: "一" });
+  const second = await createReply(ctx.base, carolCookie, { title: "第二条", content: "二" });
+
+  const reordered = await fetch(`${ctx.base}/api/canned-replies/order`, {
+    method: "PUT",
+    headers: { cookie: rootCookie, "content-type": "application/json" },
+    body: JSON.stringify({ ids: [second.id, first.id], ownerId: carol.id })
+  });
+  assert.equal(reordered.status, 200, JSON.stringify(await reordered.clone().json()));
+  assert.deepEqual((await reordered.json()).items.map(item => item.id), [second.id, first.id]);
+
+  await createUser(ctx.base, rootCookie, {
+    username: "canned_dave", displayName: "客服小戴", password: "dave-pass-123", role: "agent"
+  });
+  const daveCookie = await apiLogin(ctx.base, "canned_dave", "dave-pass-123");
+  const denied = await fetch(`${ctx.base}/api/canned-replies/order`, {
+    method: "PUT",
+    headers: { cookie: daveCookie, "content-type": "application/json" },
+    body: JSON.stringify({ ids: [second.id, first.id], ownerId: carol.id })
+  });
+  assert.equal(denied.status, 403, JSON.stringify(await denied.clone().json()));
+});
+
+test("快捷回复面板顶部有切换客服的下拉，切过去会改标题和可编辑状态", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  assert.match(html, /<select id="cannedOwner"[^>]*>/, "顶部要有一个下拉");
+  assert.match(html, /id="cannedOwnerRow"[^>]*hidden/, "默认藏起来，客服看不到");
+  assert.match(html, /id="cannedModalHint"/, "标题旁边的说明要能跟着变");
+
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /function renderCannedOwnerPicker\(\)/, "要有下拉渲染");
+  assert.match(app, /\$\("#cannedOwner"\)\.addEventListener\("change"/, "切换要重新拉列表");
+  assert.match(app, /function renderCannedScope\(\)/, "标题 / 表单状态跟着 owner 走");
+  assert.match(app, /ownerId: state\.cannedOwnerId \|\| null/, "新增和排序要带上归属");
+  assert.match(app, /slash-picker-scope/, "输入框 / 列表要标出正在看谁的");
+});

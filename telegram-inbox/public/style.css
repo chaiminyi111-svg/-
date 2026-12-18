@@ -310,6 +310,43 @@ textarea {
 }
 
 /* 删全部会话这种不可逆操作：按钮自己红着，别跟刷新挨得一样 */
+.slash-picker-scope {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--ui-accent, #ef6a3d);
+  border-bottom: 1px solid var(--ui-button-border, var(--line));
+  margin-bottom: 2px;
+}
+
+.canned-owner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-button-border, var(--line));
+  border-radius: 10px;
+  background: var(--ui-button-bg, #fff);
+  font-size: 12px;
+  color: var(--ui-muted, #6b7d8f);
+}
+
+.canned-owner-row select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--ui-button-border, var(--line));
+  border-radius: 8px;
+  padding: 5px 8px;
+  background: var(--ui-card, #fff);
+  color: var(--ui-ink, inherit);
+  font-size: 12px;
+}
+
+.canned-viewing-other {
+  border-color: var(--ui-accent-line, #ffd0b0);
+}
+
 .icon-button.danger {
   color: var(--red, #c0392b);
   border-color: var(--ui-danger-line, var(--ui-button-border, #f3d0d0));
