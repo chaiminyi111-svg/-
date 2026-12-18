@@ -808,6 +808,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
 - `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
 
+## 快捷回复按人分开，顶部能切换（2026-12-18）
+
+每个客服一份自己的快捷回复（`canned_replies.created_by`），谁写的只有谁用；超管能切到任意客服的列表看/改/替他新增。
+
+- `GET /api/canned-replies?owner=<userId>`：默认返回自己的。`owner` 是别人时校验 —— 超管放行（`all`），组长只能看本组的（`group`），其他人 403。返回体多了 `owner {id, displayName}`、`editable`、`owners[]`（下拉选项，带条数；非超管/组长是空数组，前端据此隐藏下拉）。
+- `POST /api/canned-replies` 支持 `ownerId`（只有超管能替别人建），`PUT /api/canned-replies/order` 也认 `ownerId`；`PATCH` / `DELETE` 超管能改别人的，客服只能改自己的。
+- 前端 `#cannedOwner`（面板顶部「正在看」下拉）：切过去 `state.cannedOwnerId` 记住，标题变「某某 的快捷回复」，`state.cannedEditable=false` 时表单和编辑/删除按钮全部禁用（组长看组员就是这种只读态）。切回「我的快捷回复」才写自己名下。
+- 输入框打 `/` 弹出的列表跟的是**当前正在看的列表**，顶部会标一行「某某 的快捷回复」，免得把别人的话术当成自己的发出去。
+
 ## 删除会话只有超管能做（2026-12-18）
 
 - 服务端 `/api/conversations/bulk-delete` 挂的是 `requireSuperAdmin`，三种模式：`{ids:[...]}` 勾选删、`{beforeDate:"YYYY-MM-DD"}` 清理那天之前（`created_at` 早于当天 0 点）、`{all:true}` 清空全部。组长/客服一律 403，删了就找不回来。

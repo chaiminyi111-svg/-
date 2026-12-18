@@ -861,14 +861,18 @@
       <header class="modal-head">
         <div>
           <h3 id="cannedModalTitle">我的快捷回复</h3>
-          <p>只有你自己能看到，点一下插进输入框；带图的会把图片一起挂到输入框上方，按发送图片和文字一起走。用 ↑ ↓ 调顺序。</p>
+          <p id="cannedModalHint">只有你自己能看到，点一下插进输入框；带图的会把图片一起挂到输入框上方，按发送图片和文字一起走。用 ↑ ↓ 调顺序。</p>
         </div>
         <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
 
       <div class="canned-layout">
         <div class="canned-list-wrap">
-          <div class="section-label">已有回复</div>
+          <div id="cannedOwnerRow" class="canned-owner-row" hidden>
+            <label for="cannedOwner">正在看</label>
+            <select id="cannedOwner" aria-label="切换客服的快捷回复"></select>
+          </div>
+          <div class="section-label" id="cannedListLabel">已有回复</div>
           <div id="cannedCategoryFilter" class="canned-category-filter"></div>
           <div id="cannedList" class="canned-list"></div>
         </div>

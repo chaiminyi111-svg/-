@@ -269,6 +269,10 @@ const state = {
   filters: { scope: "all", status: "all", q: "" },
   mode: "shared",
   cannedReplies: [],
+  cannedOwnerId: null,
+  cannedOwners: [],
+  cannedEditable: true,
+  cannedOwnerName: "",
   cannedAsset: null,
   // 快捷回复里的配图：先挂在输入框上方，按发送时和文字一起发
   pendingMedia: null,
@@ -5493,6 +5497,13 @@ function renderSlashPicker() {
   const matches = slashMatches(found.query);
   state.slashToken = found;
   picker.replaceChildren();
+  if (state.cannedOwnerId) {
+    // 切到别人列表时标一句，免得把别人的话术当成自己的发出去
+    const scope = document.createElement("div");
+    scope.className = "slash-picker-scope";
+    scope.textContent = `${state.cannedOwnerName || "这位客服"} 的快捷回复`;
+    picker.appendChild(scope);
+  }
   if (!matches.length) {
     const empty = document.createElement("div");
     empty.className = "slash-picker-empty";
@@ -5544,6 +5555,35 @@ async function openCannedModal() {
   await loadCannedReplies();
 }
 
+// 面板标题 / 表单可用性跟着「正在看谁」走
+function renderCannedScope() {
+  const viewing = Boolean(state.cannedOwnerId);
+  const name = state.cannedOwnerName || "这位客服";
+  const title = $("#cannedModalTitle");
+  const hint = $("#cannedModalHint");
+  const label = $("#cannedListLabel");
+  if (title) title.textContent = viewing ? `${name} 的快捷回复` : "我的快捷回复";
+  if (label) label.textContent = viewing ? `${name} 的已有回复` : "已有回复";
+  if (hint) {
+    hint.textContent = viewing
+      ? (state.cannedEditable
+        ? `你正在看 ${name} 的列表：可以改内容、调顺序，也可以替他新增一条。切回「我的快捷回复」才是你自己的。`
+        : `你正在看 ${name} 的列表，只能查看和插入，改不了。`)
+      : "只有你自己能看到，点一下插进输入框；带图的会把图片一起挂到输入框上方，按发送图片和文字一起走。用 ↑ ↓ 调顺序。";
+  }
+  const form = $("#cannedForm");
+  if (form) {
+    for (const field of form.querySelectorAll("input, textarea, button")) {
+      if (field.id === "cannedCancel") continue;
+      field.disabled = !state.cannedEditable;
+    }
+  }
+  const formTitle = $("#cannedFormTitle");
+  if (formTitle && !state.editingCannedId) {
+    formTitle.textContent = viewing && state.cannedEditable ? `给 ${name} 新增快捷回复` : "新增快捷回复";
+  }
+}
+
 function resetCannedForm() {
   state.editingCannedId = null;
   state.cannedAsset = null;
@@ -5552,6 +5592,7 @@ function resetCannedForm() {
   $("#cannedCancel").hidden = true;
   $("#cannedError").hidden = true;
   renderCannedImagePreview();
+  renderCannedScope();
 }
 
 function renderCannedImagePreview() {
@@ -5596,14 +5637,50 @@ async function pickCannedImage(file) {
   }
 }
 
-async function loadCannedReplies() {
+async function loadCannedReplies(ownerId = state.cannedOwnerId) {
+  const mine = !ownerId || Number(ownerId) === Number(state.me?.id);
   try {
-    const data = await api("/api/canned-replies");
+    const data = await api(`/api/canned-replies${mine ? "" : `?owner=${ownerId}`}`);
     state.cannedReplies = data.items || [];
+    state.cannedOwners = data.owners || [];
+    state.cannedEditable = data.editable !== false;
+    state.cannedOwnerId = mine ? null : Number(data.owner?.id || ownerId);
+    state.cannedOwnerName = mine ? "" : (data.owner?.displayName || "");
+    renderCannedOwnerPicker();
+    renderCannedScope();
     renderCannedReplies();
   } catch (error) {
     showToast(error.message, "error");
   }
+}
+
+// 顶部「正在看」：超管能看到全部客服，组长只能看本组
+function renderCannedOwnerPicker() {
+  const row = $("#cannedOwnerRow");
+  const select = $("#cannedOwner");
+  if (!row || !select) return;
+  const owners = state.cannedOwners || [];
+  const canSwitch = owners.length > 1;
+  row.hidden = !canSwitch;
+  if (!canSwitch) {
+    select.replaceChildren();
+    return;
+  }
+  select.replaceChildren();
+  const mineOption = document.createElement("option");
+  mineOption.value = "me";
+  const mineTotal = owners.find(item => Number(item.id) === Number(state.me?.id))?.total;
+  mineOption.textContent = `我的快捷回复${Number.isInteger(mineTotal) ? `（${mineTotal} 条）` : ""}`;
+  select.appendChild(mineOption);
+  for (const owner of owners) {
+    if (Number(owner.id) === Number(state.me?.id)) continue;
+    const option = document.createElement("option");
+    option.value = String(owner.id);
+    option.textContent = `${owner.displayName}（${owner.total} 条）`;
+    select.appendChild(option);
+  }
+  select.value = state.cannedOwnerId ? String(state.cannedOwnerId) : "me";
+  row.classList.toggle("canned-viewing-other", Boolean(state.cannedOwnerId));
 }
 
 function renderCannedReplies() {
@@ -5619,7 +5696,9 @@ function renderCannedReplies() {
   if (!state.cannedReplies.length) {
     const empty = document.createElement("div");
     empty.className = "canned-empty";
-    empty.textContent = "还没有快捷回复。在右侧新增一条常用话术，之后点一下就能插进输入框。";
+    empty.textContent = state.cannedOwnerId
+      ? `${state.cannedOwnerName || "这位客服"}还没有快捷回复。`
+      : "还没有快捷回复。在右侧新增一条常用话术，之后点一下就能插进输入框。";
     list.appendChild(empty);
     return;
   }
@@ -5650,6 +5729,7 @@ function renderCannedReplies() {
 
     const order = document.createElement("div");
     order.className = "canned-order";
+    order.hidden = !state.cannedEditable;
     const up = document.createElement("button");
     up.type = "button";
     up.className = "canned-order-btn";
@@ -5711,25 +5791,27 @@ function renderCannedReplies() {
       actions.appendChild(send);
     }
 
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.className = "mini-button";
-    edit.textContent = "编辑";
-    edit.addEventListener("click", event => {
-      event.stopPropagation();
-      editCannedReply(reply);
-    });
-    actions.appendChild(edit);
+    if (state.cannedEditable) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "mini-button";
+      edit.textContent = "编辑";
+      edit.addEventListener("click", event => {
+        event.stopPropagation();
+        editCannedReply(reply);
+      });
+      actions.appendChild(edit);
 
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "mini-button danger";
-    remove.textContent = "删除";
-    remove.addEventListener("click", event => {
-      event.stopPropagation();
-      deleteCannedReply(reply);
-    });
-    actions.appendChild(remove);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "mini-button danger";
+      remove.textContent = "删除";
+      remove.addEventListener("click", event => {
+        event.stopPropagation();
+        deleteCannedReply(reply);
+      });
+      actions.appendChild(remove);
+    }
 
     // 整条都能点：点正文就直接插进当前会话的输入框
     if (reply.content) {
@@ -5755,7 +5837,7 @@ async function moveCannedReply(reply, delta) {
   try {
     const data = await api("/api/canned-replies/order", {
       method: "PUT",
-      body: { ids: next.map(item => item.id) }
+      body: { ids: next.map(item => item.id), ownerId: state.cannedOwnerId || null }
     });
     state.cannedReplies = data.items || next;
     renderCannedReplies();
@@ -5820,7 +5902,9 @@ async function sendCannedReply(reply, button) {
 
 function editCannedReply(reply) {
   state.editingCannedId = reply.id;
-  $("#cannedFormTitle").textContent = "编辑快捷回复";
+  $("#cannedFormTitle").textContent = state.cannedOwnerId
+    ? `编辑 ${state.cannedOwnerName || "这位客服"} 的快捷回复`
+    : "编辑快捷回复";
   $("#cannedTitle").value = reply.title;
   $("#cannedContent").value = reply.content;
   if ($("#cannedCategory")) $("#cannedCategory").value = reply.category || "";
@@ -5861,9 +5945,10 @@ async function saveCannedReply(event) {
   button.disabled = true;
 
   try {
+    const ownerId = state.cannedOwnerId || null;
     await api(editing ? `/api/canned-replies/${editing}` : "/api/canned-replies", {
       method: editing ? "PATCH" : "POST",
-      body: { title, content, category, assetId: asset ? asset.id : null }
+      body: { title, content, category, assetId: asset ? asset.id : null, ownerId }
     });
     showToast(editing ? "快捷回复已更新" : "快捷回复已创建", "success");
     resetCannedForm();
@@ -10406,6 +10491,13 @@ $("#fileInput").addEventListener("change", event => {
   });
   $("#cannedBtn").addEventListener("click", openCannedModal);
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
+  $("#cannedOwner").addEventListener("change", async event => {
+    const value = event.target.value;
+    state.cannedOwnerId = !value || value === "me" ? null : Number(value);
+    state.cannedCategory = "all";
+    resetCannedForm();
+    await loadCannedReplies(state.cannedOwnerId);
+  });
   $("#commentsBtn").addEventListener("click", toggleCommentsPanel);
   $("#commentForm").addEventListener("submit", submitComment);
   $("#commentInput").addEventListener("input", renderMentionPicker);
