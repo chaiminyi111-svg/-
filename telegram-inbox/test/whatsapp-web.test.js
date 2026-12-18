@@ -62,11 +62,13 @@ function createTestContext(options = {}) {
   const admin = db.prepare("SELECT * FROM users WHERE username = 'admin'").get();
   const fake = createFakeClient();
   const events = [];
+  const inbound = [];
   const service = createWhatsAppWebService({
     db,
     config,
     logger: createLogger("error"),
     broadcaster: event => events.push(event),
+    hooks: { onInbound: event => inbound.push(event) },
     translate: null,
     mediaDownloader: options.mediaDownloader || null,
     clientFactory: async () => fake.client,
@@ -79,6 +81,7 @@ function createTestContext(options = {}) {
     admin,
     fake,
     events,
+    inbound,
     service,
     cleanup() {
       try { db.close(); } catch {}
@@ -174,6 +177,97 @@ test("只要了配对码还没输的 session 不算登录，别拿它去连", as
       })
     );
     assert.equal(ctx.service.configured, false, "配对码写进去的 me 不是真登录");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("重连补推的老消息只补记录：不加未读、不派单、不喂 AI、不广播", async () => {
+  const ctx = createTestContext();
+  try {
+    const twoHoursAgo = Math.floor(Date.now() / 1000) - 2 * 3600;
+    const result = await ctx.service.ingestMessage({
+      key: { remoteJid: "8613800000123@s.whatsapp.net", fromMe: false, id: "HIS-1" },
+      pushName: "老客户",
+      message: { conversation: "下午问过的那个多少钱" },
+      messageTimestamp: twoHoursAgo
+    }, { live: false });
+
+    assert.equal(result.historical, true);
+    assert.equal(ctx.inbound.length, 0, "历史消息不能触发 AI 自动回复");
+    assert.equal(ctx.events.some(event => event.type === "message.created"), false, "不广播，免得客服端一片响");
+    assert.equal(ctx.events.some(event => event.type === "conversation.created"), false);
+
+    const conversation = ctx.db.prepare(
+      "SELECT * FROM conversations WHERE telegram_chat_id = ?"
+    ).get("waweb:8613800000123@s.whatsapp.net");
+    assert.ok(conversation, "记录还是要留的");
+    assert.equal(conversation.unread_count, 0);
+    assert.equal(conversation.status, "closed", "历史会话直接归到已结束，别占待处理队列");
+    assert.equal(conversation.assignee_id, null, "老客户不占客服的接待名额");
+
+    const stored = ctx.db.prepare(
+      "SELECT * FROM messages WHERE conversation_id = ? AND direction = 'in'"
+    ).get(conversation.id);
+    const meta = JSON.parse(stored.meta_json);
+    assert.equal(meta.history, true);
+    assert.equal(meta.historyVia, "append");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("历史补录不会把会话顶到列表顶部，也不加未读", async () => {
+  const ctx = createTestContext();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    await ctx.service.ingestMessage({
+      key: { remoteJid: "8613800000456@s.whatsapp.net", fromMe: false, id: "LIVE-1" },
+      pushName: "在聊的客户",
+      message: { conversation: "现在问一句" },
+      messageTimestamp: now
+    });
+    const before = ctx.db.prepare(
+      "SELECT * FROM conversations WHERE telegram_chat_id = ?"
+    ).get("waweb:8613800000456@s.whatsapp.net");
+    assert.equal(before.unread_count, 1);
+
+    const old = await ctx.service.ingestMessage({
+      key: { remoteJid: "8613800000456@s.whatsapp.net", fromMe: false, id: "OLD-1" },
+      pushName: "在聊的客户",
+      message: { conversation: "三小时前的老消息" },
+      messageTimestamp: now - 3 * 3600
+    }, { live: false });
+    assert.equal(old.historical, true);
+
+    const after = ctx.db.prepare(
+      "SELECT * FROM conversations WHERE telegram_chat_id = ?"
+    ).get("waweb:8613800000456@s.whatsapp.net");
+    assert.equal(after.unread_count, 1, "老消息不加未读");
+    assert.equal(after.last_message_at, before.last_message_at, "列表位置不动");
+    assert.equal(after.last_message_preview, before.last_message_preview);
+    assert.equal(ctx.inbound.length, 1, "只有实时那条喂了 AI");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("超过保留期的历史消息直接丢掉，不建会话", async () => {
+  const ctx = createTestContext();
+  try {
+    const weekAgo = Math.floor(Date.now() / 1000) - 7 * 24 * 3600;
+    const result = await ctx.service.ingestMessage({
+      key: { remoteJid: "8613800000999@s.whatsapp.net", fromMe: false, id: "ANCIENT-1" },
+      pushName: "很久以前",
+      message: { conversation: "上周的咨询" },
+      messageTimestamp: weekAgo
+    }, { live: false });
+    assert.equal(result.skipped, "too_old");
+    assert.equal(
+      ctx.db.prepare("SELECT COUNT(*) AS n FROM conversations").get().n,
+      0,
+      "太老的历史连会话都不建"
+    );
   } finally {
     ctx.cleanup();
   }

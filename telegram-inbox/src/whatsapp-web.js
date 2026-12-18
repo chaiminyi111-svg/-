@@ -317,6 +317,8 @@ function createWhatsAppWebService({
   const ownerId = account?.owner_id ?? account?.ownerId ?? null;
   const sessionPath = account?.session_path || account?.sessionPath || config.whatsappWebSessionPath;
   const scopeLabel = account?.label ? `WhatsApp 个人号（${account.label}）` : "WhatsApp 个人号";
+  const historyGraceMs = Math.max(Number(config.whatsappWebHistoryGraceMinutes ?? 30), 0) * 60 * 1000;
+  const historyMaxAgeMs = Math.max(Number(config.whatsappWebHistoryMaxAgeHours ?? 48), 1) * 3600 * 1000;
 
   let socket = null;
   let connecting = false;
@@ -459,9 +461,11 @@ function createWhatsAppWebService({
 
   async function handleMessagesUpsert(event) {
     const messages = Array.isArray(event?.messages) ? event.messages : [];
+    // append = 重连后 WhatsApp 把离线消息和历史一次性补推过来，notify 才是实时新消息
+    const live = event?.type !== "append";
     for (const message of messages) {
       try {
-        await ingestMessage(message);
+        await ingestMessage(message, { live });
       } catch (error) {
         logger?.warn("WhatsApp 个人号处理消息失败", error?.message || String(error));
       }
@@ -725,7 +729,7 @@ function createWhatsAppWebService({
     }
   }
 
-  async function ingestMessage(message) {
+  async function ingestMessage(message, options = {}) {
     if (!message?.key) return null;
     if (message.key.fromMe) return null;
     const jid = message.key.remoteJid;
@@ -754,6 +758,15 @@ function createWhatsAppWebService({
     const createdAt = timestampOf(message);
     const chatKey = accountId ? `waweb:${accountId}:${jid}` : "waweb:" + jid;
 
+    // 补发/历史消息按时间戳判：太老的直接丢，稍微老一点的只补记录不打扰人
+    const parsedAt = Date.parse(createdAt);
+    const ageMs = Number.isFinite(parsedAt) ? Date.now() - parsedAt : 0;
+    if (ageMs > historyMaxAgeMs) {
+      logger?.info(`WhatsApp 个人号丢弃 ${Math.round(ageMs / 3600000)} 小时前的旧消息（${jid}）`);
+      return { skipped: "too_old" };
+    }
+    const historical = ageMs > historyGraceMs;
+
     let translation = null;
     if (translate?.configured?.() && content.type === "text") {
       try {
@@ -778,12 +791,13 @@ function createWhatsAppWebService({
              (telegram_chat_id, channel, account_id, chat_type, title, username, status,
               assignee_id, assigned_at, last_message_at, last_message_preview, last_message_direction,
               unread_count, created_at, updated_at)
-           VALUES (?, ?, ?, 'private', ?, NULL, 'open', ?, ?, ?, ?, 'in', 0, ?, ?)`
+           VALUES (?, ?, ?, 'private', ?, NULL, ?, ?, ?, ?, ?, 'in', 0, ?, ?)`
         ).run(
           chatKey,
           CHANNEL,
           accountId,
           title,
+          historical ? "closed" : "open",
           null,
           null,
           createdAt,
@@ -794,7 +808,10 @@ function createWhatsAppWebService({
         conversation = db.prepare(
           "SELECT * FROM conversations WHERE telegram_chat_id = ?"
         ).get(chatKey);
-        autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
+        // 历史会话不派单：不然一堆老客户会占满客服的接待上限
+        if (!historical) {
+          autoAssignConversation(db, conversation.id, config, { onlineIds: onlineAgentIds(broadcaster) });
+        }
         created = true;
       } else {
         db.prepare(
@@ -810,6 +827,7 @@ function createWhatsAppWebService({
         number,
         messageId,
         senderJid: message.key.participant || jid,
+        ...(historical ? { history: true, historyVia: options.live === false ? "append" : "stale" } : {}),
         ...content.meta,
         ...(storedMedia ? {
           localFile: storedMedia.localFile,
@@ -837,7 +855,17 @@ function createWhatsAppWebService({
       );
 
       const changed = Number(insert.changes) > 0;
-      if (changed) {
+      const newest = !conversation.last_message_at || String(createdAt) >= String(conversation.last_message_at);
+      if (changed && historical) {
+        // 补录：只把记录按真实时间摆好，不顶到列表顶部、不加未读、不重开已关闭的会话
+        if (newest) {
+          db.prepare(
+            `UPDATE conversations
+             SET last_message_at = ?, last_message_preview = ?, last_message_direction = 'in', updated_at = ?
+             WHERE id = ?`
+          ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
+        }
+      } else if (changed) {
         if (translation?.language) {
           db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?")
             .run(translation.language, conversation.id);
@@ -854,10 +882,16 @@ function createWhatsAppWebService({
         ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
       }
 
-      return { conversationId: conversation.id, created, changed };
+      return { conversationId: conversation.id, created, changed, historical };
     });
 
     if (!result.changed) return { ...result, duplicate: true };
+
+    // 历史补录不广播、不喂给 AI：不然客服端会突然响一片，AI 还会挨个去回老客户
+    if (result.historical) {
+      logger?.info(`WhatsApp 个人号补录历史消息：${jid}（${createdAt}）`);
+      return { ...result, conversation: null, message: null };
+    }
 
     const conversationRow = getConversationById(db, result.conversationId);
     const messageRow = db.prepare(
@@ -870,7 +904,7 @@ function createWhatsAppWebService({
       message: toPublicMessage(messageRow)
     };
 
-    if (result.created) {
+    if (result.created && !result.historical) {
       emit({ type: "conversation.created", conversation: payload.conversation });
     }
     emit(payload);

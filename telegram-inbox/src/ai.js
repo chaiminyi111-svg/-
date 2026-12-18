@@ -173,6 +173,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
   let delayMs = stored("delay_ms") !== null
     ? Number(stored("delay_ms"))
     : Number(config.aiDelayMs ?? 1500);
+  const freshMs = Math.max(Number(config.aiFreshMinutes ?? 10), 1) * 60 * 1000;
   let maxContext = stored("max_context") !== null
     ? Number(stored("max_context"))
     : Number(config.aiMaxContext || 12);
@@ -520,10 +521,18 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     timers.set(conversationId, timer);
   }
 
+  // 历史补录 / 断线很久之后才补进来的消息，不能触发自动回复，否则会给老客户群发
+  function isStaleMessage(message) {
+    if (message?.meta?.history) return true;
+    const at = Date.parse(message?.createdAt);
+    return Number.isFinite(at) && Date.now() - at > freshMs;
+  }
+
   function handleInbound(event = {}) {
     try {
       const { conversation, message, isEdited } = event;
       if (!conversation?.id || !message?.id || message.direction !== "in" || isEdited) return;
+      if (isStaleMessage(message)) return;
       const result = db.prepare(
         `UPDATE messages
          SET ai_status = 'queued', ai_error = NULL, ai_updated_at = ?
@@ -536,10 +545,16 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
   }
 
   function resumeQueued() {
+    // 重启只接着回最近的消息；更早的一律作废，避免一开机就把积压全回一遍
+    const cutoff = new Date(Date.now() - freshMs).toISOString();
+    db.prepare(
+      `UPDATE messages SET ai_status = 'skipped', ai_error = '历史消息，重启后不再自动回复'
+       WHERE direction = 'in' AND ai_status = 'queued' AND created_at < ?`
+    ).run(cutoff);
     const rows = db.prepare(
       `SELECT DISTINCT conversation_id AS id
-       FROM messages WHERE direction = 'in' AND ai_status = 'queued'`
-    ).all();
+       FROM messages WHERE direction = 'in' AND ai_status = 'queued' AND created_at >= ?`
+    ).all(cutoff);
     for (const row of rows) schedule(row.id, 0);
   }
 
