@@ -431,3 +431,69 @@ test("未分配计数区分「未分配」和「未分配且待处理」", () =>
     db.close();
   }
 });
+
+test("超管在线也排班：和组里的客服一起轮流派", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    const rootId = Number(db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('root', '超管', 'x', 'super_admin', 1, NULL, ?, ?)`
+    ).run(now, now).lastInsertRowid);
+    saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0, onlineOnly: true });
+
+    // 超管和甲同时在线：两个人轮着接，不会全压给一个人
+    const both = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      strategy: "round_robin",
+      onlineIds: new Set([rootId, agents[0]])
+    });
+    assert.equal(both.assigned.length, 4);
+    const ids = both.assigned.map(item => item.agentId);
+    assert.ok(ids.every(id => id === rootId || id === agents[0]), "只派给在线的这两个人");
+    assert.deepEqual(ids, [agents[0], rootId, agents[0], rootId], "按 id 顺序轮：客服、超管、客服、超管");
+    assert.equal(ids.filter(id => id === rootId).length, 2, "超管分到一半");
+    assert.equal(ids.filter(id => id === agents[0]).length, 2, "客服分到一半");
+  } finally {
+    db.close();
+  }
+});
+
+test("超管不在线时不接单，客户留给在线的客服", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    const rootId = Number(db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('root', '超管', 'x', 'super_admin', 1, NULL, ?, ?)`
+    ).run(now, now).lastInsertRowid);
+    saveSettings(db, { enabled: true, strategy: "round_robin", maxActive: 0, onlineOnly: true });
+    const { assigned } = assignMany(db, conversations, {}, {
+      ignoreEnabled: true,
+      strategy: "round_robin",
+      onlineIds: new Set([agents[0]])
+    });
+    assert.equal(assigned.length, 4);
+    assert.ok(assigned.every(item => item.agentId === agents[0]));
+    assert.ok(assigned.every(item => item.agentId !== rootId), "超管离线就不该派给他");
+  } finally {
+    db.close();
+  }
+});
+
+test("拿不到在线名单时不把客户塞给超管", () => {
+  const { db, agents, conversations } = seed();
+  try {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO users (username, display_name, password_hash, role, active, group_id, created_at, updated_at)
+       VALUES ('root', '超管', 'x', 'super_admin', 1, NULL, ?, ?)`
+    ).run(now, now);
+    saveSettings(db, { enabled: true, strategy: "least_active", maxActive: 0 });
+    const { assigned } = assignMany(db, conversations, {}, { ignoreEnabled: true, strategy: "least_active" });
+    assert.equal(assigned.length, 4);
+    assert.ok(assigned.every(item => agents.includes(item.agentId)), "在线未知时超管不参与，仍由本组客服接");
+  } finally {
+    db.close();
+  }
+});

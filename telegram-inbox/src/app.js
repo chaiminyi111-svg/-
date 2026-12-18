@@ -2668,17 +2668,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (!canDispatch(req.user)) {
         return jsonError(res, 403, "只有超级管理员和组长可以派单");
       }
-      // 组内派单归组长：有分组的会话超管只读，只有无分组的会话由超管兜底。
-      if (isSuperAdmin(req.user) && conversation.group_id) {
-        return jsonError(res, 403, "组内派单归组长，超级管理员只读");
-      }
       if (body.assigneeId !== null && body.assigneeId !== "") {
         assigneeId = parseId(body.assigneeId);
         if (!assigneeId) return jsonError(res, 400, "客服 ID 不合法");
         const assignee = db.prepare(
           "SELECT id, active, role, group_id, username, display_name FROM users WHERE id = ?"
         ).get(assigneeId);
-        if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) {
+        if (!assignee || !assignee.active || !["admin", "agent", "super_admin"].includes(assignee.role)) {
           return jsonError(res, 400, "客服不存在、已停用或不是客服账号");
         }
         const capacityLimit = capacityLimitFor(db, config, assignee);
@@ -2686,9 +2682,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
           return capacityError(res, assignee, capacityLimit);
         }
         // 组内安排归组长：客服只能接本组的会话，指派不再顺带改会话归属组。
+        // 超管没有分组，任何组的会话都能接
         const conversationGroup = conversation.group_id ? Number(conversation.group_id) : null;
         const assigneeGroup = assignee.group_id ? Number(assignee.group_id) : null;
-        if (conversationGroup !== assigneeGroup) {
+        if (assignee.role !== "super_admin" && conversationGroup !== assigneeGroup) {
           return jsonError(res, 400, "只能分配给本组的客服");
         }
       }
@@ -2804,10 +2801,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     const where = ["status = 'open'", "assignee_id IS NULL"];
     const params = [];
-    if (superAdmin) {
-      // 组内派单归组长，超管只兜底没有分组归属的会话
-      where.push("group_id IS NULL");
-    } else {
+    // 超管跨组兜底：所有组里没人接的会话都能一键派出去
+    if (!superAdmin) {
       where.push("group_id = ?");
       params.push(groupId);
     }
