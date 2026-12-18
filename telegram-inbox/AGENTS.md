@@ -807,3 +807,9 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 可以重复跑：`--overwrite` 幂等，第二次输出"新增 0 条，更新 0 条"。改数据前先 `cp data/inbox.db data/backups/inbox-before-canned-sync-$(date +%Y%m%d-%H%M%S).db`。
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
 - `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
+
+## 删除会话只有超管能做（2026-12-18）
+
+- 服务端 `/api/conversations/bulk-delete` 挂的是 `requireSuperAdmin`，两种模式：`{ids:[...]}` 勾选删、`{beforeDate:"YYYY-MM-DD"}` 清理那天之前（`created_at` 早于当天 0 点）。组长/客服一律 403，删了就找不回来。
+- 前端 `#cleanOldBtn`（🧹「清理昨日之前」）和 `#bulkSelectDelete`（删除所选）都用 `cleanOldBtn.hidden = !superAdmin` 控制。`cleanOldConversations()` / `deleteBulkSelected()` 里还有一层 `isSuperAdminUser()` 兜底。
+- **按钮位置**：🧹 在侧栏标题行（`sidebar-top-actions`，刷新按钮左边），不放在 `#sidebarFilters` 折叠面板里——面板默认收起，放里面等于超管看不见。勾选/按日分组仍在面板里。
