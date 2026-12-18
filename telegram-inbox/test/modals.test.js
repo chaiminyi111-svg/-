@@ -155,7 +155,7 @@ test("派单入口按后端 canDispatch 判定，客服不再显示派单", () =
 });
 
 test("发送不再等回执：输入框不会被上一条消息锁住", () => {
-  const sendStart = app.indexOf("async function sendMessage()");
+  const sendStart = app.indexOf("async function sendMessage(");
   const sendEnd = app.indexOf("function attachmentMessageType", sendStart);
   const sendBody = app.slice(sendStart, sendEnd);
   assert.ok(sendStart > -1 && sendEnd > sendStart, "sendMessage 找不到了");

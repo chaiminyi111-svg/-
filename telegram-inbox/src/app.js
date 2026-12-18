@@ -2383,6 +2383,25 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json(result);
   });
 
+  // 客服自己发的不算；AI 自动回复（sender_id 为空）也不算，不然客服每次都被自己机器人的回执拦住
+  const RECENT_REPLY_WINDOW_MS = 60 * 1000;
+  const recentReplyStmt = db.prepare(`
+    SELECT id, sender_id AS senderId, sender_name AS senderName, body, created_at AS createdAt
+      FROM messages
+     WHERE conversation_id = ?
+       AND direction = 'out'
+       AND sender_id IS NOT NULL
+       AND sender_id <> ?
+       AND created_at >= ?
+     ORDER BY created_at DESC, id DESC
+     LIMIT 1
+  `);
+
+  function recentOtherReply(conversationId, userId, windowMs) {
+    const since = new Date(Date.now() - windowMs).toISOString();
+    return recentReplyStmt.get(conversationId, userId, since) || null;
+  }
+
   app.post("/api/conversations/:id/messages", requireAuth, asyncRoute(async (req, res) => {
     const id = parseId(req.params.id);
     const conversation = accessibleConversation(req, id);
@@ -2397,6 +2416,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
     const channel = conversation.channel || "telegram";
     const targetLanguage = String(req.body?.targetLanguage || "auto").slice(0, 20);
+
+    // 撞车拦截：别人刚回过这条，先让客服确认一句再发（不带 confirmDuplicate 就返回 409）
+    if (!req.body?.confirmDuplicate) {
+      const recent = recentOtherReply(conversation.id, req.user.id, RECENT_REPLY_WINDOW_MS);
+      if (recent) {
+        return res.status(409).json({
+          error: `${recent.senderName} ${Math.max(1, Math.round((Date.now() - Date.parse(recent.createdAt)) / 1000))} 秒前刚回过这条`,
+          conflict: {
+            userId: recent.senderId,
+            senderName: recent.senderName,
+            messageId: recent.id,
+            preview: String(recent.body || "").slice(0, 60),
+            createdAt: recent.createdAt
+          }
+        });
+      }
+    }
 
     const startedAt = Date.now();
     // 先落一条"已发出"的占位行：渠道回执（WhatsApp 会话建立、FB 页面确认、MTProto RPC）
