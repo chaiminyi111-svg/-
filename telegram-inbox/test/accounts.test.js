@@ -662,11 +662,30 @@ test("account APIs follow group leader scope and the shared inbox exposes accoun
   assert.equal(adminList.response.status, 200);
   assert.equal(adminList.data.accounts.length, 0);
 
-  const superAttempt = await httpRequest(base, "/api/accounts", {
+  // 超管可以替小组上号：选好归属分组，号就归那个组
+  const superForGroup = await httpRequest(base, "/api/accounts", {
     method: "POST", cookie: adminCookie,
-    body: { channel: "whatsapp_web", label: "超管不该能上号" }
+    body: { channel: "whatsapp_web", label: "超管替小组上的号", groupId: ctx.groupId }
   });
-  assert.equal(superAttempt.response.status, 403, "新建账号仍由组长做");
+  assert.equal(superForGroup.response.status, 201, JSON.stringify(superForGroup.data));
+  assert.equal(superForGroup.data.account.groupId, ctx.groupId);
+  // 组长立刻能在自己的号池里看到这个号，也管得了
+  const leaderSeesSuperAccount = await httpRequest(base, "/api/accounts", { cookie: leaderCookie });
+  assert.ok(leaderSeesSuperAccount.data.accounts.some(item => item.id === superForGroup.data.account.id));
+
+  const superNoGroup = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: adminCookie,
+    body: { channel: "whatsapp_web", label: "超管先不挂组" }
+  });
+  assert.equal(superNoGroup.response.status, 201, JSON.stringify(superNoGroup.data));
+  assert.equal(superNoGroup.data.account.groupId, null);
+
+  const superBadGroup = await httpRequest(base, "/api/accounts", {
+    method: "POST", cookie: adminCookie,
+    body: { channel: "whatsapp_web", label: "不存在的组", groupId: 999999 }
+  });
+  assert.equal(superBadGroup.response.status, 404, JSON.stringify(superBadGroup.data));
+  assert.match(superBadGroup.data.error, /分组不存在/);
 
   const first = await httpRequest(base, "/api/accounts", {
     method: "POST", cookie: leaderCookie,
