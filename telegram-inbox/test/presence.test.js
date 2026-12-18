@@ -1,0 +1,105 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { openDatabase, bootstrapAdmin } = require("../src/db");
+const { createBroadcaster } = require("../src/realtime");
+const { createApp } = require("../src/app");
+const { createLogger } = require("../src/util");
+
+function fakeResponse() {
+  return {
+    chunks: [],
+    write(chunk) {
+      this.chunks.push(String(chunk));
+      return true;
+    },
+    end() {}
+  };
+}
+
+test("在线名单按人去重，超管自己也在里面", () => {
+  const broadcaster = createBroadcaster(createLogger("error"));
+  try {
+    const root = fakeResponse();
+    const rootSecondTab = fakeResponse();
+    const agent = fakeResponse();
+    broadcaster.add(root, { id: 1, username: "root", displayName: "管理员", role: "super_admin" });
+    broadcaster.add(rootSecondTab, { id: 1, username: "root", displayName: "管理员", role: "super_admin" });
+    broadcaster.add(agent, { id: 21, username: "huadong", displayName: "华东", role: "admin" });
+
+    const online = broadcaster.onlineUsers();
+    assert.equal(online.length, 2, "同一个人开两个标签页只算一次");
+    assert.deepEqual(online.map(user => user.id).sort((a, b) => a - b), [1, 21]);
+    assert.equal(online.find(user => user.id === 1).role, "super_admin");
+
+    broadcaster.broadcastAll({ type: "presence", count: 2 });
+    assert.ok(root.chunks.some(chunk => chunk.includes('"type":"presence"')));
+    assert.ok(agent.chunks.some(chunk => chunk.includes('"count":2')), "客服也要收到在线人数");
+  } finally {
+    broadcaster.close();
+  }
+});
+
+test("/api/presence 统计在线人数，连着页面的人算一个", async t => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tg-presence-"));
+  const config = {
+    root: path.resolve(__dirname, ".."),
+    dataDir: tempDir,
+    dbPath: path.join(tempDir, "test.db"),
+    port: 0,
+    host: "127.0.0.1",
+    nodeEnv: "test",
+    adminUsername: "admin",
+    adminPassword: "admin-pass-123",
+    adminDisplayName: "管理员",
+    sessionDays: 7,
+    trustProxy: false,
+    cookieSecure: false,
+    publicOrigin: "",
+    maxMessageLength: 4096,
+    logLevel: "error"
+  };
+  const logger = createLogger("error");
+  const db = openDatabase(config.dbPath);
+  bootstrapAdmin(db, config);
+  const broadcaster = createBroadcaster(logger);
+  const app = createApp({ db, config, broadcaster, logger });
+  const server = await new Promise(resolve => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const controller = new AbortController();
+
+  t.after(async () => {
+    controller.abort();
+    await new Promise(resolve => server.close(resolve));
+    broadcaster.close();
+    db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  assert.equal((await fetch(base + "/api/presence")).status, 401, "没登录不给看");
+
+  const loginResponse = await fetch(base + "/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "admin", password: "admin-pass-123" })
+  });
+  const cookie = loginResponse.headers.getSetCookie()[0].split(";")[0];
+
+  const idle = await (await fetch(base + "/api/presence", { headers: { cookie } })).json();
+  assert.deepEqual(idle, { count: 0, users: [] }, "没开收件箱页面就不算在线");
+
+  const stream = await fetch(base + "/api/events", { headers: { cookie }, signal: controller.signal });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  await reader.read();
+
+  const online = await (await fetch(base + "/api/presence", { headers: { cookie } })).json();
+  assert.equal(online.count, 1, "超管自己开着页面也要算一个");
+  assert.equal(online.users[0].displayName, "管理员");
+  assert.equal(online.users[0].role, "super_admin");
+});

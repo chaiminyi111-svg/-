@@ -487,8 +487,13 @@ async function enterInbox() {
   startFallbackPolling();
   loadAlerts();
   refreshAccountStatus();
+  refreshPresence();
   if (!state.accountStatusTimer) {
     state.accountStatusTimer = setInterval(refreshAccountStatus, 60000);
+  }
+  // SSE 上下线事件是即时的，这里兜底一次：断线重连或心跳清掉僵尸连接后能纠回来
+  if (!state.presenceTimer) {
+    state.presenceTimer = setInterval(refreshPresence, 45000);
   }
   if (!state.customerClockTimer) {
     state.customerClockTimer = setInterval(refreshCustomerClock, 30000);
@@ -1019,6 +1024,27 @@ async function loadConversations(options = {}) {
   } catch (error) {
     if (!options.silent && error.status !== 401) showToast(error.message, "error");
   }
+}
+
+// 顶栏在线人数：谁开着收件箱算谁在线，自己（含超管）也在里面
+function renderOnlineChip(payload) {
+  const chip = $("#onlineChip");
+  if (!chip) return;
+  const users = Array.isArray(payload?.users) ? payload.users : [];
+  const count = Number.isFinite(Number(payload?.count)) ? Number(payload.count) : users.length;
+  const text = $("#onlineChipText");
+  if (text) text.textContent = `在线 ${count}`;
+  chip.classList.toggle("idle", count === 0);
+  const names = users.map(user => user.displayName || user.username).filter(Boolean);
+  chip.title = names.length
+    ? `在线 ${count} 人：${names.join("、")}`
+    : "现在只有你在，其他人都关着页面";
+}
+
+async function refreshPresence() {
+  try {
+    renderOnlineChip(await api("/api/presence"));
+  } catch {}
 }
 
 function renderCounts() {
@@ -3296,6 +3322,11 @@ function handleRealtime(event) {
     if (state.activeId === event.conversation?.id) {
       showToast(`AI 自动回复失败：${event.error || "请稍后重试"}`, "error");
     }
+    return;
+  }
+
+  if (event.type === "presence") {
+    renderOnlineChip(event);
     return;
   }
 
