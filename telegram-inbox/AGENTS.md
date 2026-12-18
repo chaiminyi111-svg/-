@@ -806,3 +806,4 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 默认只发给 `active = 1` 且非 viewer 的账号；`--include-inactive` 连停用的发（回来就能用），`--all-roles` 连统计员发。
 - 可以重复跑：`--overwrite` 幂等，第二次输出"新增 0 条，更新 0 条"。改数据前先 `cp data/inbox.db data/backups/inbox-before-canned-sync-$(date +%Y%m%d-%H%M%S).db`。
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
+- `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
