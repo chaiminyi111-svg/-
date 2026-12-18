@@ -737,3 +737,21 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 硬拦截：`/opt/-/agent/hooks/pre-push`（root 所有，工作区 `core.hooksPath` 指向它）拒绝推送 `main`/`master`/`feat/snapchat-channel`，只放行 `agent/*`。agent 用户改不了这个文件，但能用 `git -c core.hooksPath=` 绕过——是护栏不是牢笼。
 - 自动开 PR 靠根目录的 `.github/workflows/agent-pr.yml`（**必须在仓库根**，放子目录 GitHub 不认）。前提是仓库设置里勾了 "Allow GitHub Actions to create and approve pull requests"，否则工作流会跑但建 PR 失败；失败时工作流会把错误推到 `agent-pr-error` 分支。run.py 另外还会在总结里附 compare 链接兜底。
 - 分支保护用规则集（Settings → 规则集）：`main` 已保护，推上去会被 GitHub 拒绝（`GH013: Changes must be made through a pull request`）。`feat/snapchat-channel` 当时**没**加进规则集，测试提交直接推进去了——加保护时两个 pattern 都要配。
+
+## 超管可以聊天 + 会话按管理员折叠（2026-12-18）
+
+- **超管兜底插话**：`replyBlockedReason()` 开头 `if (isSuperAdmin(user)) return null;`，前端 `replyLockReason()` 同步放行。组长（role=admin）不变，仍然要先分配给自己才能回；客服看不到别人的会话（404「会话不存在」）。
+- **会话带上管理员**：`CONVERSATION_SELECT` 多 join 一次 `users gl ON gl.id = g.leader_id`，摘要里出 `groupLeaderId / groupLeaderName / groupLeaderUsername`。
+- **超管列表按管理员分段**：`conversationTeam()` 对超管用 `leader-<id>` 做 key（一个人带多个组也合成一段），标题就是管理员名字；没组长的组显示「组名（暂无管理员）」，未分组照旧。`renderConversationListNow()` 里超管分支排在最前，不走「按日分组」（`#dayGroupBtn` 对超管隐藏）。折叠状态复用 `collapsedTeams` 的 localStorage。
+- 侧栏副标题超管显示「N 个会话 · M 个待处理」，不再说「分配给我的」。
+
+## 超管替小组上号（2026-12-18）
+
+- `createAccount()` 不再一刀切拒绝超管：超管没有自己的分组，按 `groupId` 挂到指定小组（分组不存在→404「分组不存在」），也可以先不挂组；组长/客服/统计员照旧强制归本组。`owner_id` 始终是创建人，所以组长号池里显示成「超管替你上的号」，组长照样能扫码/改名/挪组。
+- 「上号」弹窗里 `#accountsNewGroup` 只有超管能选（组长锁死「本组」），批量上 Bot 也带上选中的 `groupId`。
+
+## 部署分支是 feat/snapchat-channel，PR 别开给 main（2026-12-18 踩坑）
+
+- 线上 `/deploy` 的工作区是 `/opt/-/agent/app`，跟踪 **`feat/snapchat-channel`**；`main` 是另一条线（只有根目录 `AGENTS.md`，不含 `telegram-inbox/` 的新代码）。
+- 把 PR 开到 `main` 会 merge 成功但线上一点变化都没有（`/deploy` 报「代码已同步（旧 hash）」）。正确做法：`git checkout -B <branch> <feat/snapchat-channel 的 head>` → cherry-pick → PR 的 base 选 `feat/snapchat-channel`。
+- 本地 `/workspace/server-src/-` 的 `origin/feat/snapchat-channel` 可能很旧（浅克隆 fetch 不更新），但目标 commit 对象通常在本地，`git cat-file -t <sha>` 能验；直接 `git checkout -B <branch> <sha>` 比等 fetch 快。
