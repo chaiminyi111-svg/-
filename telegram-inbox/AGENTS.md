@@ -808,6 +808,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
 - `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
 
+## 图文一起发时，附件说明也翻译（2026-12-18）
+
+以前只有纯文字走翻译，图文一起发的中文说明会原样发给客户。现在附件说明和文字走同一条 `translate.prepareOutbound()`。
+
+- 前端 `uploadAttachment()` 多了 `x-target-language` 头（取 `#replyLanguage`，没配翻译就是 `auto`）；body 是裸二进制，所以语言只能走请求头，跟 `x-caption`、`x-confirm-duplicate` 一样。
+- 服务端 `/api/conversations/:id/media` 先翻 `x-caption` 再 `sendMedia()`，`file.caption` 存的就是译文，各渠道的 `sendMedia` 不用改逻辑；翻译结果放 `meta`（`originalText` / `targetLanguage` / `translated`），气泡下面会自动显示「原文 · 中文（简体）」。
+- 失败口径：没配翻译却指定了语言 → 503 直接拦住，不把中文原样发出去；翻译接口报错 → 502，提示「先去掉说明只发图片」；译文超过 1024 字符 → 400。
+- 只有 `telegram.js`（Bot）的 `sendMedia` 原来不接 `options`，已补上 `options.meta` 透传；其它渠道（facebook / telegram-user / whatsapp-web / accounts）本来就 spread `options.meta`。
+
 ## 快捷回复按人分开，顶部能切换（2026-12-18）
 
 每个客服一份自己的快捷回复（`canned_replies.created_by`），谁写的只有谁用；超管能切到任意客服的列表看/改/替他新增。
