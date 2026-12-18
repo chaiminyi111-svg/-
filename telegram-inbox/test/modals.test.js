@@ -72,14 +72,14 @@ test("快捷回复按人隔离，可以上下调顺序，点一条就插进输�
   const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
   assert.match(app, /\$\("#cannedBtn"\)\.addEventListener\("click", openCannedModal\)/);
   assert.match(app, /\/api\/canned-replies\/order/);
-  // 排序是拖动式的：卡片带 data-reply-id，鼠标整卡可拖、触屏拖 ⠿ 手柄
-  assert.match(app, /item\.dataset\.replyId = String\(reply\.id\)/);
-  assert.match(app, /function setupCannedDrag\(\)/);
-  assert.match(app, /saveCannedOrder\(cannedOrderFromDom\(\)\)/);
-  assert.match(css, /\.canned-grip \{/);
+  // 排序用 ↑↓ 按钮：首尾自动置灰，点按钮换位并整表写回
+  assert.match(app, /className = "canned-order-btn"/);
+  assert.match(app, /moveCannedReply\(reply, -1\)/);
+  assert.match(app, /up\.disabled = replies\.indexOf\(reply\) === 0/);
+  assert.match(css, /\.canned-order-btn:disabled/);
   // 整条卡片可点，点了直接插入当前会话的输入框
   assert.match(app, /item\.classList\.add\("canned-item-clickable"\)/);
-  assert.match(app, /insertCannedReply\(reply\);\n      \}\);\n    \}/);
+  assert.match(app, /item\.addEventListener\("click", \(\) => insertCannedReply\(reply\)\)/);
 });
 
 test("管理弹窗折叠头只吃纯文字说明，带元素的段落留在正文", () => {
