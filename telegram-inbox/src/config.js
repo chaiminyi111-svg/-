@@ -86,6 +86,9 @@ const config = {
   aiDelayMs: Math.max(readInt("AI_DELAY_MS", 1500), 0),
   // 只自动回复这么久以内的客户消息；历史补录、重启时残留的旧消息一律不回
   aiFreshMinutes: Math.max(readInt("AI_FRESH_MINUTES", 10), 1),
+  // 熔断：窗口内自动回复超过这个条数就停手，防止再出现"一口气回一堆客户"
+  aiAutoReplyBurstMax: Math.max(readInt("AI_AUTOREPLY_BURST_MAX", 20), 1),
+  aiAutoReplyBurstWindowMinutes: Math.max(readInt("AI_AUTOREPLY_BURST_WINDOW_MINUTES", 10), 1),
   aiTimeoutMs: Math.max(readInt("AI_TIMEOUT_MS", 30000), 1000),
   aiPublicMinIntervalMs: Math.max(readInt("AI_PUBLIC_MIN_INTERVAL_MS", 45000), 0),
   aiMaxContext: Math.min(Math.max(readInt("AI_MAX_CONTEXT", 12), 2), 40),

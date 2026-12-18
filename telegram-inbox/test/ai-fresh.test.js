@@ -36,6 +36,13 @@ function setup() {
     `INSERT INTO conversations (telegram_chat_id, channel, title, status, last_message_direction, unread_count, created_at, updated_at)
      VALUES ('waweb:8613800000001@s.whatsapp.net', 'whatsapp_web', '客户甲', 'open', 'in', 1, ?, ?)`
   ).run(now, now).lastInsertRowid);
+  db.prepare(
+    `INSERT INTO users (username, display_name, password_hash, role, active, ai_allowed, ai_enabled, ai_mode, created_at, updated_at)
+     VALUES ('kefu', '客服甲', 'x', 'agent', 1, 1, 1, 'auto', ?, ?)`
+  ).run(now, now);
+  db.prepare(
+    "UPDATE conversations SET assignee_id = (SELECT id FROM users WHERE username = 'kefu') WHERE id = ?"
+  ).run(conversationId);
   const insert = (body, createdAt) => Number(db.prepare(
     "INSERT INTO messages (conversation_id, telegram_message_id, direction, sender_name, body, created_at) VALUES (?, ?, 'in', '客户', ?, ?)"
   ).run(conversationId, "M-" + Math.random().toString(36).slice(2), body, createdAt).lastInsertRowid);
@@ -79,6 +86,29 @@ test("AI 只自动回复最近 10 分钟的消息，历史补录一律不回", (
     assert.equal(ctx.status(stale).ai_status, null, "老消息不进 AI 队列");
     assert.equal(ctx.status(flagged).ai_status, null, "补录消息不进 AI 队列");
     assert.equal(ctx.status(fresh).ai_status, "queued", "新消息照常排队");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("自动回复熔断：窗口内回太多就停手", async () => {
+  const ctx = setup();
+  try {
+    // 假装最近 10 分钟已经自动回了 20 条（熔断线）
+    const now = new Date().toISOString();
+    for (let i = 0; i < 20; i += 1) {
+      ctx.db.prepare(
+        `INSERT INTO messages (conversation_id, telegram_message_id, direction, sender_name, body, meta_json, created_at)
+         VALUES (?, ?, 'out', '客服', ?, ?, ?)`
+      ).run(1, "AI-" + i, "自动回复", JSON.stringify({ ai: true }), now);
+    }
+    const inbound = ctx.insert("新客户消息", now);
+    ctx.db.prepare("UPDATE messages SET ai_status = 'queued' WHERE id = ?").run(inbound);
+
+    const result = await ctx.ai.processConversation(1);
+    assert.equal(result.status, "skipped");
+    assert.match(result.reason, /暂停自动回复/);
+    assert.equal(ctx.status(inbound).ai_status, "skipped");
   } finally {
     ctx.cleanup();
   }

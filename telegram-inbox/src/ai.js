@@ -174,6 +174,8 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     ? Number(stored("delay_ms"))
     : Number(config.aiDelayMs ?? 1500);
   const freshMs = Math.max(Number(config.aiFreshMinutes ?? 10), 1) * 60 * 1000;
+  const burstMax = Math.max(Number(config.aiAutoReplyBurstMax ?? 20), 1);
+  const burstWindowMs = Math.max(Number(config.aiAutoReplyBurstWindowMinutes ?? 10), 1) * 60 * 1000;
   let maxContext = stored("max_context") !== null
     ? Number(stored("max_context"))
     : Number(config.aiMaxContext || 12);
@@ -605,6 +607,15 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     }
     if (mode === "after_hours" && !isAfterHours({ workStart, workEnd, workTimezone })) {
       return skip("当前处于工作时间");
+    }
+    // 熔断：短时间自动回复太多，先停手。历史回放那类事故就是靠这条兜住的
+    const burstSince = new Date(Date.now() - burstWindowMs).toISOString();
+    const burst = Number(db.prepare(
+      `SELECT COUNT(*) AS c FROM messages
+        WHERE direction = 'out' AND created_at >= ? AND meta_json LIKE '%"ai":true%'`
+    ).get(burstSince).c);
+    if (burst >= burstMax) {
+      return skip(`${Math.round(burstWindowMs / 60000)} 分钟内已自动回复 ${burst} 条，暂停自动回复`);
     }
 
     const context = db.prepare(
