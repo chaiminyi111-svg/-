@@ -808,6 +808,22 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
 - `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
 
+## 消息突然涌进来（历史回放）怎么防（2026-12-18 事故）
+
+现象：某个时间点突然冒出一堆会话，里面的消息时间戳是几小时前甚至昨天的；紧接着 AI 自动回复挨个给这些老客户发了消息。
+
+根因（两层）：
+1. **Baileys 的 `messages.upsert` 有 `type` 字段**：`notify` 是实时新消息，`append` 是重连后 WhatsApp 把离线消息/历史一次性补推过来（`node.attrs.offline ? 'append' : 'notify'`）。我们原来不看 `type`，也不看时间戳，补推的老消息全当新消息：建会话、未读 +1、广播、`hooks.onInbound` 喂给 AI。
+2. **AI 自动回复不看消息年龄**：老消息进了队列就回，`resumeQueued()` 启动时还会把历史上所有 `ai_status='queued'` 再跑一遍 —— 等于重启一次就把积压群发一次。
+
+现在的口径：
+- `whatsapp-web.js` 按**时间戳**判新旧（比 `type` 可靠）：超过 `WAWEB_HISTORY_GRACE_MINUTES`（默认 30 分钟）算补录，超过 `WAWEB_HISTORY_MAX_AGE_HOURS`（默认 48 小时）直接丢弃。
+- 补录消息：照常入库（`meta.history=true`）但**不加未读、不重开已关闭会话、不顶到列表顶部、不派单、不广播、不喂 AI**；会话不存在时建成 `closed`，不占客服接待名额。
+- `ai.js` 兜底：`handleInbound` 只接 10 分钟内（`AI_FRESH_MINUTES`）且没打 `history` 标记的消息；`resumeQueued()` 只恢复 10 分钟内的，更早的直接标 `skipped`。
+- 前端 `alertIncomingMessage` 见到 `meta.history` 不响铃不弹窗。
+
+排查这类问题看三样：`messages` 里 `id` 连续但 `created_at` 跨度很大（一次性补录）、`conversations.created_at` 同一秒内冒出一批、`journalctl -u telegram-inbox | grep 补录历史消息`。
+
 ## 图文一起发时，附件说明也翻译（2026-12-18）
 
 以前只有纯文字走翻译，图文一起发的中文说明会原样发给客户。现在附件说明和文字走同一条 `translate.prepareOutbound()`。

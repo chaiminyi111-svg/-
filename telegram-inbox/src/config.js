@@ -42,6 +42,10 @@ const config = {
   whatsappWebSessionPath: path.resolve(
     process.env.WHATSAPP_WEB_SESSION_PATH || path.join(dataDir, "whatsapp-web")
   ),
+  // 重连后 WhatsApp 会把攒下的离线消息/历史一次性推过来：超过这个分钟数就当"补录"，不响铃不自动回复
+  whatsappWebHistoryGraceMinutes: Math.max(readInt("WAWEB_HISTORY_GRACE_MINUTES", 30), 0),
+  // 再老的直接不要了，免得把几年前的历史灌进收件箱
+  whatsappWebHistoryMaxAgeHours: Math.max(readInt("WAWEB_HISTORY_MAX_AGE_HOURS", 48), 1),
   personalAccountsEnabled: readBool("PERSONAL_ACCOUNTS_ENABLED", true),
   dayStartHour: Math.min(Math.max(readInt("DAY_START_HOUR", 12), 0), 23),
   accountsDir: path.resolve(process.env.ACCOUNTS_DIR || path.join(dataDir, "accounts")),
@@ -80,6 +84,8 @@ const config = {
   aiWorkTimezone: (process.env.AI_WORK_TIMEZONE || "Asia/Shanghai").trim(),
   aiIncludeGroups: readBool("AI_INCLUDE_GROUPS", false),
   aiDelayMs: Math.max(readInt("AI_DELAY_MS", 1500), 0),
+  // 只自动回复这么久以内的客户消息；历史补录、重启时残留的旧消息一律不回
+  aiFreshMinutes: Math.max(readInt("AI_FRESH_MINUTES", 10), 1),
   aiTimeoutMs: Math.max(readInt("AI_TIMEOUT_MS", 30000), 1000),
   aiPublicMinIntervalMs: Math.max(readInt("AI_PUBLIC_MIN_INTERVAL_MS", 45000), 0),
   aiMaxContext: Math.min(Math.max(readInt("AI_MAX_CONTEXT", 12), 2), 40),

@@ -3385,6 +3385,8 @@ async function ensureNotificationPermission() {
 }
 
 function alertIncomingMessage(event) {
+  // 历史补录（重连后 WhatsApp 补推的老消息）不响铃不弹窗，免得一片乱响
+  if (event.message?.meta?.history) return;
   const focused = !document.hidden && document.hasFocus();
   const active = state.activeId === event.message?.conversationId;
   if (focused && active) return;
