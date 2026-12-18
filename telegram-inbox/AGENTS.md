@@ -825,10 +825,20 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 
 ## 撞车硬拦截：别人刚回过，发之前先确认（2026-12-18）
 
-闪烁提示是软提醒，这层是硬的：`POST /api/conversations/:id/messages` 在发送前查「这条会话 60 秒内有没有别人发过 out 消息」。
+闪烁提示是软提醒，这层是硬的：`POST /api/conversations/:id/messages` 在发送前查「这条会话 30 秒内有没有别人发过 out 消息」。
 
 - 有 → 返回 `409 {error, conflict:{userId, senderName, messageId, preview, createdAt}}`，不落库不发渠道。前端 `sendMessage` 捕获 409 → `window.confirm`（「华东 3 秒前刚回过这条：「…」，你这条还要发吗？」）→ 用户确认后带 `confirmDuplicate: true` 重发。
-- 自己发的、AI 自动回复（`sender_id IS NULL`）、超过 60 秒的都不算，见 `recentOtherReply()` / `RECENT_REPLY_WINDOW_MS`。
+- 自己发的、AI 自动回复（`sender_id IS NULL`）、超过 30 秒的都不算，见 `recentOtherReply()` / `RECENT_REPLY_WINDOW_MS`（30 秒）。
 - 被拦下时前端把打的字放回输入框（`input.value = text`），确认重发时**不要**先清空输入框——`sendMessage` 自己会读值，清空就变成空消息直接 return，字白丢。
 - 另外实时提醒：`message.created` 且 `direction === "out"`、sender 不是我、我又在同一个会话里写了字 → `showToast("X 刚回了这条，你正在写的内容可能重复了")`。
 - 由于分配规则（`replyBlockedReason`）本来就只让负责人回话，实际撞车多是超管插话 / 组长改分配，拦截对超管同样生效。
+
+## 未读会话永远置顶（2026-12-18）
+
+侧栏最上面固定一段「未读」，未读会话不会因为消息旧而沉下去。
+
+- 服务端 `src/store.js` 列表 `ORDER BY (c.unread_count > 0) DESC, COALESCE(last_message_at, created_at) DESC`，其它调用方（分页、导出）顺序一致。
+- 前端 `splitUnreadFirst()` 把 `visibleConversations()` 拆成未读 / 其余两组，各自按 `lastMessageAt` 倒序；`unreadSectionNodes()` 复用 `daySectionNodes()`（key=`unread`）渲染可折叠的琥珀色头部，计数写 `${未读条数} 条未读`。
+- 三个分组分支（超管按管理员、按日、按组）都以 `const nodes = [...unreadNodes];` 开头，不分组的路径是 `syncChildren(list, [...unreadNodes, ...itemNodes(rest)])`；各分组只吃 `rest`，否则未读会在下面重复出现一次。
+- 快捷筛选是「未读」时不再套一层未读分组（`pinUnread = quickFilter() !== "unread"`），直接把未读铺开。
+- 注意：进收件箱会自动选中列表第一条，现在第一条可能是最老的未读，等于顺手把它标成已读——这是期望行为（确实打开看了）。

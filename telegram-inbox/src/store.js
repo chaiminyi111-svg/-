@@ -129,7 +129,7 @@ function listConversations(db, options) {
   );
   const rows = db.prepare(
     `${CONVERSATION_SELECT}${whereSql}
-     ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
+     ORDER BY (c.unread_count > 0) DESC, COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
      LIMIT ? OFFSET ?`
   ).all(...params, limit, offset);
 

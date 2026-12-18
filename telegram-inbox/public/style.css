@@ -1124,6 +1124,18 @@ textarea {
 .conversation-day:first-child { margin-top: 2px; }
 .conversation-day:hover { background: var(--ui-soft-2, rgba(0, 0, 0, .06)); }
 .conversation-day.has-unread { color: var(--ui-accent); border-color: var(--ui-accent-soft); }
+
+/* 未读分组永远在列表最上面，颜色更亮一点 */
+.conversation-day[data-unread-section] {
+  color: #ffb020;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(255, 176, 32, 0.35);
+}
+
+.conversation-day[data-unread-section] .conversation-day-count {
+  color: #ffb020;
+  font-weight: 700;
+}
 .conversation-day-chevron {
   display: inline-block;
   font-size: 9px;

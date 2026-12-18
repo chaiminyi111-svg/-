@@ -2384,7 +2384,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   // 客服自己发的不算；AI 自动回复（sender_id 为空）也不算，不然客服每次都被自己机器人的回执拦住
-  const RECENT_REPLY_WINDOW_MS = 60 * 1000;
+  const RECENT_REPLY_WINDOW_MS = 30 * 1000;
   const recentReplyStmt = db.prepare(`
     SELECT id, sender_id AS senderId, sender_name AS senderName, body, created_at AS createdAt
       FROM messages
