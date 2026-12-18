@@ -1370,13 +1370,13 @@ textarea {
 
 .assignee-chip, .status-chip {
   display: inline-block;
-  max-width: 110px;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 999px;
-  padding: 1px 7px;
-  font-size: 9px;
+  padding: 1px 8px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -5697,12 +5697,12 @@ body.image-viewer-open { overflow: hidden; }
   background: var(--soft, #fff);
   color: var(--ink, #2f6b8c);
   border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 10px;
+  padding: 2px 10px;
+  font-size: 12px;
   font-weight: 700;
-  line-height: 1.6;
+  line-height: 1.5;
   cursor: pointer;
-  max-width: 120px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
