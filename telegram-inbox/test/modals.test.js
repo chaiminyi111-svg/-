@@ -228,3 +228,11 @@ test("侧栏筛选默认收起，会话列表紧贴「收件箱」标题", () =>
   assert.match(app, /function applySidebarFilters\(\)/);
   assert.match(app, /toggleSidebarFilters\(false\);\n  renderConversationList\(\);/, "选完快捷筛选应该自动收起");
 });
+
+test("提示音：顶栏有铃铛开关，首次点击会解锁自动播放", () => {
+  assert.ok(html.includes('id="soundBtn"'), "顶栏缺少提示音开关");
+  assert.match(app, /function unlockNotificationAudio\(\)/);
+  assert.match(app, /document\.addEventListener\(gesture, unlockNotificationAudio/, "第一次点击要解锁音频");
+  assert.match(app, /if \(error\?\.name !== "NotAllowedError" \|\| audioBlockedNotified\) return;/, "被浏览器拦了要提示，不能静默吞掉");
+  assert.match(app, /setNotificationSound\(off \? lastAudibleSoundId\(\) : "off"\)/, "铃铛要能在静音和上次铃声之间切换");
+});

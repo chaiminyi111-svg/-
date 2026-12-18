@@ -483,6 +483,13 @@ async function enterInbox() {
     // 组内接待上限要用来算"谁还能接"，进页面就先拿到，别等打开团队弹窗
     (state.me.groupId ? loadGroups() : Promise.resolve()).catch(() => {})
   ]);
+  $("#soundBtn")?.addEventListener("click", () => {
+    const off = notificationSoundId() === "off";
+    setNotificationSound(off ? lastAudibleSoundId() : "off");
+  });
+  for (const gesture of ["pointerdown", "keydown", "touchstart"]) {
+    document.addEventListener(gesture, unlockNotificationAudio, { capture: true, passive: true });
+  }
   connectRealtime();
   startFallbackPolling();
   loadAlerts();
@@ -3052,6 +3059,7 @@ function stopFallbackPolling() {
 }
 
 const SOUND_PREF_KEY = "ailis.notificationSound";
+const SOUND_LAST_KEY = "ailis.notificationSoundLast";
 const SOUND_ID_KEY = "ailis.notificationSoundId";
 const SOUND_OPTIONS = [
   { id: "chime", name: "叮咚", desc: "经典双音，清楚不刺耳", file: "/sounds/chime.wav", icon: "♪" },
@@ -3066,6 +3074,14 @@ function notificationSoundId() {
     const saved = localStorage.getItem(SOUND_ID_KEY);
     if (saved && SOUND_OPTIONS.some(option => option.id === saved)) return saved;
     if (localStorage.getItem(SOUND_PREF_KEY) === "off") return "off";
+  } catch {}
+  return "chime";
+}
+
+function lastAudibleSoundId() {
+  try {
+    const saved = localStorage.getItem(SOUND_LAST_KEY);
+    if (saved && SOUND_OPTIONS.some(option => option.id === saved && option.file)) return saved;
   } catch {}
   return "chime";
 }
@@ -3086,21 +3102,61 @@ function updateSoundButton() {
       ? "当前：静音。选一个铃声后，新消息会响；浏览器拦截自动播放时点一下选项即可解锁。"
       : `当前：${option.name}。点选项即可试听，设置只保存在当前设备。`;
   }
+  const button = $("#soundBtn");
+  if (button) {
+    const enabled = option.id !== "off";
+    button.classList.toggle("muted", !enabled);
+    button.textContent = enabled ? "🔔" : "🔕";
+    button.title = enabled ? `新消息提示音：${option.name}（点一下静音）` : "提示音已关闭（点一下打开）";
+  }
+}
+
+function notificationAudio(option) {
+  let audio = notificationAudios.get(option.id);
+  if (!audio) {
+    audio = new Audio(option.file);
+    audio.preload = "auto";
+    audio.volume = 0.7;
+    notificationAudios.set(option.id, audio);
+  }
+  return audio;
+}
+
+// 浏览器要求「用户先动过页面」才允许自动播放。刷新后如果一直没点，提示音会被
+// 静默拦掉（以前 catch 掉就什么都看不出来），所以第一次点击/按键时先静音播一遍解锁。
+let audioUnlocked = false;
+let audioBlockedNotified = false;
+
+function unlockNotificationAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  for (const option of SOUND_OPTIONS) {
+    if (!option.file) continue;
+    const audio = notificationAudio(option);
+    const wasMuted = audio.muted;
+    audio.muted = true;
+    audio.play().then(() => {
+      audio.pause();
+      audio.currentTime = 0;
+      audio.muted = wasMuted;
+    }).catch(() => {
+      audio.muted = wasMuted;
+      audioUnlocked = false;
+    });
+  }
 }
 
 function playNotificationSound(id = notificationSoundId()) {
   const option = notificationSoundOption(id);
   if (!option.file) return;
   try {
-    let audio = notificationAudios.get(option.id);
-    if (!audio) {
-      audio = new Audio(option.file);
-      audio.preload = "auto";
-      audio.volume = 0.7;
-      notificationAudios.set(option.id, audio);
-    }
+    const audio = notificationAudio(option);
     audio.currentTime = 0;
-    audio.play().catch(() => {});
+    audio.play().catch(error => {
+      if (error?.name !== "NotAllowedError" || audioBlockedNotified) return;
+      audioBlockedNotified = true;
+      showToast("浏览器拦了提示音：点一下页面任意位置就恢复", "info");
+    });
   } catch {}
 }
 
@@ -3109,6 +3165,7 @@ function setNotificationSound(id) {
   try {
     localStorage.setItem(SOUND_ID_KEY, option.id);
     localStorage.setItem(SOUND_PREF_KEY, option.id === "off" ? "off" : "on");
+    if (option.file) localStorage.setItem(SOUND_LAST_KEY, option.id);
   } catch {}
   updateSoundButton();
   renderSoundGrid();

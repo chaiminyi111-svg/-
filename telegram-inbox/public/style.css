@@ -466,6 +466,15 @@ textarea {
   font-weight: 600;
 }
 
+.sound-toggle {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.sound-toggle.muted {
+  opacity: .45;
+}
+
 .online-chip {
   display: inline-flex;
   align-items: center;
