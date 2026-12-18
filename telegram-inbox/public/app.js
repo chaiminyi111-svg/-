@@ -8240,7 +8240,7 @@ function renderAccountGroupSelect() {
   const hint = $("#accountsNewGroupHint");
   if (hint) {
     hint.textContent = isSuperAdminUser()
-      ? "上号由各小组组长负责，这里只在需要时兜底"
+      ? "超级管理员可以替任意小组上号：选好归属分组，添加后这个号就归那个组，组长能在自己的「上号」里看到"
       : "组长、客服、统计员都能上号，添加后自动归到本组";
     hint.hidden = false;
   }
@@ -9201,6 +9201,8 @@ async function adminBatchAddBots(event) {
     return;
   }
 
+  // 超管批量上号也要落到选中的分组里，组长这边后端会强制成本组
+  const groupId = Number($("#accountsNewGroup")?.value || 0) || null;
   submit.disabled = true;
   message.hidden = false;
   message.className = "batch-result";
@@ -9219,7 +9221,7 @@ async function adminBatchAddBots(event) {
     try {
       const data = await api("/api/accounts", {
         method: "POST",
-        body: { channel: "telegram_bot", label: entry.label, token: entry.token }
+        body: { channel: "telegram_bot", label: entry.label, token: entry.token, groupId }
       });
       added += 1;
       try {
