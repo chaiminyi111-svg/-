@@ -5192,9 +5192,15 @@ function renderCannedReplies() {
   for (const reply of replies) {
     const item = document.createElement("div");
     item.className = "canned-item";
+    item.dataset.replyId = String(reply.id);
 
     const head = document.createElement("div");
     head.className = "canned-item-head";
+    const grip = document.createElement("span");
+    grip.className = "canned-grip";
+    grip.textContent = "⠿";
+    grip.title = "按住拖动排序";
+    grip.setAttribute("aria-hidden", "true");
     const title = document.createElement("strong");
     title.textContent = reply.title;
     const meta = document.createElement("span");
@@ -5204,32 +5210,7 @@ function renderCannedReplies() {
       chip.textContent = reply.category;
       meta.appendChild(chip);
     }
-    head.append(title, meta);
-
-    const order = document.createElement("div");
-    order.className = "canned-order";
-    const up = document.createElement("button");
-    up.type = "button";
-    up.className = "canned-order-btn";
-    up.textContent = "↑";
-    up.title = "上移";
-    up.disabled = replies.indexOf(reply) === 0;
-    up.addEventListener("click", event => {
-      event.stopPropagation();
-      moveCannedReply(reply, -1);
-    });
-    const down = document.createElement("button");
-    down.type = "button";
-    down.className = "canned-order-btn";
-    down.textContent = "↓";
-    down.title = "下移";
-    down.disabled = replies.indexOf(reply) === replies.length - 1;
-    down.addEventListener("click", event => {
-      event.stopPropagation();
-      moveCannedReply(reply, 1);
-    });
-    order.append(up, down);
-    head.appendChild(order);
+    head.append(grip, title, meta);
 
     if (reply.asset) {
       const thumb = document.createElement("img");
@@ -5288,11 +5269,16 @@ function renderCannedReplies() {
     });
     actions.appendChild(remove);
 
-    // 整条都能点：点正文就直接插进当前会话的输入框
+    // 整条都能点：点正文就直接插进当前会话的输入框（刚拖完不算点击）
     if (reply.content) {
       item.classList.add("canned-item-clickable");
-      item.title = "点击插入到当前会话";
-      item.addEventListener("click", () => insertCannedReply(reply));
+      item.addEventListener("click", () => {
+        if (state.cannedJustDragged) {
+          state.cannedJustDragged = false;
+          return;
+        }
+        insertCannedReply(reply);
+      });
     }
 
     item.append(head, content, actions);
@@ -5300,26 +5286,90 @@ function renderCannedReplies() {
   }
 }
 
-// 上移 / 下移后立刻重排并写回后端；失败就重新拉一次列表，避免前后端顺序不一致。
-async function moveCannedReply(reply, delta) {
-  const list = state.cannedReplies.slice();
-  const index = list.findIndex(item => item.id === reply.id);
-  const target = index + delta;
-  if (index < 0 || target < 0 || target >= list.length) return;
-  [list[index], list[target]] = [list[target], list[index]];
-  state.cannedReplies = list;
+/* ---------- 拖动排序 ---------- */
+// 列表可能被分类筛选过，所以只按可见项的新顺序回填，隐藏的条目保持原位。
+function cannedOrderFromDom() {
+  const visibleIds = [...$("#cannedList").querySelectorAll(".canned-item[data-reply-id]")]
+    .map(node => Number(node.dataset.replyId));
+  const byId = new Map(state.cannedReplies.map(reply => [reply.id, reply]));
+  const visible = new Set(visibleIds);
+  let cursor = 0;
+  return state.cannedReplies.map(reply => (visible.has(reply.id) ? byId.get(visibleIds[cursor++]) : reply));
+}
+
+async function saveCannedOrder(next) {
+  state.cannedReplies = next;
   renderCannedReplies();
   try {
     const data = await api("/api/canned-replies/order", {
       method: "PUT",
-      body: { ids: list.map(item => item.id) }
+      body: { ids: next.map(reply => reply.id) }
     });
-    state.cannedReplies = data.items || list;
+    state.cannedReplies = data.items || next;
     renderCannedReplies();
   } catch (error) {
     showToast(error.message, "error");
     await loadCannedReplies();
   }
+}
+
+// 鼠标：整张卡片可拖；触屏：只认左侧 ⠿ 手柄（避免和列表滚动打架）。
+function cannedDragTarget(event) {
+  const item = event.target.closest(".canned-item[data-reply-id]");
+  if (!item || !$("#cannedList").contains(item)) return null;
+  if (event.target.closest("button")) return null;
+  const fromGrip = Boolean(event.target.closest(".canned-grip"));
+  if (!fromGrip && event.pointerType !== "mouse") return null;
+  return item;
+}
+
+function setupCannedDrag() {
+  const list = $("#cannedList");
+  let drag = null;
+
+  list.addEventListener("pointerdown", event => {
+    const item = cannedDragTarget(event);
+    if (!item) return;
+    drag = { item, startY: event.clientY, startX: event.clientX, moved: false, pointerId: event.pointerId };
+  });
+
+  window.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.moved) {
+      const distance = Math.abs(event.clientY - drag.startY) + Math.abs(event.clientX - drag.startX);
+      if (distance < 6) return;
+      drag.moved = true;
+      drag.item.classList.add("dragging");
+      list.classList.add("dragging-active");
+    }
+    event.preventDefault();
+    const siblings = [...list.querySelectorAll(".canned-item[data-reply-id]")];
+    const target = siblings.find(node => {
+      if (node === drag.item) return false;
+      const rect = node.getBoundingClientRect();
+      return event.clientY < rect.top + rect.height / 2;
+    });
+    if (target) {
+      if (target !== drag.item.nextElementSibling) list.insertBefore(drag.item, target);
+    } else if (drag.item !== list.lastElementChild) {
+      list.appendChild(drag.item);
+    }
+  });
+
+  const finish = event => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const { item, moved } = drag;
+    drag = null;
+    list.classList.remove("dragging-active");
+    item.classList.remove("dragging");
+    if (!moved) return;
+    state.cannedJustDragged = true;
+    setTimeout(() => { state.cannedJustDragged = false; }, 400);
+    saveCannedOrder(cannedOrderFromDom());
+  };
+
+  window.addEventListener("pointerup", finish);
+  window.addEventListener("pointercancel", finish);
 }
 
 function insertCannedReply(reply) {
@@ -9931,6 +9981,7 @@ function bindEvents() {
     if (file) uploadAttachment(file);
   });
   $("#cannedBtn").addEventListener("click", openCannedModal);
+  setupCannedDrag();
   $("#cannedClose").addEventListener("click", () => { $("#cannedModal").hidden = true; });
   $("#commentsBtn").addEventListener("click", toggleCommentsPanel);
   $("#commentForm").addEventListener("submit", submitComment);

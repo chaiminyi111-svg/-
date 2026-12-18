@@ -2425,35 +2425,30 @@ textarea {
 
 .canned-item-head > span { margin-left: auto; }
 
-.canned-order {
-  display: flex;
+.canned-grip {
   flex: 0 0 auto;
-  gap: 4px;
-}
-
-.canned-order-btn {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--ui-modal-line, var(--line));
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font-size: 11px;
+  color: #9aa9b8;
+  font-size: 12px;
   line-height: 1;
-  cursor: pointer;
-}
-
-.canned-order-btn:disabled { opacity: .28; cursor: default; }
-
-.canned-order-btn:not(:disabled):hover {
-  border-color: var(--ui-accent);
-  color: var(--ui-accent);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
 .canned-item-clickable { cursor: pointer; }
 
 .canned-item-clickable:hover { border-color: var(--ui-accent); }
+
+#cannedList.dragging-active .canned-item { transition: transform .12s ease; }
+
+.canned-item.dragging {
+  border-color: var(--ui-accent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .18);
+  opacity: .92;
+  cursor: grabbing;
+}
+
+.canned-item.dragging .canned-grip { cursor: grabbing; color: var(--ui-accent); }
 
 .canned-item-head strong {
   font-size: 12px;
