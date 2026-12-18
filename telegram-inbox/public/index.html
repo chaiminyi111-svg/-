@@ -404,6 +404,14 @@
             <button id="cannedBtn" class="composer-side" type="button" title="快捷回复：点开挑一条常用话术，也可以在输入框里直接打 /">
               <span class="composer-side-icon" aria-hidden="true">⚡</span><span class="composer-side-text">快捷回复</span>
             </button>
+            <div id="composerPending" class="composer-pending" hidden>
+              <img id="composerPendingThumb" alt="待发送图片">
+              <div class="composer-pending-text">
+                <strong id="composerPendingName">图片</strong>
+                <span>按发送时和上面的文字一起发出去</span>
+              </div>
+              <button id="composerPendingRemove" class="mini-button danger" type="button">移除</button>
+            </div>
             <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行；输入 / 调出快捷回复" autocomplete="off"></textarea>
             <div class="composer-actions">
               <label id="replyLanguageWrap" class="reply-language" hidden>
@@ -852,7 +860,7 @@
       <header class="modal-head">
         <div>
           <h3 id="cannedModalTitle">我的快捷回复</h3>
-          <p>只有你自己能看到，点一下插进输入框，用 ↑ ↓ 调顺序。</p>
+          <p>只有你自己能看到，点一下插进输入框；带图的会把图片一起挂到输入框上方，按发送图片和文字一起走。用 ↑ ↓ 调顺序。</p>
         </div>
         <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>

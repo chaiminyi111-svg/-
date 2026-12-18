@@ -187,3 +187,38 @@ test("删掉素材时，引用它的快捷回复自动去掉配图", async t => 
   assert.equal(row.asset, null, "素材没了就不能再指向它");
   assert.equal(row.content, "看图");
 });
+
+test("快捷回复的文字和配图能在一个输入框里一起发出去", () => {
+  const publicDir = path.join(__dirname, "..", "public");
+  const app = fs.readFileSync(path.join(publicDir, "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
+
+  assert.match(html, /id="composerPending"/, "输入框上方要有「待发送图片」条");
+  assert.match(app, /pendingMedia: null/, "state 里要记住挂着的图片");
+  assert.match(app, /function stageComposerMedia\(/, "要能把图片挂到输入框上");
+  assert.match(app, /function clearComposerMedia\(/, "要能撤掉挂着的图片");
+
+  const insertStart = app.indexOf("async function insertCannedReply");
+  const insertBody = app.slice(insertStart, app.indexOf("async function sendCannedReply", insertStart));
+  assert.match(insertBody, /stageComposerMedia\(/, "插入快捷回复时配图也要挂上去");
+
+  const sendStart = app.indexOf("async function sendMessage(");
+  const sendBody = app.slice(sendStart, app.indexOf("function attachmentMessageType", sendStart));
+  const pendingAt = sendBody.indexOf("if (state.pendingMedia)");
+  const textAt = sendBody.indexOf("if (!text) return;");
+  assert.ok(pendingAt > -1, "发送时要先看有没有挂着的图片");
+  assert.ok(pendingAt < textAt, "挂图时就算没打字也要能发出去");
+  assert.match(sendBody, /await uploadAttachment\(media\.file, text\)/, "文字当说明和图片一起发");
+  assert.match(sendBody, /stageComposerMedia\(media\.file\)/, "发失败要把图还回去");
+
+  const uploadStart = app.indexOf("async function uploadAttachment");
+  const uploadBody = app.slice(uploadStart, app.indexOf("function attachmentMessageType", uploadStart));
+  assert.match(uploadBody, /return true;/, "上传成功要返回 true");
+  assert.match(uploadBody, /return false;/, "上传失败要返回 false");
+
+  const selectStart = app.indexOf("async function selectConversation");
+  const selectBody = app.slice(selectStart, selectStart + 4000);
+  assert.match(selectBody, /clearComposerMedia\(\)/, "切会话要清掉挂着的图，别发错客户");
+  assert.match(css, /\.composer-pending\[hidden\] \{ display: none; \}/);
+});

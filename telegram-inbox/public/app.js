@@ -271,6 +271,8 @@ const state = {
   mode: "shared",
   cannedReplies: [],
   cannedAsset: null,
+  // 快捷回复里的配图：先挂在输入框上方，按发送时和文字一起发
+  pendingMedia: null,
   assets: [],
   comments: [],
   commentsOpen: false,
@@ -2160,6 +2162,7 @@ async function selectConversation(id) {
   const token = ++state.threadToken;
   state.activeId = id;
   restoreDraft(id, previousId);
+  clearComposerMedia();
   updateConversationSelection();
   state.active = state.conversations.find(item => item.id === id) || null;
   const cached = state.messageCache.get(id);
@@ -3707,6 +3710,25 @@ async function sendMessage(options = {}) {
   if (!state.active || state.uploading) return;
   const input = $("#messageInput");
   const text = input.value.trim();
+
+  // 快捷回复带的图片：文字当说明，和图片一起发出去，一条搞定
+  if (state.pendingMedia) {
+    const media = state.pendingMedia;
+    clearComposerMedia();
+    input.value = "";
+    updateCharCount();
+    autoResize(input);
+    const sent = await uploadAttachment(media.file, text);
+    if (!sent) {
+      // 没发出去就把字和图都还回去，别让客服重打
+      input.value = text;
+      updateCharCount();
+      autoResize(input);
+      stageComposerMedia(media.file);
+    }
+    return;
+  }
+
   if (!text) return;
   const conversation = state.active;
   const conversationId = conversation.id;
@@ -3817,6 +3839,33 @@ async function sendMessage(options = {}) {
   }
 }
 
+function stageComposerMedia(file) {
+  clearComposerMedia();
+  if (!file) return;
+  state.pendingMedia = {
+    file,
+    url: URL.createObjectURL(file),
+    name: file.name || "图片"
+  };
+  renderComposerPending();
+}
+
+function clearComposerMedia() {
+  if (state.pendingMedia?.url) URL.revokeObjectURL(state.pendingMedia.url);
+  state.pendingMedia = null;
+  renderComposerPending();
+}
+
+function renderComposerPending() {
+  const box = $("#composerPending");
+  if (!box) return;
+  const media = state.pendingMedia;
+  box.hidden = !media;
+  if (!media) return;
+  $("#composerPendingThumb").src = media.url;
+  $("#composerPendingName").textContent = media.name;
+}
+
 function attachmentMessageType(file) {
   const mimeType = String(file.type || "").toLowerCase();
   if (mimeType.startsWith("image/")) return "photo";
@@ -3830,38 +3879,38 @@ function attachmentMessageType(file) {
 }
 
 async function uploadAttachment(file, captionOverride) {
-  if (!state.active || !file || state.uploading) return;
+  if (!state.active || !file || state.uploading) return false;
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
   const lock = replyLockReason();
   if (lock) {
     showToast(lock, "error");
-    return;
+    return false;
   }
   if (!canAttachInConversation(conversation)) {
     showToast("当前渠道暂不支持出站附件", "error");
-    return;
+    return false;
   }
   if (!activeChannelConfigured()) {
     showToast(`${channelLabel(channel)} 未连接，无法发送附件`, "error");
-    return;
+    return false;
   }
   if (file.size > 50 * 1024 * 1024) {
     showToast("文件不能超过 50MB", "error");
-    return;
+    return false;
   }
   const extension = String(file.name || "").split(".").pop().toLowerCase();
   if (["apk", "apks", "xapk"].includes(extension) &&
     !window.confirm(`确定发送安卓安装包？\n${file.name}（${formatBytes(file.size)}）\n客户在手机上点开即可安装。`)) {
-    return;
+    return false;
   }
   const captionInput = $("#messageInput");
   const fromOverride = captionOverride !== undefined;
   const caption = String(fromOverride ? captionOverride : captionInput.value).trim();
   if (caption.length > 1024) {
     showToast("附件说明不能超过 1024 个字符", "error");
-    return;
+    return false;
   }
 
   const type = attachmentMessageType(file);
@@ -3940,6 +3989,7 @@ async function uploadAttachment(file, captionOverride) {
       renderConversationList();
     }
     showToast("附件已发送", "success");
+    return true;
   } catch (error) {
     dropOptimisticMessage(tempId, conversationId);
     if (!fromOverride && state.activeId === conversationId && !captionInput.value.trim()) {
@@ -3949,6 +3999,7 @@ async function uploadAttachment(file, captionOverride) {
     }
     if (state.activeId === conversationId) renderMessages();
     showToast(error.message, "error");
+    return false;
   } finally {
     URL.revokeObjectURL(previewUrl);
     state.uploading = false;
@@ -5610,6 +5661,7 @@ function renderCannedReplies() {
       insert.type = "button";
       insert.className = "mini-button";
       insert.textContent = "插入";
+      if (reply.asset) insert.title = "文字和配图一起放进输入框，改完再发";
       insert.addEventListener("click", event => {
         event.stopPropagation();
         insertCannedReply(reply);
@@ -5681,7 +5733,7 @@ async function moveCannedReply(reply, delta) {
   }
 }
 
-function insertCannedReply(reply) {
+async function insertCannedReply(reply) {
   const input = $("#messageInput");
   const current = input.value.trimEnd();
   const text = applyCannedVariables(reply.content);
@@ -5690,9 +5742,25 @@ function insertCannedReply(reply) {
   input.setSelectionRange(caret, caret);
   updateCharCount();
   autoResize(input);
+  scheduleDraftSave();
   $("#cannedModal").hidden = true;
   input.focus();
-  showToast("已插入快捷回复", "success");
+  if (!reply.asset) {
+    showToast("已插入快捷回复", "success");
+    return;
+  }
+  // 配图也挂到输入框上，客服改完文字按发送，图和字一起走
+  try {
+    const response = await fetch(reply.asset.url, { credentials: "same-origin" });
+    if (!response.ok) throw new Error("配图下载失败");
+    const blob = await response.blob();
+    stageComposerMedia(new File([blob], reply.asset.name || "image.png", {
+      type: reply.asset.mime || blob.type || "image/png"
+    }));
+    showToast("已插入，按发送图片和文字一起发出去", "success");
+  } catch (error) {
+    showToast(`文字已插入，配图没取到：${error.message}`, "error");
+  }
 }
 
 async function sendCannedReply(reply, button) {
@@ -10294,7 +10362,12 @@ function bindEvents() {
     }
     $("#fileInput").click();
   });
-  $("#fileInput").addEventListener("change", event => {
+  $("#composerPendingRemove")?.addEventListener("click", () => {
+  clearComposerMedia();
+  $("#messageInput").focus();
+});
+
+$("#fileInput").addEventListener("change", event => {
     const file = event.target.files?.[0];
     if (file) uploadAttachment(file);
   });
