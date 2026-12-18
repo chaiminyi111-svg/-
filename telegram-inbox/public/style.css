@@ -2419,10 +2419,41 @@ textarea {
 
 .canned-item-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
 }
+
+.canned-item-head > span { margin-left: auto; }
+
+.canned-order {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.canned-order-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ui-modal-line, var(--line));
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.canned-order-btn:disabled { opacity: .28; cursor: default; }
+
+.canned-order-btn:not(:disabled):hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.canned-item-clickable { cursor: pointer; }
+
+.canned-item-clickable:hover { border-color: var(--ui-accent); }
 
 .canned-item-head strong {
   font-size: 12px;

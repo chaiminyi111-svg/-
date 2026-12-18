@@ -1414,9 +1414,10 @@ test("Telegram support inbox end-to-end API", async t => {
     assert.equal(created.data.reply.createdByName, "管理员");
     const adminReplyId = created.data.reply.id;
 
+    // 快捷回复是每个人自己的：别人（包括管理员）建的看不到
     const agentList = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
     assert.equal(agentList.response.status, 200);
-    assert.ok(agentList.data.items.some(reply => reply.id === adminReplyId));
+    assert.ok(!agentList.data.items.some(reply => reply.id === adminReplyId));
 
     const forbiddenEdit = await apiRequest(base, `/api/canned-replies/${adminReplyId}`, {
       method: "PATCH",
@@ -1474,6 +1475,61 @@ test("Telegram support inbox end-to-end API", async t => {
       body: { title: "x".repeat(41), content: "ok" }
     });
     assert.equal(tooLong.response.status, 400);
+  });
+
+  await t.test("canned replies are per-user and keep a custom order", async () => {
+    const create = (cookie, title) => apiRequest(base, "/api/canned-replies", {
+      method: "POST",
+      cookie,
+      body: { title, content: `${title} 的内容` }
+    });
+
+    const first = await create(agent1Cookie, "第一条");
+    const second = await create(agent1Cookie, "第二条");
+    const third = await create(agent1Cookie, "第三条");
+
+    // 新建的排在自己列表末尾，顺序就是创建顺序
+    const own = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
+    const ownIds = own.data.items.map(reply => reply.id);
+    const created = [first.data.reply.id, second.data.reply.id, third.data.reply.id];
+    assert.deepEqual(ownIds.slice(-3), created);
+
+    // 整表倒序，重排后列表和重新拉取都按新顺序
+    const reversed = ownIds.slice().reverse();
+    const reordered = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: reversed }
+    });
+    assert.equal(reordered.response.status, 200);
+    assert.deepEqual(reordered.data.items.map(reply => reply.id), reversed);
+
+    const afterReload = await apiRequest(base, "/api/canned-replies", { cookie: agent1Cookie });
+    assert.deepEqual(afterReload.data.items.map(reply => reply.id), reversed);
+
+    // 别人（管理员）看不到，也不能重排
+    const adminView = await apiRequest(base, "/api/canned-replies", { cookie: adminCookie });
+    assert.ok(!adminView.data.items.some(reply => reply.id === first.data.reply.id));
+    const foreignOrder = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: adminCookie,
+      body: { ids: [first.data.reply.id] }
+    });
+    assert.equal(foreignOrder.response.status, 400);
+
+    // 漏项、重复、乱填都要拒绝
+    const missing = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: reversed.slice(0, -1) }
+    });
+    assert.equal(missing.response.status, 400);
+    const duplicated = await apiRequest(base, "/api/canned-replies/order", {
+      method: "PUT",
+      cookie: agent1Cookie,
+      body: { ids: [reversed[0], ...reversed.slice(0, -1)] }
+    });
+    assert.equal(duplicated.response.status, 400);
   });
 
   await t.test("stats returns range, message totals and agent workload", async () => {
