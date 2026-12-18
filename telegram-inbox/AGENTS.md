@@ -755,3 +755,11 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 线上 `/deploy` 的工作区是 `/opt/-/agent/app`，跟踪 **`feat/snapchat-channel`**；`main` 是另一条线（只有根目录 `AGENTS.md`，不含 `telegram-inbox/` 的新代码）。
 - 把 PR 开到 `main` 会 merge 成功但线上一点变化都没有（`/deploy` 报「代码已同步（旧 hash）」）。正确做法：`git checkout -B <branch> <feat/snapchat-channel 的 head>` → cherry-pick → PR 的 base 选 `feat/snapchat-channel`。
 - 本地 `/workspace/server-src/-` 的 `origin/feat/snapchat-channel` 可能很旧（浅克隆 fetch 不更新），但目标 commit 对象通常在本地，`git cat-file -t <sha>` 能验；直接 `git checkout -B <branch> <sha>` 比等 fetch 快。
+
+## 侧栏「筛选」默认收起（2026-12-18）
+
+- 收件箱标题到第一条会话之间原来是搜索框 / 范围 / 快捷筛选 / 今日统计 / 筛选·批量 五块，共约 300px，列表只剩半屏。现在全部包进 `#sidebarFilters`，默认 `hidden`，由 `#sidebarFiltersBtn`（标题右侧「筛选」）控制，状态存 `localStorage["ailis.sidebarFilters"]`。收起后列表 y 从 368 降到 130，一屏多出 2–3 行。
+- `applySidebarFilters()` 管显示/`aria-expanded`；`toggleSidebarFilters(force)` 管存储；选完范围或快捷筛选自动收起（`toggleSidebarFilters(false)`）。
+- 收起时用 `#sidebarFilterChip`（「正在筛选：未读 · 3 条」）提示当前筛选条件，否则列表少了东西看不出原因；`#sidebarFiltersDot` 是「筛选」按钮上的小圆点。
+- `#bulkSelectFooter` 故意留在面板外：勾选模式下要一直看得见。`#conversationList`、`#listEmpty` 也在外面。
+- CSS 关键点：`.sidebar-filters` 必须 `flex: 0 0 auto` + `max-height: 62vh; overflow-y: auto`。写成 `flex: 0 1 auto` 会被压扁，搜索框和底部按钮被裁掉；不给 `overflow` 则展开时内容盖到列表上。

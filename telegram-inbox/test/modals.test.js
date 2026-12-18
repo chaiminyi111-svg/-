@@ -212,3 +212,19 @@ test("大屏显示真正的重置时间，而不是写死 12:00", () => {
   assert.match(server, /const reset = statsResetInfo\(req\.user\);/, "大屏接口要取最近一次重置");
   assert.match(server, /^\s+reset,$/m, "重置信息要放进大屏响应");
 });
+
+test("侧栏筛选默认收起，会话列表紧贴「收件箱」标题", () => {
+  const start = html.indexOf('<div id="sidebarFilters"');
+  assert.ok(start > -1, "缺少 #sidebarFilters 折叠容器");
+  assert.match(html.slice(start, start + 80), /hidden/, "筛选面板默认应该收起");
+  const end = html.indexOf('<div id="conversationList"', start);
+  assert.ok(end > start, "会话列表应该在筛选面板后面");
+  const panel = html.slice(start, end);
+  for (const id of ["searchInput", "countMine", "filterUnread", "sidebarStatsDetails", "bulkBar"]) {
+    assert.ok(panel.includes(`id="${id}"`), `${id} 应该在折叠面板里，否则收起后列表不会上移`);
+  }
+  assert.match(html, /<\/div>\s*<\/div>\s*<div id="bulkSelectFooter"/, "勾选底部条要留在面板外，否则勾选时看不到");
+  assert.ok(html.includes('id="sidebarFiltersBtn"'), "缺少「筛选」开关");
+  assert.match(app, /function applySidebarFilters\(\)/);
+  assert.match(app, /toggleSidebarFilters\(false\);\n  renderConversationList\(\);/, "选完快捷筛选应该自动收起");
+});

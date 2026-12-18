@@ -531,6 +531,60 @@ function applyRoleScope() {
   $$(".scope-tab").forEach(tab => tab.classList.toggle("active", tab.dataset.scope === state.filters.scope));
 }
 
+const SIDEBAR_FILTERS_KEY = "ailis.sidebarFilters";
+
+function sidebarFiltersOpen() {
+  try {
+    return localStorage.getItem(SIDEBAR_FILTERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// 收件箱标题到第一条会话之间原来隔了 300px 控件，列表被挤得很短；
+// 默认收起，点「筛选」才铺开，状态记在 localStorage
+function applySidebarFilters() {
+  const open = sidebarFiltersOpen();
+  const panel = $("#sidebarFilters");
+  if (panel) panel.hidden = !open;
+  const button = $("#sidebarFiltersBtn");
+  if (button) {
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    button.classList.toggle("open", open);
+  }
+  renderSidebarFilterChip();
+}
+
+function toggleSidebarFilters(force) {
+  const open = force === undefined ? !sidebarFiltersOpen() : !!force;
+  try {
+    localStorage.setItem(SIDEBAR_FILTERS_KEY, open ? "1" : "0");
+  } catch {}
+  applySidebarFilters();
+}
+
+// 收起来也得知道"现在筛着什么"，否则列表少了东西看不出原因
+function renderSidebarFilterChip(visibleCount) {
+  const chip = $("#sidebarFilterChip");
+  if (!chip) return;
+  const parts = [];
+  if (state.filters.q) parts.push(`搜索「${state.filters.q}」`);
+  const scope = { mine: "我的", unassigned: "未分配" }[state.filters.scope];
+  if (scope) parts.push(scope);
+  const filterKey = quickFilter();
+  if (filterKey !== "all") {
+    const found = QUICK_FILTERS.find(item => item.key === filterKey);
+    if (found) parts.push(found.label);
+  }
+  const dot = $("#sidebarFiltersDot");
+  if (dot) dot.hidden = !parts.length;
+  chip.hidden = !parts.length || sidebarFiltersOpen();
+  if (chip.hidden) return;
+  const count = Number.isFinite(visibleCount) ? ` · ${visibleCount} 条` : "";
+  chip.textContent = `正在筛选：${parts.join(" · ")}${count}`;
+  chip.title = "点这里展开筛选";
+}
+
 let viewerBoardOpened = false;
 
 function showViewer() {
@@ -563,6 +617,7 @@ function showInbox() {
   const dayGroupBtn = $("#dayGroupBtn");
   if (dayGroupBtn) dayGroupBtn.hidden = isSuperAdminUser();
   $("#bulkBar").hidden = !isAdminUser();
+  applySidebarFilters();
   // 管理员在「团队」里改密码，客服没有团队弹窗，顶栏留一个入口
   $("#passwordBtn").hidden = isAdminUser();
   $("#aiBtn").hidden = state.me.role === "viewer";
@@ -1627,6 +1682,7 @@ function setQuickFilter(key) {
     localStorage.setItem(QUICK_FILTER_KEY, key);
   } catch {}
   syncQuickFilters();
+  toggleSidebarFilters(false);
   renderConversationList();
 }
 
@@ -1679,6 +1735,7 @@ function renderConversationListNow() {
   const list = $("#conversationList");
   const alive = new Set();
   const items = visibleConversations();
+  renderSidebarFilterChip(items.length);
 
   if (!state.conversations.length) {
     list.replaceChildren();
@@ -9839,6 +9896,9 @@ function bindEvents() {
     showToast("已刷新", "success");
   });
 
+  $("#sidebarFiltersBtn").addEventListener("click", () => toggleSidebarFilters());
+  $("#sidebarFilterChip").addEventListener("click", () => toggleSidebarFilters(true));
+
   $("#searchInput").addEventListener("input", event => {
     if (state.searchTimer) clearTimeout(state.searchTimer);
     state.filters.q = event.target.value.trim();
@@ -9849,6 +9909,7 @@ function bindEvents() {
     tab.addEventListener("click", () => {
       $$(".scope-tab").forEach(item => item.classList.toggle("active", item === tab));
       state.filters.scope = tab.dataset.scope;
+      toggleSidebarFilters(false);
       loadConversations();
     });
   });
