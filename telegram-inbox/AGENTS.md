@@ -788,3 +788,21 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 浏览器要求页面先有用户交互才允许自动播放。刷新后一直没点的话 `audio.play()` 会被 `NotAllowedError` 拦掉——以前 `.catch(() => {})` 静默吞掉，看起来就是「提示音没了」。现在：`unlockNotificationAudio()` 在第一次 `pointerdown/keydown/touchstart` 时静音播一遍解锁；真被拦时弹一次 toast「浏览器拦了提示音：点一下页面任意位置就恢复」。
 - 顶栏 `#soundBtn` 铃铛：🔔 正常 / 🔕 静音，点一下切换，状态存 `localStorage["ailis.notificationSoundId"]`，上一次的非静音铃声存 `ailis.notificationSoundLast`，所以 🔕 点回来是上次那个铃声而不是固定 chime。
 - 声音是**按设备**存的（localStorage），换浏览器/换电脑/清缓存都要重设；Chrome 还能对单个站点「静音」，那种情况 toast 也弹不出来。
+
+## 快捷回复同步（2026-12-18）
+
+快捷回复是**每人一份**（`canned_replies.created_by`），没有共享池。要把某个人的发给所有人用现成脚本：
+
+```bash
+# 只看会改什么，不写库
+sudo -u inbox DATABASE_PATH=/opt/-/telegram-inbox/data/inbox.db \
+  node scripts/copy-canned-template.js --from <用户名> --all-roles --include-inactive --overwrite --prune --dry-run
+
+# 真跑
+sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用户名> --all-roles --include-inactive --overwrite --prune
+```
+
+- 默认只**补缺**（同名跳过），别人改过的正文不动；`--overwrite` 才是真镜像：同名条目改成来源的正文/分类/图片，顺序也照来源排；`--prune` 再删掉来源没有的条目（不加就只提示"多出 N 条没动"）。
+- 默认只发给 `active = 1` 且非 viewer 的账号；`--include-inactive` 连停用的发（回来就能用），`--all-roles` 连统计员发。
+- 可以重复跑：`--overwrite` 幂等，第二次输出"新增 0 条，更新 0 条"。改数据前先 `cp data/inbox.db data/backups/inbox-before-canned-sync-$(date +%Y%m%d-%H%M%S).db`。
+- 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
