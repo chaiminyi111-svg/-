@@ -535,6 +535,61 @@ textarea {
   border-right: 1px solid var(--line);
 }
 
+.sidebar-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #dcebf4;
+  border-radius: 9px;
+  padding: 5px 10px;
+  background: #f2f9fd;
+  color: #52697e;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.sidebar-filter-toggle:hover { background: #e9f4fb; }
+.sidebar-filter-toggle.open {
+  background: #dceff8;
+  border-color: #b9dcf0;
+  color: var(--tg-dark);
+}
+.sidebar-filter-toggle .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f08a3d;
+}
+
+.sidebar-filter-chip {
+  margin: 0 16px 8px;
+  padding: 5px 10px;
+  border: 1px dashed #f0c9a0;
+  border-radius: 9px;
+  background: #fff6ea;
+  color: #a2601a;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-filter-chip:hover { background: #ffefd9; }
+
+.sidebar-filters {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  /* 展开时内容不能盖到列表上：超高就在面板里滚 */
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
 .sidebar-top {
   display: flex;
   align-items: center;
@@ -3643,6 +3698,23 @@ input:focus, select:focus, textarea:focus {
   border-right-color: var(--ui-sidebar-border);
   color: var(--ui-sidebar-ink);
 }
+.sidebar-filter-toggle {
+  background: var(--ui-sidebar-soft);
+  border-color: transparent;
+  color: var(--ui-sidebar-muted);
+}
+.sidebar-filter-toggle:hover { background: var(--ui-accent-soft); color: var(--ui-sidebar-ink); }
+.sidebar-filter-toggle.open {
+  background: var(--ui-accent-soft);
+  border-color: transparent;
+  color: var(--ui-accent-2);
+}
+.sidebar-filter-chip {
+  background: var(--ui-accent-soft);
+  border-color: transparent;
+  color: var(--ui-accent-2);
+}
+.sidebar-filter-chip:hover { filter: brightness(1.12); }
 .sidebar-top h2 { color: var(--ui-sidebar-ink); }
 .sidebar-top p { color: var(--ui-sidebar-muted); }
 .search-box input {
