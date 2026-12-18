@@ -187,7 +187,8 @@ test("超管可以聊天，会话按管理员折叠，组长照旧只能回自�
   // 超管按管理员（分组组长）归段，标题就是管理员名字
   assert.match(app, /key: `leader-\$\{leaderId\}`/);
   assert.match(app, /conversation\.groupLeaderName \|\| conversation\.groupLeaderUsername/);
-  assert.match(app, /if \(isSuperAdminUser\(\)\) \{\n    const nodes = \[\];/);
+  // 超管列表顶部先放「未读」段，再按管理员分段
+  assert.match(app, /if \(isSuperAdminUser\(\)\) \{\n    const nodes = \[\.\.\.unreadNodes\];/);
   // 超管列表不再按天分组，开关也藏起来
   assert.match(app, /dayGroupBtn\.hidden = isSuperAdminUser\(\)/);
 });

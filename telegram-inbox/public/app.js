@@ -1567,7 +1567,7 @@ function toggleDaySection(key) {
   if (head) {
     head.classList.toggle("collapsed", collapsed);
     head.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    head.title = collapsed ? "展开这一天" : "收起这一天";
+    head.title = collapsed ? `展开「${section.name}」` : `收起「${section.name}」`;
   }
 }
 
@@ -1622,7 +1622,7 @@ function daySectionNodes(section) {
   const collapsed = collapsedDays().has(section.key);
   head.classList.toggle("collapsed", collapsed);
   head.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  head.title = collapsed ? "展开这一天" : "收起这一天";
+  head.title = collapsed ? `展开「${section.name}」` : `收起「${section.name}」`;
   const unread = section.items.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
   head.querySelector(".conversation-day-count").textContent = unread
     ? `${section.items.length} · 未读 ${unread}`
@@ -1770,10 +1770,38 @@ function visibleConversations() {
   }
 }
 
+// 未读永远在最上面：分成「未读」和其余两组，各自按最后消息时间倒序
+function splitUnreadFirst(items) {
+  const byTime = (a, b) =>
+    Date.parse(b.lastMessageAt || b.updatedAt || 0) - Date.parse(a.lastMessageAt || a.updatedAt || 0);
+  const unread = [];
+  const rest = [];
+  for (const item of items) (conversationIsUnread(item) ? unread : rest).push(item);
+  unread.sort(byTime);
+  rest.sort(byTime);
+  return { unread, rest };
+}
+
+const UNREAD_SECTION_KEY = "unread";
+
+function unreadSectionNodes(unread) {
+  const { head, body } = daySectionNodes({ key: UNREAD_SECTION_KEY, name: "未读", order: -1, items: unread });
+  head.dataset.unreadSection = "1";
+  const total = unread.reduce((sum, item) => sum + Number(item.unreadCount || 0), 0);
+  head.querySelector(".conversation-day-count").textContent = `${total} 条未读`;
+  return [head, body];
+}
+
 function renderConversationListNow() {
   const list = $("#conversationList");
   const alive = new Set();
   const items = visibleConversations();
+  // 已经在「未读」筛选里时就不用再单独开一段未读分组，直接把未读铺开
+  const pinUnread = quickFilter() !== "unread";
+  const split = splitUnreadFirst(items);
+  const pinnedUnread = pinUnread ? split.unread : [];
+  const rest = pinUnread ? split.rest : items;
+  const unreadNodes = pinnedUnread.length ? unreadSectionNodes(pinnedUnread) : [];
   renderSidebarFilterChip(items.length);
 
   if (!state.conversations.length) {
@@ -1809,8 +1837,10 @@ function renderConversationListNow() {
     return conversationItemNode(conversation);
   });
 
+  if (unreadNodes.length) syncChildren(unreadNodes[1], itemNodes(pinnedUnread));
+
   const teams = new Map();
-  for (const conversation of items) {
+  for (const conversation of rest) {
     const team = conversationTeam(conversation);
     if (!teams.has(team.key)) teams.set(team.key, { ...team, items: [] });
     teams.get(team.key).items.push(conversation);
@@ -1819,7 +1849,7 @@ function renderConversationListNow() {
 
   // 超管：每个管理员一段，点标题折叠；不再按天分组
   if (isSuperAdminUser()) {
-    const nodes = [];
+    const nodes = [...unreadNodes];
     for (const section of [...teams.values()].sort((a, b) => a.order - b.order)) {
       const { head, body } = teamSectionNodes(section);
       syncChildren(body, itemNodes(section.items));
@@ -1834,12 +1864,12 @@ function renderConversationListNow() {
 
   if (isAdminUser() && dayGroupingOn()) {
     const days = new Map();
-    for (const conversation of items) {
+    for (const conversation of rest) {
       const day = conversationDay(conversation);
       if (!days.has(day.key)) days.set(day.key, { ...day, items: [] });
       days.get(day.key).items.push(conversation);
     }
-    const nodes = [];
+    const nodes = [...unreadNodes];
     for (const section of [...days.values()].sort((a, b) => a.order - b.order)) {
       const { head, body } = daySectionNodes(section);
       if (multiTeam) {
@@ -1867,7 +1897,7 @@ function renderConversationListNow() {
 
   if (isAdminUser() && multiTeam) {
     const sections = [...teams.values()].sort((a, b) => a.order - b.order);
-    const nodes = [];
+    const nodes = [...unreadNodes];
     for (const section of sections) {
       const { head, body } = teamSectionNodes(section);
       syncChildren(body, itemNodes(section.items));
@@ -1880,7 +1910,7 @@ function renderConversationListNow() {
     return;
   }
 
-  syncChildren(list, itemNodes(items));
+  syncChildren(list, [...unreadNodes, ...itemNodes(rest)]);
   pruneConversationCaches(alive);
   updateConversationSelection();
   updateDocumentTitle();
@@ -3729,7 +3759,7 @@ async function sendMessage(options = {}) {
         body: { text, targetLanguage, confirmDuplicate }
       });
     } catch (error) {
-      // 别人 60 秒内刚回过这条：先问一句，确认了才带上 confirmDuplicate 重发
+      // 别人 30 秒内刚回过这条：先问一句，确认了才带上 confirmDuplicate 重发
       if (error?.status === 409 && error.data?.conflict) {
         dropOptimisticMessage(tempId, conversationId);
         if (state.activeId === conversationId) renderMessages({ scrollToBottom: true });

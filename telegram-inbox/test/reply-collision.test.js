@@ -89,7 +89,7 @@ async function boot(t) {
   return { db, base, conversationId, huadong, huadong2, login, send, addReply };
 }
 
-test("撞车拦截：别人 60 秒内刚回过，先让确认一句", async t => {
+test("撞车拦截：别人 30 秒内刚回过，先让确认一句", async t => {
   const ctx = await boot(t);
   const cookie = await ctx.login("huadong2");
   ctx.addReply(ctx.huadong, "华东", "亲爱的，我在的，地址发你了");
@@ -104,7 +104,7 @@ test("撞车拦截：别人 60 秒内刚回过，先让确认一句", async t =>
   assert.notEqual(confirmed.status, 409, "确认过了就别再拦（这个环境没配渠道，会是 503，但已经放过去了）");
 });
 
-test("撞车拦截：自己发的、AI 发的、超过 60 秒的都不拦", async t => {
+test("撞车拦截：自己发的、AI 发的、超过 30 秒的都不拦", async t => {
   const ctx = await boot(t);
   const cookie = await ctx.login("huadong2");
 
@@ -118,8 +118,11 @@ test("撞车拦截：自己发的、AI 发的、超过 60 秒的都不拦", asyn
   assert.notEqual((await ctx.send(cookie, { text: "b" })).status, 409, "AI 自动回复不该拦人");
 
   ctx.db.prepare("DELETE FROM messages").run();
-  ctx.addReply(ctx.huadong, "华东", "两分钟前的回复", 2);
-  assert.notEqual((await ctx.send(cookie, { text: "c" })).status, 409, "超过 60 秒就不算撞车");
+  ctx.addReply(ctx.huadong, "华东", "一分钟前的回复", 1);
+  assert.notEqual((await ctx.send(cookie, { text: "c" })).status, 409, "超过 30 秒就不算撞车");
+
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", "app.js"), "utf8");
+  assert.match(source, /RECENT_REPLY_WINDOW_MS = 30 \* 1000/, "撞车窗口是 30 秒");
 });
 
 test("撞车拦截：前端会弹确认，确认后带 confirmDuplicate 重发", () => {
