@@ -1236,3 +1236,65 @@ test("组长能设本组默认回复语言，别的组改不了", async t => {
   assert.equal(reset.response.status, 200);
   assert.equal(reset.data.group.defaultReplyLanguage, "auto");
 });
+
+test("super admin can chime in anywhere, leaders still reply only to their own chats", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+  const group = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "插话测试组" }
+  });
+  const groupId = group.data.group.id;
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const leader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "reply-leader", password: "leader-pass-1", displayName: "组长甲" }
+  });
+  assert.equal(leader.response.status, 201, JSON.stringify(leader.data));
+  const leaderCookie = leader.cookie;
+  const leaderId = leader.data.user.id;
+
+  const agent = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { username: "reply-agent", password: "agent-pass-1", displayName: "客服甲", groupId }
+  });
+  assert.equal(agent.response.status, 201, JSON.stringify(agent.data));
+
+  const now = new Date().toISOString();
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations
+       (telegram_chat_id, channel, chat_type, title, status, group_id, assignee_id, assigned_at, created_at, updated_at, last_message_at)
+     VALUES ('reply-check-1', 'telegram', 'private', '客户X', 'open', ?, ?, ?, ?, ?, ?)`
+  ).run(groupId, agent.data.user.id, now, now, now, now).lastInsertRowid);
+
+  const leaderBlocked = await request(ctx.base, `/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    cookie: leaderCookie,
+    body: { text: "组长插话" }
+  });
+  assert.equal(leaderBlocked.response.status, 403, JSON.stringify(leaderBlocked.data));
+  assert.match(leaderBlocked.data.error, /只有对方可以回复/);
+
+  const superAllowed = await request(ctx.base, `/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    cookie: rootCookie,
+    body: { text: "超管插话" }
+  });
+  assert.notEqual(superAllowed.response.status, 403, JSON.stringify(superAllowed.data));
+
+  // 超管列表要带上是哪个管理员在带这条会话，前端按管理员折叠
+  const list = await request(ctx.base, "/api/conversations?scope=all&status=all", { cookie: rootCookie });
+  assert.equal(list.response.status, 200, JSON.stringify(list.data));
+  const item = list.data.items.find(entry => entry.id === conversationId);
+  assert.ok(item, "超管能看到这条会话");
+  assert.equal(item.groupLeaderId, leaderId);
+  assert.equal(item.groupLeaderName, "组长甲");
+  assert.equal(item.groupLeaderUsername, "reply-leader");
+});
