@@ -6,11 +6,10 @@ if ("serviceWorker" in navigator) {
 }
 
 const FALLBACK_LANGUAGES = [
-  ["zh-CN", "中文（简体）"], ["zh-TW", "中文（繁體）"], ["en", "English"],
-  ["ja", "日本語"], ["ko", "한국어"], ["es", "Español"], ["fr", "Français"],
-  ["de", "Deutsch"], ["ru", "Русский"], ["pt", "Português"], ["ar", "العربية"],
-  ["th", "ไทย"], ["vi", "Tiếng Việt"], ["id", "Bahasa Indonesia"],
-  ["it", "Italiano"], ["tr", "Türkçe"], ["hi", "हिन्दी"]
+  ["zh-CN", "中文（简体）"], ["zh-TW", "中文（繁体）"], ["en", "英语"], ["ja", "日语"],
+  ["ko", "韩语"], ["es", "西班牙语"], ["fr", "法语"], ["de", "德语"], ["ru", "俄语"],
+  ["pt", "葡萄牙语"], ["ar", "阿拉伯语"], ["th", "泰语"], ["vi", "越南语"], ["id", "印尼语"],
+  ["it", "意大利语"], ["tr", "土耳其语"], ["hi", "印地语"]
 ];
 const LANGUAGE_LABELS = Object.fromEntries(FALLBACK_LANGUAGES);
 
