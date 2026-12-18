@@ -810,7 +810,8 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 
 ## 删除会话只有超管能做（2026-12-18）
 
-- 服务端 `/api/conversations/bulk-delete` 挂的是 `requireSuperAdmin`，两种模式：`{ids:[...]}` 勾选删、`{beforeDate:"YYYY-MM-DD"}` 清理那天之前（`created_at` 早于当天 0 点）。组长/客服一律 403，删了就找不回来。
+- 服务端 `/api/conversations/bulk-delete` 挂的是 `requireSuperAdmin`，三种模式：`{ids:[...]}` 勾选删、`{beforeDate:"YYYY-MM-DD"}` 清理那天之前（`created_at` 早于当天 0 点）、`{all:true}` 清空全部。组长/客服一律 403，删了就找不回来。
+- `{all:true}` 是侧栏 🗑（`#wipeAllBtn`）用的，前端连点两次 `window.confirm` 才发；`deleteConversationsBulk()` 里 `else if (!all)` 兜底，没条件又没 `all` 就 `return {deleted: []}`，不会误删全站。消息/备注/AI 建议都靠 `ON DELETE CASCADE` 跟着走。
 - 前端 `#cleanOldBtn`（🧹「清理昨日之前」）和 `#bulkSelectDelete`（删除所选）都用 `cleanOldBtn.hidden = !superAdmin` 控制。`cleanOldConversations()` / `deleteBulkSelected()` 里还有一层 `isSuperAdminUser()` 兜底。
 - **按钮位置**：🧹 在侧栏标题行（`sidebar-top-actions`，刷新按钮左边），不放在 `#sidebarFilters` 折叠面板里——面板默认收起，放里面等于超管看不见。勾选/按日分组仍在面板里。
 

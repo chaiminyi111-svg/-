@@ -2538,7 +2538,44 @@ test("WhatsApp Cloud API adapter", async t => {
     assert.equal(whatsapp.configured, true);
   });
 
+  await t.test("super admin can wipe all conversations with one call", async () => {
+    const now = new Date().toISOString();
+    const insertConv = (chatKey, title) => Number(db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, title, created_at, updated_at, last_message_at)
+       VALUES (?, 'telegram', ?, ?, ?, ?)`
+    ).run(chatKey, title, now, now, now).lastInsertRowid);
+    const first = insertConv("wipe-1", "一键清空一");
+    const second = insertConv("wipe-2", "一键清空二");
+    db.prepare("INSERT INTO messages (conversation_id, direction, sender_name, body, created_at) VALUES (?, 'in', '客户', ?, ?)").run(first, "清空前的消息", now);
+    const total = db.prepare("SELECT COUNT(*) c FROM conversations").get().c;
 
+    // 普通客服、组长都不能一键清空
+    const agentRes = await apiRequest(base, "/api/users", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { username: "wipe_agent", displayName: "清空测试客服", password: "wipe-agent-pass", role: "agent" }
+    });
+    assert.equal(agentRes.response.status, 201, JSON.stringify(agentRes.data));
+    const agentCookie = await login(base, "wipe_agent", "wipe-agent-pass");
+    const denied = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: agentCookie, body: { all: true }
+    });
+    assert.equal(denied.response.status, 403, JSON.stringify(denied.data));
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM conversations").get().c > 0, "没权限的人删不动");
+    await apiRequest(base, `/api/users/${agentRes.data.user.id}`, { method: "DELETE", cookie: adminCookie });
+
+    const wiped = await apiRequest(base, "/api/conversations/bulk-delete", {
+      method: "POST", cookie: adminCookie, body: { all: true }
+    });
+    assert.equal(wiped.response.status, 200, JSON.stringify(wiped.data));
+    assert.equal(wiped.data.deleted, total, "全部会话都被删掉");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM conversations").get().c, 0, "会话表清空");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages").get().c, 0, "消息跟着级联清空");
+    assert.equal(db.prepare("SELECT COUNT(*) c FROM messages WHERE conversation_id IN (?, ?)").get(first, second).c, 0);
+
+    const auditRow = db.prepare("SELECT COUNT(*) c FROM audit_logs WHERE action = 'conversation.deleted'").get();
+    assert.ok(auditRow.c >= 2, "每条删除都留了审计");
+  });
 });
 
 

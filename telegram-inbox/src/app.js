@@ -2297,20 +2297,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   app.post("/api/conversations/bulk-delete", requireSuperAdmin, (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
     const beforeDate = typeof req.body?.beforeDate === "string" ? req.body.beforeDate.trim() : "";
-    if (!ids.length && !beforeDate) {
+    const all = req.body?.all === true;
+    if (!ids.length && !beforeDate && !all) {
       return jsonError(res, 400, "请选择要删除的会话，或指定日期");
     }
     const { deleted } = deleteConversationsBulk(db, {
       groupId: null,
-      ids: ids.length ? ids : undefined,
-      beforeDate: beforeDate || undefined
+      ids: all || !ids.length ? undefined : ids,
+      beforeDate: all ? undefined : beforeDate || undefined,
+      all
     });
     for (const conversation of deleted) {
       audit(db, req.user.id, "conversation.deleted", "conversation", conversation.id, JSON.stringify({
         title: conversation.title,
         channel: conversation.channel,
         chatId: conversation.telegram_chat_id,
-        bulk: true
+        bulk: true,
+        all
       }));
       broadcaster?.broadcast({
         type: "conversation.removed",
