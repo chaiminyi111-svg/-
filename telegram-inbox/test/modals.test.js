@@ -236,3 +236,15 @@ test("提示音：顶栏有铃铛开关，首次点击会解锁自动播放", ()
   assert.match(app, /if \(error\?\.name !== "NotAllowedError" \|\| audioBlockedNotified\) return;/, "被浏览器拦了要提示，不能静默吞掉");
   assert.match(app, /setNotificationSound\(off \? lastAudibleSoundId\(\) : "off"\)/, "铃铛要能在静音和上次铃声之间切换");
 });
+
+test("一键清理会话：超管按钮放在侧栏标题行，不用展开筛选也能点", () => {
+  const start = html.indexOf('<div id="sidebarFilters"');
+  const end = html.indexOf('<div id="bulkSelectFooter"', start);
+  const panel = html.slice(start, end);
+  assert.ok(!panel.includes('id="cleanOldBtn"'), "清理按钮不能藏在折叠的筛选面板里");
+  const header = html.slice(html.indexOf('<div class="sidebar-top-actions">'), start);
+  assert.ok(header.includes('id="cleanOldBtn"'), "清理按钮应该在侧栏标题行");
+  assert.match(header, /id="cleanOldBtn"[^>]*hidden/, "默认隐藏，等角色确定再显示");
+  assert.match(app, /cleanOldBtn\.hidden = !superAdmin/, "只有超管能看到");
+  assert.match(app, /if \(!isSuperAdminUser\(\)\) \{\n    showToast\("只有超级管理员可以删除会话", "error"\);/, "非超管点了也要拦住");
+});
