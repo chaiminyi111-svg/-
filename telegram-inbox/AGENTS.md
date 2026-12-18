@@ -772,3 +772,11 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 两个以上在线时按策略轮流：`round_robin` 用 settings 里的 `auto_assign_cursor_group_<id>` 游标；`least_active` 按当前接待量排队，量相等时也会交替。实测超管 + 组长同时在线，6 个会话 → 管理员 3 个、华东 3 个。
 - 手动派单同步放开：`PATCH /api/conversations/:id` 的 `assigneeId` 允许 `super_admin`，且超管不受「只能分配给本组客服」限制（客服自己仍然只能接本组）。`public/app.js` 的客服下拉、`派给最闲的` 也把超管列进候选，且优先挑在线的。
 - 前端 `派给最闲的` 只在在线的人里挑；没人在线才回落到全部候选。
+
+## 顶栏在线人数（2026-12-18）
+
+- 在线 = `/api/events` 上还挂着 SSE 长连接的账号（页面开着就算），同一个人开多个标签页只算一次；**超管自己也算一个**，所以最小值永远是 1。
+- `src/realtime.js` 新增 `onlineUsers()`（按用户去重，带 `displayName/role`）和 `broadcastAll(event)`。`broadcastAll` 不做 assignee 过滤——`broadcast` 会把非管理员的事件按 `assigneeId` 拦掉，在线人数这类全局事件必须走 `broadcastAll`，否则客服收不到。
+- `GET /api/presence` → `{ count, users: [{ id, displayName, role, groupId }] }`，按 `super_admin → admin → agent → viewer` 排序。
+- SSE 上下线时 `broadcastPresence()` 推 `{ type: "presence", count, users }`；前端 `renderOnlineChip()` 更新顶栏绿色胶囊「在线 N」，`title` 里列名字。心跳清僵尸连接不会广播，所以前端另有 45s 的 `refreshPresence()` 兜底。
+- 顶栏位置：`#connectionStatus` 右边、`#onlineChip`。手机端顶栏本来就能横向滚动，胶囊不会被挤掉。

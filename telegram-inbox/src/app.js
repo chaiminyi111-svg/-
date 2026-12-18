@@ -3589,6 +3589,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       .pipe(res);
   }));
 
+  // 在线人数：谁开着收件箱谁算在线（超管也算），同一个人的多个标签页只算一次
+  function presencePayload() {
+    const users = broadcaster?.onlineUsers?.() || [];
+    const order = { super_admin: 0, admin: 1, agent: 2, viewer: 3 };
+    users.sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.id - b.id);
+    return { count: users.length, users };
+  }
+
+  function broadcastPresence() {
+    if (typeof broadcaster?.broadcastAll !== "function") return;
+    broadcaster.broadcastAll({ type: "presence", ...presencePayload() });
+  }
+
+  app.get("/api/presence", requireAuth, (req, res) => {
+    res.json(presencePayload());
+  });
+
   app.get("/api/events", requireAuth, (req, res) => {
     if (!broadcaster) return jsonError(res, 503, "实时通道不可用");
 
@@ -3600,9 +3617,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
     res.write("retry: 3000\n\n");
     broadcaster.add(res, req.user);
+    broadcastPresence();
 
     req.on("close", () => {
       broadcaster.remove(res);
+      broadcastPresence();
     });
   });
 
