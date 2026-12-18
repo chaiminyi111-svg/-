@@ -62,16 +62,19 @@ test("分组与套餐按段落折叠，字段和按钮都还在", () => {
   assert.match(html, /id="groupsCollapseAll"/);
 });
 
-test("使用说明按角色折叠，默认只展开当前角色那一段", () => {
-  const sections = [...html.matchAll(/<details id="(help[A-Za-z]+)" class="help-section"/g)].map(m => m[1]);
-  assert.deepEqual(sections, ["helpAgent", "helpLeader", "helpSuper"]);
-  for (const id of sections) {
-    const start = html.indexOf(`<details id="${id}"`);
-    const body = html.slice(start, html.indexOf("</details>", start));
-    assert.ok(body.includes('class="help-section-head"'), `${id} 缺少折叠标题`);
-    assert.ok(!body.includes("<h4>"), `${id} 里残留 h4，标题已经挪到 summary`);
-  }
-  assert.match(app, /\$\("#helpSuper"\)\.open = isSuperAdminUser\(\);/);
+test("说明弹窗已下线，顶栏不再有「说明」入口", () => {
+  assert.ok(!html.includes('id="helpBtn"'), "顶栏「说明」按钮应该已经拿掉");
+  assert.ok(!html.includes('id="helpModal"'), "说明弹窗应该一起删掉");
+  assert.ok(!/helpModal|openHelpModal|helpBtn/.test(app), "app.js 里还留着说明弹窗的代码");
+});
+
+test("快捷回复按人隔离，可以上下调顺序，点一条就插进输入框", () => {
+  assert.match(app, /\$\("#cannedBtn"\)\.addEventListener\("click", openCannedModal\)/);
+  assert.match(app, /\/api\/canned-replies\/order/);
+  assert.match(app, /canned-order-btn/);
+  // 整条卡片可点，点了直接插入当前会话的输入框
+  assert.match(app, /item\.classList\.add\("canned-item-clickable"\)/);
+  assert.match(app, /item\.addEventListener\("click", \(\) => insertCannedReply\(reply\)\)/);
 });
 
 test("管理弹窗折叠头只吃纯文字说明，带元素的段落留在正文", () => {

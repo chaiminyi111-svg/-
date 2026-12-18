@@ -5176,7 +5176,7 @@ function renderCannedReplies() {
   if (!state.cannedReplies.length) {
     const empty = document.createElement("div");
     empty.className = "canned-empty";
-    empty.textContent = "还没有快捷回复。在右侧新增一条常用话术，之后就能一键插入。";
+    empty.textContent = "还没有快捷回复。在右侧新增一条常用话术，之后点一下就能插进输入框。";
     list.appendChild(empty);
     return;
   }
@@ -5203,10 +5203,33 @@ function renderCannedReplies() {
       chip.className = "canned-category-chip";
       chip.textContent = reply.category;
       meta.appendChild(chip);
-      meta.appendChild(document.createTextNode(" "));
     }
-    meta.appendChild(document.createTextNode(reply.createdByName || "团队"));
     head.append(title, meta);
+
+    const order = document.createElement("div");
+    order.className = "canned-order";
+    const up = document.createElement("button");
+    up.type = "button";
+    up.className = "canned-order-btn";
+    up.textContent = "↑";
+    up.title = "上移";
+    up.disabled = replies.indexOf(reply) === 0;
+    up.addEventListener("click", event => {
+      event.stopPropagation();
+      moveCannedReply(reply, -1);
+    });
+    const down = document.createElement("button");
+    down.type = "button";
+    down.className = "canned-order-btn";
+    down.textContent = "↓";
+    down.title = "下移";
+    down.disabled = replies.indexOf(reply) === replies.length - 1;
+    down.addEventListener("click", event => {
+      event.stopPropagation();
+      moveCannedReply(reply, 1);
+    });
+    order.append(up, down);
+    head.appendChild(order);
 
     if (reply.asset) {
       const thumb = document.createElement("img");
@@ -5228,7 +5251,10 @@ function renderCannedReplies() {
       insert.type = "button";
       insert.className = "mini-button";
       insert.textContent = "插入";
-      insert.addEventListener("click", () => insertCannedReply(reply));
+      insert.addEventListener("click", event => {
+        event.stopPropagation();
+        insertCannedReply(reply);
+      });
       actions.appendChild(insert);
     }
 
@@ -5242,25 +5268,57 @@ function renderCannedReplies() {
       actions.appendChild(send);
     }
 
-    const canManage = isAdminUser() || reply.createdBy === state.me.id;
-    if (canManage) {
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "mini-button";
-      edit.textContent = "编辑";
-      edit.addEventListener("click", () => editCannedReply(reply));
-      actions.appendChild(edit);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "mini-button";
+    edit.textContent = "编辑";
+    edit.addEventListener("click", event => {
+      event.stopPropagation();
+      editCannedReply(reply);
+    });
+    actions.appendChild(edit);
 
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "mini-button danger";
-      remove.textContent = "删除";
-      remove.addEventListener("click", () => deleteCannedReply(reply));
-      actions.appendChild(remove);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "mini-button danger";
+    remove.textContent = "删除";
+    remove.addEventListener("click", event => {
+      event.stopPropagation();
+      deleteCannedReply(reply);
+    });
+    actions.appendChild(remove);
+
+    // 整条都能点：点正文就直接插进当前会话的输入框
+    if (reply.content) {
+      item.classList.add("canned-item-clickable");
+      item.title = "点击插入到当前会话";
+      item.addEventListener("click", () => insertCannedReply(reply));
     }
 
     item.append(head, content, actions);
     list.appendChild(item);
+  }
+}
+
+// 上移 / 下移后立刻重排并写回后端；失败就重新拉一次列表，避免前后端顺序不一致。
+async function moveCannedReply(reply, delta) {
+  const list = state.cannedReplies.slice();
+  const index = list.findIndex(item => item.id === reply.id);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= list.length) return;
+  [list[index], list[target]] = [list[target], list[index]];
+  state.cannedReplies = list;
+  renderCannedReplies();
+  try {
+    const data = await api("/api/canned-replies/order", {
+      method: "PUT",
+      body: { ids: list.map(item => item.id) }
+    });
+    state.cannedReplies = data.items || list;
+    renderCannedReplies();
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadCannedReplies();
   }
 }
 
@@ -5269,6 +5327,8 @@ function insertCannedReply(reply) {
   const current = input.value.trimEnd();
   const text = applyCannedVariables(reply.content);
   input.value = current ? `${current}\n${text}` : text;
+  const caret = input.value.length;
+  input.setSelectionRange(caret, caret);
   updateCharCount();
   autoResize(input);
   $("#cannedModal").hidden = true;
@@ -7459,16 +7519,6 @@ async function copyInviteCode(code) {
   } catch {
     showToast(`邀请码：${code}`, "info");
   }
-}
-
-function openHelpModal() {
-  $("#helpLeader").hidden = !isAdminUser();
-  $("#helpSuper").hidden = !isSuperAdminUser();
-  $("#helpAgent").open = !isAdminUser();
-  $("#helpLeader").open = isAdminUser() && !isSuperAdminUser();
-  $("#helpSuper").open = isSuperAdminUser();
-  $("#helpModal").hidden = false;
-  $("#helpModal").scrollTop = 0;
 }
 
 async function openTeamModal() {
@@ -10209,12 +10259,6 @@ function bindEvents() {
   });
   $("#assignmentForm").addEventListener("submit", saveAssignmentSettings);
   $("#teamClose").addEventListener("click", () => { $("#teamModal").hidden = true; });
-
-  $("#helpBtn").addEventListener("click", openHelpModal);
-  $("#helpClose").addEventListener("click", () => { $("#helpModal").hidden = true; });
-  $("#helpModal").addEventListener("click", event => {
-    if (event.target === $("#helpModal")) $("#helpModal").hidden = true;
-  });
 
   $("#createUserForm").addEventListener("submit", async event => {
     event.preventDefault();

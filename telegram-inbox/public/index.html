@@ -157,7 +157,6 @@
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Facebook 账号">上号</button>
         <button id="teamBtn" class="ghost" type="button" hidden title="本组客服与接待规则">团队</button>
         <button id="adminBtn" class="ghost" type="button" hidden title="管理控制台">管理</button>
-        <button id="helpBtn" class="ghost" type="button" title="客服 / 管理员使用说明">说明</button>
         <button id="logoutBtn" class="ghost" type="button">退出</button>
       </div>
     </header>
@@ -840,8 +839,8 @@
     <div class="modal-card canned-card" role="dialog" aria-modal="true" aria-labelledby="cannedModalTitle">
       <header class="modal-head">
         <div>
-          <h3 id="cannedModalTitle">快捷回复</h3>
-          <p>团队共享的常用话术，点击即可插入输入框。</p>
+          <h3 id="cannedModalTitle">我的快捷回复</h3>
+          <p>只有你自己能看到，点一下插进输入框，用 ↑ ↓ 调顺序。</p>
         </div>
         <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
       </header>
@@ -1850,62 +1849,6 @@
     </div>
   </div>
 
-
-  <div id="helpModal" class="modal" hidden>
-    <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
-      <header class="modal-head">
-        <div>
-          <h3 id="helpTitle">使用说明</h3>
-          <p>按你的角色显示对应的操作说明，随时可以回来看。</p>
-        </div>
-        <button id="helpClose" class="modal-close" type="button" aria-label="关闭">×</button>
-      </header>
-
-      <details id="helpAgent" class="help-section">
-        <summary class="help-section-head">客服说明</summary>
-        <div class="help-section-body">
-        <ul>
-          <li><b>接单节奏</b>：默认一个客服同时只接一个客户，客户结束后才会接下一个；上限由组长在「分组与管理员」里设置。</li>
-          <li><b>会话列表</b>：左侧切换「我的 / 未分配 / 全部」，列表按最后一条消息排序，关闭过的会话也留在列表里（带「已关闭」标记），客户再来消息会自动回到正常状态。管理员看到的组标题可以点击折叠 / 展开，折叠状态会记住。</li>
-          <li><b>回复</b>：Enter 发送，Shift + Enter 换行；管理员开启翻译后会自动识别语言。</li>
-          <li><b>发文件</b>：点「附件」选文件，或直接把文件拖进聊天区、Ctrl+V 粘贴，单个最大 50MB，任意格式都行（图片直接显示，其余发成文件卡片）。</li>
-          <li><b>客户资料</b>：标签和内部备注只有团队内部可见，客户看不到。</li>
-          <li><b>AI 助手</b>：只处理分配给你的会话，可以在「AI 助手」里单独开关和选择模式。</li>
-        </ul>
-        <p class="help-note">新消息没有声音：点顶栏「外观」→ 新消息提示音选一个，并允许浏览器通知；界面没更新就按 <code>Ctrl + Shift + R</code> 强刷。</p>
-      </div>
-      </details>
-
-      <details id="helpLeader" class="help-section" hidden>
-        <summary class="help-section-head">管理员说明</summary>
-        <div class="help-section-body">
-        <ul>
-          <li><b>上号</b>（顶栏）：挂本组的 Bot、飞机号（Telegram 个人号）、WhatsApp 个人号、Facebook。Bot 粘 Token 即上线；飞机号 / WhatsApp 点「扫码登录」用手机扫码；Facebook 上传登录状态文件。二维码只显示在你的页面，不会写进日志。</li>
-          <li><b>顶栏「团队」</b>：新建客服、新建统计员、在「客服 / 统计员」之间切换角色、停用、重置密码。人数按本组套餐走：套餐写的是「N 个客服（含管理员你自己 1 席）+ 5 个统计员」，所以你能建 N−1 个客服、最多 5 个统计员；要加人找超级管理员升级套餐。</li>
-          <li><b>期限</b>：本组套餐按月计算，团队弹窗顶部会显示到期日和剩余天数。到期后全组都登不上（数据不删），续期后重新登录即可。</li>
-          <li><b>分组与规则</b>：在「团队 → 分组与管理员」里看本组接单号、设置自动分配规则（策略、每人同时接待上限）。<b>这些组内安排由你决定</b>，超级管理员只读。</li>
-          <li><b>数据</b>：你只看到本组的统计和会话，其他组的号与客户不会出现。</li>
-          <li><b>重置当日统计</b>：统计弹窗右上角的「重置今日统计」把本组今天的计数从现在重新开始（比如开新班、或当天数据被测试消息带偏）。只动今天的数字，消息、会话、昨天的记录一条都不删，重置时间会显示在统计页顶部。</li>
-        </ul>
-        <p class="help-note">权限边界：不能把成员设为管理员、不能删除账号、不能删除会话（统计会保留）、不能改其他组、不能改超管设置；解绑接单号需要超级管理员操作。个人号有封号风险，不要拿来做群发。</p>
-      </div>
-      </details>
-
-      <details id="helpSuper" class="help-section" hidden>
-        <summary class="help-section-head">超级管理员说明</summary>
-        <div class="help-section-body">
-        <ul>
-          <li><b>上号</b>（顶栏）：由各小组组长负责，组长只能上本组的号；超级管理员一般不需要上号，必要时可兜底并调整归属分组。</li>
-          <li><b>渠道配置</b>：在「管理 → 账号与渠道 → 渠道配置」里填 WhatsApp Cloud API、翻译、AI 等密钥。</li>
-          <li><b>分组</b>：建组、发一次性邀请码、直接指定或更换管理员。<b>套餐与期限</b>在每张分组卡片上：选档位（5/10/15/20/25/30/40/50/60/70/80/90/100 个客服席位，含管理员 1 席，另配 5 个统计员）、设到期日或点「续 1 个月」。到期后该组全员无法登录，数据保留。</li>
-          <li><b>团队</b>：「管理 → 员工与分组 → 团队管理」跨组管理成员、授予管理员、删除账号、重置密码。</li>
-          <li><b>管理</b>：左侧六项——运行概览、账号与渠道、员工与分组、数据与备份、操作记录、安全设置（IP 白名单、两步验证），外加「平台信息」。</li>
-          <li><b>组内安排</b>：谁接哪个客户、自动分配规则、每人上限都归组长，你这边只读。有分组的会话里「客服」只显示当前是谁，改不了（后端也会拒绝）；没有分组的会话由你兜底安排。</li>
-        </ul>
-      </div>
-      </details>
-    </div>
-  </div>
 
   <div id="imageViewer" class="image-viewer" role="dialog" aria-modal="true" aria-label="图片预览" hidden>
     <div class="image-viewer-bar">

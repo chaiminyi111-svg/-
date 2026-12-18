@@ -894,15 +894,17 @@ function updateAiSuggestionStatus(db, id, status) {
   ).run(status, new Date().toISOString(), id);
 }
 
-function listCannedReplies(db) {
+// 快捷回复是每个人自己的：只返回本人创建的，按自己排好的顺序。
+function listCannedReplies(db, userId) {
   const rows = db.prepare(
     `SELECT r.*, u.display_name AS created_by_name,
             a.name AS asset_name, a.mime AS asset_mime
      FROM canned_replies r
      LEFT JOIN users u ON u.id = r.created_by
      LEFT JOIN media_assets a ON a.id = r.asset_id
-     ORDER BY r.updated_at DESC, r.id DESC`
-  ).all();
+     WHERE r.created_by = ?
+     ORDER BY r.sort_order ASC, r.id ASC`
+  ).all(userId);
   return rows.map(toCannedReply);
 }
 

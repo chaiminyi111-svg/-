@@ -3128,7 +3128,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
   });
 
   app.get("/api/canned-replies", requireAuth, (req, res) => {
-    res.json({ items: listCannedReplies(db) });
+    res.json({ items: listCannedReplies(db, req.user.id) });
   });
 
   // ---------- 同一客户档案：自动认出的同客户会话 + 手动关联的跨渠道会话 ----------
@@ -3377,21 +3377,47 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (content.length > 2000) return jsonError(res, 400, "内容需为 1-2000 个字符");
 
     const now = nowIso();
+    const nextOrder = db.prepare(
+      "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM canned_replies WHERE created_by = ?"
+    ).get(req.user.id).n;
     const result = db.prepare(
-      `INSERT INTO canned_replies (title, content, category, asset_id, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(title, content, category || null, asset?.id || null, req.user.id, now, now);
+      `INSERT INTO canned_replies (title, content, category, asset_id, created_by, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(title, content, category || null, asset?.id || null, req.user.id, nextOrder, now, now);
     const row = getCannedReplyById(db, Number(result.lastInsertRowid));
     audit(db, req.user.id, "canned_reply.created", "canned_reply", row.id, JSON.stringify({ title }));
     res.status(201).json({ reply: toCannedReply(row) });
+  });
+
+  // 整表重排：前端把本人全部 id 按新顺序发上来，一次写回 sort_order。
+  app.put("/api/canned-replies/order", requireAuth, (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : [];
+    if (!ids.length || ids.some(id => !Number.isInteger(id))) {
+      return jsonError(res, 400, "排序列表不合法");
+    }
+    const ownIds = db.prepare("SELECT id FROM canned_replies WHERE created_by = ?").all(req.user.id).map(row => row.id);
+    const ownSet = new Set(ownIds);
+    if (ids.length !== ownIds.length || new Set(ids).size !== ids.length || !ids.every(id => ownSet.has(id))) {
+      return jsonError(res, 400, "排序列表必须正好包含自己的全部快捷回复");
+    }
+    const update = db.prepare("UPDATE canned_replies SET sort_order = ? WHERE id = ?");
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      ids.forEach((id, index) => update.run(index + 1, id));
+      db.exec("COMMIT;");
+    } catch (error) {
+      db.exec("ROLLBACK;");
+      throw error;
+    }
+    res.json({ items: listCannedReplies(db, req.user.id) });
   });
 
   app.patch("/api/canned-replies/:id", requireAuth, (req, res) => {
     const id = parseId(req.params.id);
     const target = id ? getCannedReplyById(db, id) : null;
     if (!target) return jsonError(res, 404, "快捷回复不存在");
-    if (!isAdminRole(req.user.role) && target.created_by !== req.user.id) {
-      return jsonError(res, 403, "只能修改自己创建的快捷回复");
+    if (target.created_by !== req.user.id) {
+      return jsonError(res, 403, "只能修改自己的快捷回复");
     }
 
     const nextTitle = req.body?.title !== undefined ? String(req.body.title).trim() : target.title;
@@ -3431,8 +3457,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const id = parseId(req.params.id);
     const target = id ? getCannedReplyById(db, id) : null;
     if (!target) return jsonError(res, 404, "快捷回复不存在");
-    if (!isAdminRole(req.user.role) && target.created_by !== req.user.id) {
-      return jsonError(res, 403, "只能删除自己创建的快捷回复");
+    if (target.created_by !== req.user.id) {
+      return jsonError(res, 403, "只能删除自己的快捷回复");
     }
     db.prepare("DELETE FROM canned_replies WHERE id = ?").run(id);
     audit(db, req.user.id, "canned_reply.deleted", "canned_reply", id, JSON.stringify({ title: target.title }));
