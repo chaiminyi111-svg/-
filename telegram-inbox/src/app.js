@@ -27,6 +27,7 @@ const { audit, withTransaction } = require("./db");
 const { channelLabel } = require("./accounts");
 const landing = require("./landing");
 const { createOutboundPlaceholder, markOutboundFailed, serializeSend } = require("./outbound");
+const { createTypingTracker } = require("./typing");
 
 // 渠道回执超过这个时间就先给前端一个"已发出"，后台补真实 id
 const SEND_EARLY_ACK_MS = 400;
@@ -408,6 +409,8 @@ function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
 
 function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
   const site = createSiteService({ db });
+  // 「谁正在回复这个客户」：内存里存 12 秒，前端每 4 秒续一次
+  const typing = createTypingTracker({ ttlMs: 12000 });
   // 落地页地址按号缓存：屏幕接口每 30 秒调一次，只在第一次生成 slug
   const landingUrlFor = (req, accountId, target) => {
     const slug = landing.ensureSlug(db, accountId);
@@ -3606,6 +3609,52 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json(presencePayload());
   });
 
+  // 正在回复：输入框一有字就报一次，别人页面上的会话会闪。typing:false 表示写完了/清空了
+  function broadcastTyping(conversationId, entry) {
+    if (typeof broadcaster?.broadcastAll !== "function") return;
+    broadcaster.broadcastAll({
+      type: "conversation.typing",
+      conversationId,
+      userId: entry.userId,
+      displayName: entry.displayName,
+      typing: Boolean(entry.typing),
+      until: entry.until || null
+    });
+  }
+
+  app.post("/api/conversations/:id/typing", requireAuth, (req, res) => {
+    const conversationId = Number(req.params.id);
+    const conversation = db.prepare("SELECT id FROM conversations WHERE id = ?").get(conversationId);
+    if (!conversation) return jsonError(res, 404, "会话不存在");
+    const wanted = req.body?.typing !== false;
+    if (!wanted) {
+      const removed = typing.clear(conversationId, req.user.id);
+      if (removed) broadcastTyping(conversationId, { userId: req.user.id, displayName: req.user.displayName, typing: false });
+      return res.json({ ok: true, typing: false });
+    }
+    const entry = typing.mark(conversationId, req.user);
+    broadcastTyping(conversationId, { ...entry, typing: true });
+    res.json({ ok: true, typing: true, until: entry.until });
+  });
+
+  // 谁正在回复（页面刷新后拿一次，避免等下一次心跳）
+  app.get("/api/conversations/:id/typing", requireAuth, (req, res) => {
+    const conversationId = Number(req.params.id);
+    const users = typing.active(conversationId).map(entry => ({
+      userId: entry.userId,
+      displayName: entry.displayName,
+      until: entry.until
+    }));
+    res.json({ users });
+  });
+
+  const typingSweep = setInterval(() => {
+    for (const expired of typing.sweep()) {
+      broadcastTyping(expired.conversationId, { ...expired, typing: false });
+    }
+  }, 3000);
+  typingSweep.unref?.();
+
   app.get("/api/events", requireAuth, (req, res) => {
     if (!broadcaster) return jsonError(res, 503, "实时通道不可用");
 
@@ -3622,6 +3671,12 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     req.on("close", () => {
       broadcaster.remove(res);
       broadcastPresence();
+      // 只有这个人一条长连接都不剩了，才把他的「正在回复」撤掉（多标签页不算断）
+      if (!broadcaster.onlineUserIds?.().has(Number(req.user.id))) {
+        for (const conversationId of typing.clearUser(req.user.id)) {
+          broadcastTyping(conversationId, { userId: req.user.id, displayName: req.user.displayName, typing: false });
+        }
+      }
     });
   });
 

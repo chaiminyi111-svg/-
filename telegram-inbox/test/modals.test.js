@@ -6,6 +6,7 @@ const path = require("node:path");
 const publicDir = path.join(__dirname, "..", "public");
 const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(publicDir, "app.js"), "utf8");
+const css = fs.readFileSync(path.join(publicDir, "style.css"), "utf8");
 
 test("每个弹层都有关闭按钮，点遮罩和 Esc 才能统一关掉", () => {
   const modals = [...html.matchAll(/<div id="([A-Za-z]+Modal)" class="modal[^"]*"/g)].map(match => match[1]);
@@ -247,4 +248,18 @@ test("一键清理会话：超管按钮放在侧栏标题行，不用展开筛�
   assert.match(header, /id="cleanOldBtn"[^>]*hidden/, "默认隐藏，等角色确定再显示");
   assert.match(app, /cleanOldBtn\.hidden = !superAdmin/, "只有超管能看到");
   assert.match(app, /if \(!isSuperAdminUser\(\)\) \{\n    showToast\("只有超级管理员可以删除会话", "error"\);/, "非超管点了也要拦住");
+});
+
+test("同事正在回复：列表闪 + 聊天顶部闪，自己打字不闪自己", () => {
+  assert.ok(html.includes('id="typingBanner"'), "聊天区要有闪烁提示条");
+  assert.match(html, /id="typingBanner"[^>]*role="status"/, "提示条要能被读屏软件播报");
+  assert.match(app, /typingChip\.dataset\.typingChip = ""/, "列表行里要有「正在回复」标记");
+  assert.match(app, /if \(userId === Number\(state\.me\?\.id\)\) return;/, "自己打字不该闪自己");
+  assert.match(app, /api\(`\/api\/conversations\/\$\{conversationId\}\/typing`, \{ method: "POST", body: \{ typing: true \} \}\)/, "有字就上报正在回复");
+  assert.match(app, /stopTyping\(conversationId\);\n/, "发出去之后要立刻撤掉");
+  assert.match(app, /input\.addEventListener\("input", [\s\S]{0,320}?if \(input\.value\.trim\(\)\) pingTyping\(\);\n    else stopTyping\(\);/, "清空输入框要撤掉");
+  assert.match(css, /@keyframes typingBlink/, "要有闪烁动画");
+  assert.match(css, /\.typing-chip \{[\s\S]*?animation: typingBlink/, "列表标记要闪");
+  assert.match(css, /\.typing-banner \{[\s\S]*?animation: typingBlink/, "顶部提示条要闪");
+  assert.match(css, /prefers-reduced-motion[\s\S]{0,120}typing-banner/, "关掉动效的人不该被闪");
 });

@@ -262,6 +262,8 @@ const state = {
   hasMore: false,
   accountStatus: new Map(),
   messageCache: new Map(),
+  // 谁正在回复哪个会话：conversationId -> [{userId, displayName, until}]
+  typing: new Map(),
   generatedInvites: new Map(),
   openInviteGroups: new Set(),
   poolAccounts: [],
@@ -1171,7 +1173,11 @@ function buildConversationItem(conversation) {
   title.textContent = conversation.title || "未命名会话";
   const time = document.createElement("time");
   time.textContent = conversationTime(conversation.lastMessageAt);
-  top.append(title, time);
+  const typingChip = document.createElement("span");
+  typingChip.className = "typing-chip";
+  typingChip.dataset.typingChip = "";
+  typingChip.hidden = true;
+  top.append(title, typingChip, time);
 
   const preview = document.createElement("div");
   preview.className = "conversation-preview" + (conversation.unreadCount ? " unread" : "");
@@ -1887,6 +1893,108 @@ function updateConversationSelection() {
     item.classList.toggle("active", selected);
     item.setAttribute("aria-current", selected ? "true" : "false");
   });
+  syncTypingIndicators();
+}
+
+// ===== 谁正在回复这个客户 =====
+// 列表行和聊天标题都闪一下，提醒别两个人同时回同一个客户
+const TYPING_TTL = 12000;
+const TYPING_PING_GAP = 4000;
+
+function typingNamesFor(conversationId) {
+  const list = state.typing.get(Number(conversationId)) || [];
+  const now = Date.now();
+  const names = [];
+  for (const entry of list) {
+    if (entry.until <= now) continue;
+    if (!names.includes(entry.displayName)) names.push(entry.displayName);
+  }
+  return names;
+}
+
+function syncTypingIndicators() {
+  document.querySelectorAll("#conversationList .conversation-item").forEach(item => {
+    const names = typingNamesFor(item.dataset.conversationId);
+    const chip = item.querySelector("[data-typing-chip]");
+    item.classList.toggle("is-typing", names.length > 0);
+    if (!chip) return;
+    chip.hidden = !names.length;
+    chip.textContent = names.length ? `${names.join("、")} 正在回复` : "";
+  });
+
+  const banner = $("#typingBanner");
+  if (banner) {
+    const names = state.activeId ? typingNamesFor(state.activeId) : [];
+    banner.hidden = !names.length;
+    if (names.length) {
+      banner.textContent = `${names.join("、")} 正在回复这个客户，别重复回`;
+      banner.title = "同事正在输入框里写这条回复；要接手先跟 TA 说一声";
+    }
+  }
+}
+
+function applyTypingEvent(event) {
+  const conversationId = Number(event.conversationId);
+  const userId = Number(event.userId);
+  if (!conversationId || !userId) return;
+  if (userId === Number(state.me?.id)) return;
+  const list = state.typing.get(conversationId) || [];
+  const index = list.findIndex(entry => entry.userId === userId);
+  if (event.typing) {
+    const entry = {
+      userId,
+      displayName: event.displayName || "同事",
+      until: Number(event.until) || Date.now() + TYPING_TTL
+    };
+    if (index >= 0) list[index] = entry;
+    else list.push(entry);
+    state.typing.set(conversationId, list);
+  } else if (index >= 0) {
+    list.splice(index, 1);
+    if (!list.length) state.typing.delete(conversationId);
+  }
+  syncTypingIndicators();
+}
+
+// 本地也按 until 清一遍：漏收事件时不会一直闪
+setInterval(() => {
+  if (!state.typing.size) return;
+  const now = Date.now();
+  let changed = false;
+  for (const [conversationId, list] of state.typing) {
+    const alive = list.filter(entry => entry.until > now);
+    if (alive.length === list.length) continue;
+    changed = true;
+    if (alive.length) state.typing.set(conversationId, alive);
+    else state.typing.delete(conversationId);
+  }
+  if (changed) syncTypingIndicators();
+}, 2000).unref?.();
+
+const typingPing = { conversationId: null, lastSentAt: 0, announced: false };
+
+function pingTyping() {
+  const conversationId = Number(state.activeId);
+  if (!conversationId || !state.active) return;
+  const now = Date.now();
+  if (typingPing.conversationId === conversationId && now - typingPing.lastSentAt < TYPING_PING_GAP) return;
+  typingPing.conversationId = conversationId;
+  typingPing.lastSentAt = now;
+  typingPing.announced = true;
+  api(`/api/conversations/${conversationId}/typing`, { method: "POST", body: { typing: true } })
+    .catch(() => { typingPing.announced = false; });
+}
+
+function stopTyping(conversationId = typingPing.conversationId) {
+  const id = Number(conversationId);
+  const announced = typingPing.announced && typingPing.conversationId === id;
+  if (typingPing.conversationId === id) {
+    typingPing.conversationId = null;
+    typingPing.lastSentAt = 0;
+    typingPing.announced = false;
+  }
+  if (!id || !announced) return;
+  api(`/api/conversations/${id}/typing`, { method: "POST", body: { typing: false } }).catch(() => {});
 }
 
 function updateTaskbarBadge(unread) {
@@ -2009,6 +2117,8 @@ async function selectConversation(id) {
     markRead(id);
     return;
   }
+
+  stopTyping();
 
   if (state.activeId && state.messages.length) {
     rememberThread(state.activeId);
@@ -3387,6 +3497,11 @@ function handleRealtime(event) {
     return;
   }
 
+  if (event.type === "conversation.typing") {
+    applyTypingEvent(event);
+    return;
+  }
+
   if (event.type === "ai.replied") {
     return;
   }
@@ -3591,6 +3706,7 @@ async function sendMessage() {
   updateCharCount();
   autoResize(input);
   input.focus();
+  stopTyping(conversationId);
 
   try {
     const data = await api(`/api/conversations/${conversationId}/messages`, {
@@ -10172,7 +10288,17 @@ function bindEvents() {
     autoResize(input);
     scheduleDraftSave();
     if (state.cannedReplies.length) renderSlashPicker();
+    if (input.value.trim()) pingTyping();
+    else stopTyping();
   });
+  input.addEventListener("focus", () => { if (input.value.trim()) pingTyping(); });
+  // 写着写着停手也要继续显示「正在回复」：只要输入框里还有字、页面还开着，就每 4 秒续一次
+  setInterval(() => {
+    if (!input.value.trim()) return;
+    if (document.activeElement !== input) return;
+    if (!state.active) return;
+    pingTyping();
+  }, TYPING_PING_GAP).unref?.();
   input.addEventListener("compositionstart", () => { state.composing = true; });
   input.addEventListener("compositionend", () => { state.composing = false; });
   window.addEventListener("paste", handlePastedFile, true);

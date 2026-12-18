@@ -813,3 +813,12 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 服务端 `/api/conversations/bulk-delete` 挂的是 `requireSuperAdmin`，两种模式：`{ids:[...]}` 勾选删、`{beforeDate:"YYYY-MM-DD"}` 清理那天之前（`created_at` 早于当天 0 点）。组长/客服一律 403，删了就找不回来。
 - 前端 `#cleanOldBtn`（🧹「清理昨日之前」）和 `#bulkSelectDelete`（删除所选）都用 `cleanOldBtn.hidden = !superAdmin` 控制。`cleanOldConversations()` / `deleteBulkSelected()` 里还有一层 `isSuperAdminUser()` 兜底。
 - **按钮位置**：🧹 在侧栏标题行（`sidebar-top-actions`，刷新按钮左边），不放在 `#sidebarFilters` 折叠面板里——面板默认收起，放里面等于超管看不见。勾选/按日分组仍在面板里。
+
+## 「同事正在回复」提示（2026-12-18）
+
+避免两个人同时回同一个客户：谁在输入框里打字，别人的列表和聊天标题就闪。
+
+- 服务端 `src/typing.js`（内存，`ttlMs` 12 秒）：`POST /api/conversations/:id/typing {typing:true|false}` 上报/撤销，`GET` 拿当前名单。广播事件 `{type:"conversation.typing", conversationId, userId, displayName, typing, until}` 走 `broadcaster.broadcastAll`（跟 presence 一样不按 assignee 过滤），前端自己过滤 `state.me.id`。
+- 每 3 秒 `sweep()` 把过期的广播成 `typing:false`；SSE 断开时如果这个人一条长连接都不剩（`onlineUserIds()` 里没有他），把他所有会话的标记撤掉——多标签页不算掉线。
+- 前端 `public/app.js`：`pingTyping()` 4 秒节流 + 输入框有字时每 4 秒续一次心跳；清空输入框、发出去（`sendMessage` 里 `stopTyping`）、切会话都立刻撤。渲染在 `syncTypingIndicators()`：列表行 `.typing-chip`（"华东 正在回复"）+ 聊天顶部 `#typingBanner`（"华东 正在回复这个客户，别重复回"），CSS `@keyframes typingBlink` 闪，`prefers-reduced-motion` 下不闪。
+- 列表行是复用节点的（`conversationSignature` 不变就不重建），所以打字状态只能靠 `syncTypingIndicators()` 打补丁，别指望重绘。`updateConversationSelection()` 每次重绘后都会调一次。

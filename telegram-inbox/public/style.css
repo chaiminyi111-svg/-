@@ -1269,6 +1269,69 @@ textarea {
   font-size: 10px;
 }
 
+/* 同事正在回复这个客户：列表行闪一下，别两个人一起回 */
+@keyframes typingBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+
+.typing-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 176, 32, 0.18);
+  color: #ffb020;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  animation: typingBlink 1.1s ease-in-out infinite;
+}
+
+.typing-chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.conversation-item.is-typing {
+  box-shadow: inset 3px 0 0 #ffb020;
+}
+
+.conversation-item.is-typing .conversation-preview {
+  color: #ffb020;
+}
+
+.typing-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid rgba(255, 176, 32, 0.35);
+  background: rgba(255, 176, 32, 0.14);
+  color: #ffb020;
+  font-size: 12px;
+  font-weight: 600;
+  animation: typingBlink 1.1s ease-in-out infinite;
+}
+
+.typing-banner::before {
+  content: "✍";
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-chip,
+  .typing-banner {
+    animation: none;
+  }
+}
+
 .conversation-preview {
   margin-top: 3px;
   color: #72869a;
