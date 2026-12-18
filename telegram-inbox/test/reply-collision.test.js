@@ -125,6 +125,34 @@ test("撞车拦截：自己发的、AI 发的、超过 30 秒的都不拦", asyn
   assert.match(source, /RECENT_REPLY_WINDOW_MS = 30 \* 1000/, "撞车窗口是 30 秒");
 });
 
+test("撞车拦截：附件（图文一起发）也一样要确认", async t => {
+  const ctx = await boot(t);
+  const cookie = await ctx.login("huadong2");
+  ctx.addReply(ctx.huadong, "华东", "亲爱的，报价单发你了");
+
+  const post = (headers = {}) => fetch(`${ctx.base}/api/conversations/${ctx.conversationId}/media`, {
+    method: "POST",
+    headers: {
+      cookie,
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent("报价单.png"),
+      "x-file-type": "image/png",
+      "x-caption": encodeURIComponent("这是报价单"),
+      ...headers
+    },
+    body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  });
+
+  const blocked = await post();
+  assert.equal(blocked.status, 409, "别人刚回过，附件也得先确认");
+  const body = await blocked.json();
+  assert.equal(body.conflict.senderName, "华东");
+  assert.equal(body.conflict.preview, "亲爱的，报价单发你了");
+
+  const confirmed = await post({ "x-confirm-duplicate": "1" });
+  assert.notEqual(confirmed.status, 409, "确认过了就放过去（这个环境没配渠道，会是 503）");
+});
+
 test("撞车拦截：前端会弹确认，确认后带 confirmDuplicate 重发", () => {
   const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
   assert.match(app, /async function sendMessage\(options = \{\}\)/, "发送要能带参数");
@@ -133,4 +161,10 @@ test("撞车拦截：前端会弹确认，确认后带 confirmDuplicate 重发",
   assert.match(app, /await sendMessage\(\{ confirmDuplicate: true \}\)/, "确认后自动重发");
   assert.match(app, /input\.value = text;/, "被拦下时要把打的字放回输入框，别让人白打");
   assert.match(app, /刚回了这条，你正在写的内容可能重复了/, "同事抢答时也要提醒一声");
+
+  // 附件/图文一起发这条路也得走确认
+  assert.match(app, /async function uploadAttachment\(file, captionOverride, options = \{\}\)/);
+  assert.match(app, /"x-confirm-duplicate": confirmDuplicate \? "1" : "0"/, "上传要带确认标记");
+  assert.match(app, /response\.status === 409 && !confirmDuplicate/, "409 也要问一句");
+  assert.match(app, /return uploadAttachment\(file, captionOverride, \{ confirmDuplicate: true \}\)/, "确认后重发");
 });

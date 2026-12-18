@@ -827,8 +827,9 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 
 闪烁提示是软提醒，这层是硬的：`POST /api/conversations/:id/messages` 在发送前查「这条会话 30 秒内有没有别人发过 out 消息」。
 
-- 有 → 返回 `409 {error, conflict:{userId, senderName, messageId, preview, createdAt}}`，不落库不发渠道。前端 `sendMessage` 捕获 409 → `window.confirm`（「华东 3 秒前刚回过这条：「…」，你这条还要发吗？」）→ 用户确认后带 `confirmDuplicate: true` 重发。
+- 有 → 返回 `409 {error, conflict:{userId, senderName, messageId, preview, createdAt}}`，不落库不发渠道。附件/图文一起发走 `POST /api/conversations/:id/media`，同一套检查，确认标记换成请求头 `x-confirm-duplicate: 1`（body 是裸二进制，塞不进 JSON）。前端 `sendMessage` 捕获 409 → `window.confirm`（「华东 3 秒前刚回过这条：「…」，你这条还要发吗？」）→ 用户确认后带 `confirmDuplicate: true` 重发。
 - 自己发的、AI 自动回复（`sender_id IS NULL`）、超过 30 秒的都不算，见 `recentOtherReply()` / `RECENT_REPLY_WINDOW_MS`（30 秒）。
+- `uploadAttachment(file, caption, options)` 返回 `true/false`；409 且未确认时 `window.confirm` 问一句，确认后自己带 `{confirmDuplicate:true}` 重发一次（放在 finally 之后递归，否则会被 `state.uploading` 挡住）。
 - 被拦下时前端把打的字放回输入框（`input.value = text`），确认重发时**不要**先清空输入框——`sendMessage` 自己会读值，清空就变成空消息直接 return，字白丢。
 - 另外实时提醒：`message.created` 且 `direction === "out"`、sender 不是我、我又在同一个会话里写了字 → `showToast("X 刚回了这条，你正在写的内容可能重复了")`。
 - 由于分配规则（`replyBlockedReason`）本来就只让负责人回话，实际撞车多是超管插话 / 组长改分配，拦截对超管同样生效。
