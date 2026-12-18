@@ -780,3 +780,11 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - `GET /api/presence` → `{ count, users: [{ id, displayName, role, groupId }] }`，按 `super_admin → admin → agent → viewer` 排序。
 - SSE 上下线时 `broadcastPresence()` 推 `{ type: "presence", count, users }`；前端 `renderOnlineChip()` 更新顶栏绿色胶囊「在线 N」，`title` 里列名字。心跳清僵尸连接不会广播，所以前端另有 45s 的 `refreshPresence()` 兜底。
 - 顶栏位置：`#connectionStatus` 右边、`#onlineChip`。手机端顶栏本来就能横向滚动，胶囊不会被挤掉。
+
+## 提示音（2026-12-18）
+
+- 铃声文件在 `public/sounds/{chime,bright,soft}.wav`，`express.static` 直接发，线上 `curl -I /sounds/chime.wav` 是 200。别删这个目录——部署脚本会整目录同步。
+- 响的规则在 `alertIncomingMessage()`：**只在「窗口失焦」或「来的不是你正打开的那条会话」时响**。你正看着那条会话在打字时不响（否则每条都响很吵）。排查「没声音」先确认这一点。
+- 浏览器要求页面先有用户交互才允许自动播放。刷新后一直没点的话 `audio.play()` 会被 `NotAllowedError` 拦掉——以前 `.catch(() => {})` 静默吞掉，看起来就是「提示音没了」。现在：`unlockNotificationAudio()` 在第一次 `pointerdown/keydown/touchstart` 时静音播一遍解锁；真被拦时弹一次 toast「浏览器拦了提示音：点一下页面任意位置就恢复」。
+- 顶栏 `#soundBtn` 铃铛：🔔 正常 / 🔕 静音，点一下切换，状态存 `localStorage["ailis.notificationSoundId"]`，上一次的非静音铃声存 `ailis.notificationSoundLast`，所以 🔕 点回来是上次那个铃声而不是固定 chime。
+- 声音是**按设备**存的（localStorage），换浏览器/换电脑/清缓存都要重设；Chrome 还能对单个站点「静音」，那种情况 toast 也弹不出来。
