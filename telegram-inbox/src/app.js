@@ -2623,6 +2623,23 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const blocked = replyBlockedReason(conversation, req.user);
     if (blocked) return jsonError(res, 403, blocked);
 
+    // 和纯文字一样：别人刚回过这条，附件也先让确认（带 x-confirm-duplicate: 1 才放行）
+    if (req.get("x-confirm-duplicate") !== "1") {
+      const recent = recentOtherReply(conversation.id, req.user.id, RECENT_REPLY_WINDOW_MS);
+      if (recent) {
+        return res.status(409).json({
+          error: `${recent.senderName} ${Math.max(1, Math.round((Date.now() - Date.parse(recent.createdAt)) / 1000))} 秒前刚回过这条`,
+          conflict: {
+            userId: recent.senderId,
+            senderName: recent.senderName,
+            messageId: recent.id,
+            preview: String(recent.body || "").slice(0, 60),
+            createdAt: recent.createdAt
+          }
+        });
+      }
+    }
+
     const channel = conversation.channel || "telegram";
     if (!conversation.account_id && !["telegram", "telegram_user", "whatsapp_web"].includes(channel)) {
       return jsonError(res, 400, "当前渠道暂不支持出站附件");

@@ -3878,8 +3878,10 @@ function attachmentMessageType(file) {
   return "document";
 }
 
-async function uploadAttachment(file, captionOverride) {
+async function uploadAttachment(file, captionOverride, options = {}) {
   if (!state.active || !file || state.uploading) return false;
+  const confirmDuplicate = options?.confirmDuplicate === true;
+  let retryAfterConfirm = false;
   const conversation = state.active;
   const conversationId = conversation.id;
   const channel = conversation.channel || "telegram";
@@ -3957,7 +3959,8 @@ async function uploadAttachment(file, captionOverride) {
         "content-type": "application/octet-stream",
         "x-file-name": encodeURIComponent(file.name || "file"),
         "x-file-type": file.type || "application/octet-stream",
-        "x-caption": encodeURIComponent(caption)
+        "x-caption": encodeURIComponent(caption),
+        "x-confirm-duplicate": confirmDuplicate ? "1" : "0"
       },
       body: file
     });
@@ -3970,6 +3973,14 @@ async function uploadAttachment(file, captionOverride) {
     }
     if (!response.ok) {
       if (response.status === 401 && state.me) handleSessionExpired();
+      // 撞车拦截：别人刚回过这条，先问一句，确认了才重发
+      if (response.status === 409 && !confirmDuplicate) {
+        const conflict = data.conflict || {};
+        const preview = conflict.preview ? `\n「${conflict.preview}」` : "";
+        const who = conflict.senderName || "同事";
+        const message = `${data.error || `${who} 刚回过这条`}：${preview}\n\n你这条还要发吗？确认后照常发出去。`;
+        retryAfterConfirm = window.confirm(message);
+      }
       throw new ApiError(data.error || `上传失败（${response.status}）`, response.status);
     }
 
@@ -3992,14 +4003,15 @@ async function uploadAttachment(file, captionOverride) {
     return true;
   } catch (error) {
     dropOptimisticMessage(tempId, conversationId);
-    if (!fromOverride && state.activeId === conversationId && !captionInput.value.trim()) {
-      captionInput.value = caption;
-      updateCharCount();
-      autoResize(captionInput);
-    }
     if (state.activeId === conversationId) renderMessages();
-    showToast(error.message, "error");
-    return false;
+    if (!retryAfterConfirm) {
+      if (!fromOverride && state.activeId === conversationId && !captionInput.value.trim()) {
+        captionInput.value = caption;
+        updateCharCount();
+        autoResize(captionInput);
+      }
+      showToast(error.message, "error");
+    }
   } finally {
     URL.revokeObjectURL(previewUrl);
     state.uploading = false;
@@ -4007,6 +4019,9 @@ async function uploadAttachment(file, captionOverride) {
     button.textContent = "附件";
     renderTelegramState();
   }
+
+  if (retryAfterConfirm) return uploadAttachment(file, captionOverride, { confirmDuplicate: true });
+  return false;
 }
 
 /* ---------- Sidebar stats ---------- */
