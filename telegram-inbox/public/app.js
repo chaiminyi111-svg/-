@@ -3510,6 +3510,18 @@ function handleRealtime(event) {
     if (event.type === "message.created" && event.message?.direction === "in") {
       alertIncomingMessage(event);
     }
+    // 同事刚把这条回了，而我在同一个会话里已经写了字：先提醒，别白写
+    if (
+      event.type === "message.created"
+      && event.message?.direction === "out"
+      && Number(event.message.senderId) !== Number(state.me?.id)
+      && event.message.senderId
+      && state.activeId === event.conversation?.id
+      && $("#messageInput").value.trim()
+    ) {
+      const who = event.message.senderName || "同事";
+      showToast(`${who} 刚回了这条，你正在写的内容可能重复了`, "error");
+    }
     // 之前只重渲染列表却没更新会话数据：侧栏要等下一次全量刷新才显示新消息，看起来就是"收消息慢"
     if (event.conversation) upsertConversation(event.conversation);
     if (event.message && state.activeId === event.conversation?.id) {
@@ -3659,7 +3671,8 @@ async function removeMessage(messageId, direction) {
   }
 }
 
-async function sendMessage() {
+async function sendMessage(options = {}) {
+  const confirmDuplicate = options?.confirmDuplicate === true;
   // 不再等上一条的回执：慢的是渠道 ack（翻译 + 回执），客服连发几条不该被挡住
   if (!state.active || state.uploading) return;
   const input = $("#messageInput");
@@ -3709,10 +3722,33 @@ async function sendMessage() {
   stopTyping(conversationId);
 
   try {
-    const data = await api(`/api/conversations/${conversationId}/messages`, {
-      method: "POST",
-      body: { text, targetLanguage }
-    });
+    let data;
+    try {
+      data = await api(`/api/conversations/${conversationId}/messages`, {
+        method: "POST",
+        body: { text, targetLanguage, confirmDuplicate }
+      });
+    } catch (error) {
+      // 别人 60 秒内刚回过这条：先问一句，确认了才带上 confirmDuplicate 重发
+      if (error?.status === 409 && error.data?.conflict) {
+        dropOptimisticMessage(tempId, conversationId);
+        if (state.activeId === conversationId) renderMessages({ scrollToBottom: true });
+        input.value = text;
+        updateCharCount();
+        autoResize(input);
+        const conflict = error.data.conflict;
+        const seconds = Math.max(1, Math.round((Date.now() - Date.parse(conflict.createdAt)) / 1000));
+        const preview = String(conflict.preview || "").trim();
+        const again = window.confirm(
+          `${conflict.senderName} ${seconds} 秒前刚回过这条${preview ? `：\n「${preview}」` : ""}\n\n` +
+          "你这条还要发吗？确认后照常发出去。"
+        );
+        // 字留在输入框里，交给重发那一轮去清空；万一又失败，catch 还会把字放回来
+        if (again) await sendMessage({ confirmDuplicate: true });
+        return;
+      }
+      throw error;
+    }
     dropOptimisticMessage(tempId, conversationId);
 
     if (state.activeId === conversationId) {

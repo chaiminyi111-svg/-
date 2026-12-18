@@ -822,3 +822,13 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 每 3 秒 `sweep()` 把过期的广播成 `typing:false`；SSE 断开时如果这个人一条长连接都不剩（`onlineUserIds()` 里没有他），把他所有会话的标记撤掉——多标签页不算掉线。
 - 前端 `public/app.js`：`pingTyping()` 4 秒节流 + 输入框有字时每 4 秒续一次心跳；清空输入框、发出去（`sendMessage` 里 `stopTyping`）、切会话都立刻撤。渲染在 `syncTypingIndicators()`：列表行 `.typing-chip`（"华东 正在回复"）+ 聊天顶部 `#typingBanner`（"华东 正在回复这个客户，别重复回"），CSS `@keyframes typingBlink` 闪，`prefers-reduced-motion` 下不闪。
 - 列表行是复用节点的（`conversationSignature` 不变就不重建），所以打字状态只能靠 `syncTypingIndicators()` 打补丁，别指望重绘。`updateConversationSelection()` 每次重绘后都会调一次。
+
+## 撞车硬拦截：别人刚回过，发之前先确认（2026-12-18）
+
+闪烁提示是软提醒，这层是硬的：`POST /api/conversations/:id/messages` 在发送前查「这条会话 60 秒内有没有别人发过 out 消息」。
+
+- 有 → 返回 `409 {error, conflict:{userId, senderName, messageId, preview, createdAt}}`，不落库不发渠道。前端 `sendMessage` 捕获 409 → `window.confirm`（「华东 3 秒前刚回过这条：「…」，你这条还要发吗？」）→ 用户确认后带 `confirmDuplicate: true` 重发。
+- 自己发的、AI 自动回复（`sender_id IS NULL`）、超过 60 秒的都不算，见 `recentOtherReply()` / `RECENT_REPLY_WINDOW_MS`。
+- 被拦下时前端把打的字放回输入框（`input.value = text`），确认重发时**不要**先清空输入框——`sendMessage` 自己会读值，清空就变成空消息直接 return，字白丢。
+- 另外实时提醒：`message.created` 且 `direction === "out"`、sender 不是我、我又在同一个会话里写了字 → `showToast("X 刚回了这条，你正在写的内容可能重复了")`。
+- 由于分配规则（`replyBlockedReason`）本来就只让负责人回话，实际撞车多是超管插话 / 组长改分配，拦截对超管同样生效。
