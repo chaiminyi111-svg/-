@@ -20,12 +20,16 @@ const CONVERSATION_SELECT = `
          a.owner_id AS account_owner_id,
          a.display_name AS account_display_name,
          ao.display_name AS account_owner_name,
-         g.name AS group_name
+         g.name AS group_name,
+         gl.id AS group_leader_id,
+         gl.display_name AS group_leader_name,
+         gl.username AS group_leader_username
   FROM conversations c
   LEFT JOIN users u ON u.id = c.assignee_id
   LEFT JOIN channel_accounts a ON a.id = c.account_id
   LEFT JOIN users ao ON ao.id = a.owner_id
   LEFT JOIN groups g ON g.id = c.group_id
+  LEFT JOIN users gl ON gl.id = g.leader_id
 `;
 
 function escapeLike(value) {

@@ -559,6 +559,9 @@ function showInbox() {
   $("#accountsBtn").hidden = !isGroupLeaderUser();
   $("#adminBtn").hidden = !isSuperAdminUser();
   $("#teamBtn").hidden = !isAdminUser() || isSuperAdminUser();
+  // 超管已经按管理员分段，按日分组对超管不生效，别留一个点了没反应的开关
+  const dayGroupBtn = $("#dayGroupBtn");
+  if (dayGroupBtn) dayGroupBtn.hidden = isSuperAdminUser();
   $("#bulkBar").hidden = !isAdminUser();
   // 管理员在「团队」里改密码，客服没有团队弹窗，顶栏留一个入口
   $("#passwordBtn").hidden = isAdminUser();
@@ -987,12 +990,12 @@ function renderCounts() {
   const total = state.counts.all ?? 0;
   const open = state.counts.open ?? 0;
   $("#inboxSubtitle").textContent = total
-    ? (state.me.role === "admin"
+    ? (isAdminUser()
       ? `${total} 个会话 · ${open} 个待处理`
       : `${total} 个分配给我的会话 · ${open} 个待处理`)
-    : (state.me.role === "admin"
+    : (isAdminUser()
       ? "全部渠道会话会集中显示在这里"
-      : "暂无分配给我的会话");
+      : `暂无分配给我的会话`);
 }
 
 function conversationTime(iso) {
@@ -1013,6 +1016,22 @@ function conversationTime(iso) {
 function conversationTeam(conversation) {
   const groupId = Number(conversation.groupId || 0);
   if (!groupId) return { key: "none", order: Number.MAX_SAFE_INTEGER, name: "未分组" };
+  // 超管看全站，按「管理员」归段：同一个人带多个组也合成一段
+  if (isSuperAdminUser()) {
+    const leaderId = Number(conversation.groupLeaderId || 0);
+    if (leaderId) {
+      return {
+        key: `leader-${leaderId}`,
+        order: leaderId,
+        name: conversation.groupLeaderName || conversation.groupLeaderUsername || `管理员 ${leaderId}`
+      };
+    }
+    return {
+      key: `group-${groupId}`,
+      order: 100000 + groupId,
+      name: `${conversation.groupName || `分组 ${groupId}`}（暂无管理员）`
+    };
+  }
   return { key: String(groupId), order: groupId, name: conversation.groupName || `分组 ${groupId}` };
 }
 
@@ -1701,6 +1720,21 @@ function renderConversationListNow() {
     teams.get(team.key).items.push(conversation);
   }
   const multiTeam = teams.size > 1;
+
+  // 超管：每个管理员一段，点标题折叠；不再按天分组
+  if (isSuperAdminUser()) {
+    const nodes = [];
+    for (const section of [...teams.values()].sort((a, b) => a.order - b.order)) {
+      const { head, body } = teamSectionNodes(section);
+      syncChildren(body, itemNodes(section.items));
+      nodes.push(head, body);
+    }
+    syncChildren(list, nodes);
+    pruneConversationCaches(alive);
+    updateConversationSelection();
+    updateDocumentTitle();
+    return;
+  }
 
   if (isAdminUser() && dayGroupingOn()) {
     const days = new Map();
@@ -2617,10 +2651,11 @@ function channelLabel(channel) {
   return "Telegram";
 }
 
-// 只有被指定的客服能回话，组长/超管也一样
+// 只有被指定的客服能回话，组长也一样；超管是兜底角色，任何会话都能直接插话
 function replyLockReason() {
   const conversation = state.active;
   if (!conversation) return "";
+  if (isSuperAdminUser()) return "";
   if (conversation.assigneeId && conversation.assigneeId === state.me?.id) return "";
   if (!conversation.assigneeId) return "该会话还没有分配给客服，先分配再回复";
   const who = conversation.assigneeName || conversation.assigneeUsername || "其他客服";

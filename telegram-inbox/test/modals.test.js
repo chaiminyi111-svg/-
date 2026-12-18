@@ -178,6 +178,19 @@ test("会话列表可以按日分组：今日 / 昨日 / 更早，且组长能�
   assert.match(app, /conversation\.lastMessageAt \|\| conversation\.updatedAt/, "按最后活跃时间分天");
 });
 
+test("超管可以聊天，会话按管理员折叠，组长照旧只能回自己的", () => {
+  // 超管兜底插话：前后端都放行
+  const server = fs.readFileSync(path.join(__dirname, "..", "src", "app.js"), "utf8");
+  assert.match(app, /if \(isSuperAdminUser\(\)\) return "";/);
+  assert.match(server, /if \(isSuperAdmin\(user\)\) return null;/);
+  // 超管按管理员（分组组长）归段，标题就是管理员名字
+  assert.match(app, /key: `leader-\$\{leaderId\}`/);
+  assert.match(app, /conversation\.groupLeaderName \|\| conversation\.groupLeaderUsername/);
+  assert.match(app, /if \(isSuperAdminUser\(\)\) \{\n    const nodes = \[\];/);
+  // 超管列表不再按天分组，开关也藏起来
+  assert.match(app, /dayGroupBtn\.hidden = isSuperAdminUser\(\)/);
+});
+
 test("「进人」按客户去重，用当日重置后的线索数而不是会话数", () => {
   assert.match(app, /function renderIncomingStat\(\)/);
   assert.match(app, /leads\.valid/, "进人取有效线索（首次出现）");

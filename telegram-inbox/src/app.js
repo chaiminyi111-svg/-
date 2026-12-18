@@ -484,9 +484,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return null;
   }
 
-  // 会话归谁谁才能回话：组长、超管都不例外，要回话先分配给自己或对应客服
+  // 会话归谁谁才能回话：组长不例外，要回话先分配给自己或对应客服；
+  // 超管是兜底角色，任何会话都能直接插话，不用先改分配
   function replyBlockedReason(conversation, user) {
     if (!conversation) return "会话不存在";
+    if (isSuperAdmin(user)) return null;
     if (conversation.assignee_id === user?.id) return null;
     if (!conversation.assignee_id) return "该会话还没有分配给客服，请先分配再回复";
     const who = conversation.assignee_display_name || conversation.assignee_username || "其他客服";
