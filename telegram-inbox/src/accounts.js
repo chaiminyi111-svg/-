@@ -45,7 +45,8 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     return config.personalAccountsEnabled !== false;
   }
 
-  // 组长级权限：本组管理员、客服、统计员都可以给本组上号；超级管理员兜底，能管所有组的号
+  // 组长级权限：本组管理员、客服、统计员都可以给本组上号；
+  // 超级管理员能替任意小组上号（自己在「上号」里选归属分组）
   const LEADER_ROLES = new Set(["admin", "agent", "viewer", "super_admin"]);
 
   function isLeader(user) {
@@ -337,9 +338,6 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (!enabled()) {
       throw new AccountError("渠道账号池未启用", "NOT_CONFIGURED");
     }
-    if (isSuperAdmin(user)) {
-      throw new AccountError("超级管理员不上号：账号由本组组长、客服或统计员在「上号」里添加，自动归到本组", "FORBIDDEN");
-    }
     if (!isLeader(user)) {
       throw new AccountError("需要组长权限才能上号", "FORBIDDEN");
     }
@@ -349,12 +347,21 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     if (!channelAvailable(channel)) {
       throw new AccountError(channelHint(channel), "NOT_CONFIGURED");
     }
-    const own = ownGroupId(user);
-    if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
-    if (groupId && Number(groupId) !== own) {
-      throw new AccountError("只能把号挂到自己的分组", "FORBIDDEN");
+    if (isSuperAdmin(user)) {
+      // 超管替小组上号：自己没分组，得明确指定挂到哪个组，也可以先不挂组
+      const target = groupId ? Number(groupId) : null;
+      if (target && !db.prepare("SELECT id FROM groups WHERE id = ?").get(target)) {
+        throw new AccountError("分组不存在", "NOT_FOUND");
+      }
+      groupId = target;
+    } else {
+      const own = ownGroupId(user);
+      if (!own) throw new AccountError("你还没有被加入分组，请让超级管理员先把你加入分组", "FORBIDDEN");
+      if (groupId && Number(groupId) !== own) {
+        throw new AccountError("只能把号挂到自己的分组", "FORBIDDEN");
+      }
+      groupId = own;
     }
-    groupId = own;
 
     let credentials = null;
     let finalLabel = String(label || "").trim();
