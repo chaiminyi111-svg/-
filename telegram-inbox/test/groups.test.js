@@ -1013,15 +1013,25 @@ test("a conversation can only be assigned to agents of its own group", async t =
     cookie: rootCookie,
     body: { assigneeId: groupB.agentId }
   });
-  assert.equal(rootCross.response.status, 403, "有分组的会话超管不派单");
-  assert.equal(rootCross.data.error, "组内派单归组长，超级管理员只读");
+  assert.equal(rootCross.response.status, 400, "超管能派单，但客服仍然只能接本组的会话");
+  assert.equal(rootCross.data.error, "只能分配给本组的客服");
 
   const rootSameGroup = await request(ctx.base, `/api/conversations/${conversationId}`, {
     method: "PATCH",
     cookie: rootCookie,
     body: { assigneeId: groupA.agentId }
   });
-  assert.equal(rootSameGroup.response.status, 403, "同组也不派，派单是组长的事");
+  assert.equal(rootSameGroup.response.status, 200, "超管也排班，可以直接把会话派给本组客服");
+
+  // 超管自己也是接单人：在线时会被自动派单，手动指派同样要能落到自己头上
+  const rootMe = await request(ctx.base, "/api/auth/me", { cookie: rootCookie });
+  const rootSelf = await request(ctx.base, `/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    cookie: rootCookie,
+    body: { assigneeId: rootMe.data.user.id }
+  });
+  assert.equal(rootSelf.response.status, 200, JSON.stringify(rootSelf.data));
+  assert.equal(rootSelf.data.conversation.assigneeId, rootMe.data.user.id);
 
   const ungroupedId = Number(ctx.db.prepare(
     `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, created_at, updated_at, last_message_at)

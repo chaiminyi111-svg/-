@@ -2646,24 +2646,23 @@ function renderAssigneeOptions(conversation) {
     select.appendChild(option);
   };
 
-  const isSuper = isSuperAdminUser();
-  // 组内派单归组长：有分组的会话超管只读，无分组的会话才由超管兜底。
-  const canAssign = canBulkAssign() && !(isSuper && conversation.groupId);
+  // 超管也排班接客户，任何组的会话都能派
+  const canAssign = canBulkAssign();
   select.disabled = !canAssign;
-  $("#assigneeHint").hidden = !(isSuper && conversation.groupId);
+  $("#assigneeHint").hidden = true;
 
   const quick = $("#assigneeQuickBtn");
   if (quick) quick.hidden = !canAssign;
 
   if (canAssign) {
     addOption(null, "未分配");
-    // 组内安排归组长：候选只列这个会话所属组的客服，超管也不在候选里。
+    // 候选：这个会话所属组的客服和组长，外加超管（超管没有分组，跨组接单）。
     // 每个名字后面带当前接待量，满了就置灰，省得派完才报错
     const conversationGroup = conversation.groupId ? Number(conversation.groupId) : null;
     for (const user of state.users) {
-      if (user.role === "viewer" || user.role === "super_admin") continue;
+      if (user.role === "viewer") continue;
       const userGroup = user.groupId ? Number(user.groupId) : null;
-      if (userGroup !== conversationGroup) continue;
+      if (user.role !== "super_admin" && userGroup !== conversationGroup) continue;
       const cap = userCapacity(user);
       const load = Number(user.activeConversationCount || 0);
       const full = cap > 0 && load >= cap && user.id !== conversation.assigneeId;
@@ -2678,8 +2677,7 @@ function renderAssigneeOptions(conversation) {
       !state.users.some(user =>
         user.id === conversation.assigneeId &&
         user.role !== "viewer" &&
-        user.role !== "super_admin" &&
-        (user.groupId ? Number(user.groupId) : null) === conversationGroup
+        (user.role === "super_admin" || (user.groupId ? Number(user.groupId) : null) === conversationGroup)
       )
     ) {
       addOption(conversation.assigneeId, (conversation.assigneeName || "已停用客服") + "（不可分配）", true);
@@ -9934,18 +9932,21 @@ function bindEvents() {
   $("#assigneeQuickBtn").addEventListener("click", () => {
     if (!state.active) return;
     const conversationGroup = state.active.groupId ? Number(state.active.groupId) : null;
-    const candidates = (state.users || [])
+    const pool = (state.users || [])
       .filter(user => user.active !== false)
-      .filter(user => !["viewer", "super_admin"].includes(user.role))
-      .filter(user => (user.groupId ? Number(user.groupId) : null) === conversationGroup)
+      .filter(user => user.role !== "viewer")
+      .filter(user => user.role === "super_admin" || (user.groupId ? Number(user.groupId) : null) === conversationGroup)
       .filter(user => !userCapacity(user) || Number(user.activeConversationCount || 0) < userCapacity(user))
       .sort((a, b) => Number(a.activeConversationCount || 0) - Number(b.activeConversationCount || 0));
+    // 和自动派单同口径：先看谁在线，在线的人里挑手上最少的
+    const online = pool.filter(user => user.online);
+    const candidates = online.length ? online : pool;
     if (!candidates.length) {
       showToast("本组客服都满了，先关闭一些会话再派", "error");
       return;
     }
     updateConversation({ assigneeId: candidates[0].id });
-    showToast(`已派给 ${candidates[0].displayName}`, "success");
+    showToast(`已派给 ${candidates[0].displayName}${candidates[0].online ? "（在线）" : ""}`, "success");
   });
 
   $("#loadMoreBtn").addEventListener("click", loadMoreMessages);

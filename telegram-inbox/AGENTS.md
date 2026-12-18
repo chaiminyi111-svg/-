@@ -507,7 +507,7 @@ if (state === "ok") return true;                                          // 明
 
 侧栏「我的/未分配/全部」下面多了一条 `#bulkAssignBar`：按钮 `一键派单 N` + 一行 `1号 1 · 2号 2 · 3号 3` 的当前接待数（取 `state.users` 里 `activeConversationCount`，按 `state.me.groupId` 过滤 `role === "agent"`）。点开是 `.assign-menu` 弹层，列出每人手上几个，再选「轮流派」或「手上最少优先」。
 
-接口 `POST /api/conversations/bulk-assign`，body `{ strategy: "round_robin" | "least_active" }`，返回 `{ strategy, candidates, assigned: [{conversationId, agentId, agentName}], skipped: [id] }`。权限和单条派单一致：组长只派本组、超管只兜底 `group_id IS NULL` 的会话、`viewer` 拒绝。会话按 `last_message_at` 从旧到新派，先派等得久的。
+接口 `POST /api/conversations/bulk-assign`，body `{ strategy: "round_robin" | "least_active" }`，返回 `{ strategy, candidates, assigned: [{conversationId, agentId, agentName}], skipped: [id] }`。权限和单条派单一致：组长只派本组、超管跨组兜底（不限 `group_id`）、`viewer` 拒绝。会话按 `last_message_at` 从旧到新派，先派等得久的。
 
 复用 `src/assignment.js`：`autoAssignConversation(db, id, config, options)` 新增 `options.ignoreEnabled`（手动派单不看「自动派单」开关）和 `options.strategy`（覆盖存库策略）、`options.strictGroup`（无分组会话只派给无分组客服，和 PATCH 单条派单的组规则对齐）；新增 `assignMany()` 只处理 `status='open' AND assignee_id IS NULL`，已派单和已关闭的一律跳过并计入 `skipped`。
 注意 `autoAssignConversation` 内部只按 `assignee_id IS NULL` 更新，不校验状态，所以「不能派已关闭会话」这条约束放在 `assignMany` 的前置检查里，别只依赖它。
@@ -763,3 +763,12 @@ curl -r 0-1048575 -o /dev/null -w '%{http_code}\n' https://ailis.cc.cd/downloads
 - 收起时用 `#sidebarFilterChip`（「正在筛选：未读 · 3 条」）提示当前筛选条件，否则列表少了东西看不出原因；`#sidebarFiltersDot` 是「筛选」按钮上的小圆点。
 - `#bulkSelectFooter` 故意留在面板外：勾选模式下要一直看得见。`#conversationList`、`#listEmpty` 也在外面。
 - CSS 关键点：`.sidebar-filters` 必须 `flex: 0 0 auto` + `max-height: 62vh; overflow-y: auto`。写成 `flex: 0 1 auto` 会被压扁，搜索框和底部按钮被裁掉；不给 `overflow` 则展开时内容盖到列表上。
+
+## 派单口径：在线优先，超管也排班（2026-12-18）
+
+- 候选池 = 本组启用中的客服 + 组长（`admin`）+ **超管**。超管没有 `group_id`，分组会话里也把他算进来：`AND (u.group_id = ? OR u.role = 'super_admin')`。
+- 超管只在**确认在线**时才进候选：`if (agent.role === "super_admin" && !(online && online.has(agent.id))) return false;`。拿不到在线名单（`onlineAgentIds()` 返回 null）时超管不参与，否则客户的会话会堆在一个不常接待的账号上。测试 `超管在线也排班` / `拿不到在线名单时不把客户塞给超管` 钉住这条。
+- 在线判定 = `/api/events` 的 SSE 长连接（`broadcaster.onlineUserIds()`），`/api/users` 会带 `online` 字段给前端。
+- 两个以上在线时按策略轮流：`round_robin` 用 settings 里的 `auto_assign_cursor_group_<id>` 游标；`least_active` 按当前接待量排队，量相等时也会交替。实测超管 + 组长同时在线，6 个会话 → 管理员 3 个、华东 3 个。
+- 手动派单同步放开：`PATCH /api/conversations/:id` 的 `assigneeId` 允许 `super_admin`，且超管不受「只能分配给本组客服」限制（客服自己仍然只能接本组）。`public/app.js` 的客服下拉、`派给最闲的` 也把超管列进候选，且优先挑在线的。
+- 前端 `派给最闲的` 只在在线的人里挑；没人在线才回落到全部候选。

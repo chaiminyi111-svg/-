@@ -152,11 +152,14 @@ function autoAssignConversation(db, conversationId, config = {}, options = {}) {
   const strategy = normalizeStrategy(options.strategy, settings.strategy);
   const order = strategy === "round_robin" ? "u.id ASC" : "active ASC, u.id ASC";
   // strictGroup：没有分组归属的会话只派给同样没有分组的客服，和单条派单的规则保持一致
-  const groupFilter = groupId ? "AND u.group_id = ?" : options.strictGroup ? "AND u.group_id IS NULL" : "";
+  // 分组会话也把超管算进候选：超管没有分组，但人在线就得跟组里的人一起轮
+  const groupFilter = groupId
+    ? "AND (u.group_id = ? OR u.role = 'super_admin')"
+    : options.strictGroup ? "AND u.group_id IS NULL" : "";
   const exclude = new Set((options.excludeAgentIds || []).map(Number).filter(Boolean));
   const online = options.onlineIds ? new Set([...options.onlineIds].map(Number)) : null;
   const loadCandidates = roles => db.prepare(
-    `SELECT u.id, u.display_name,
+    `SELECT u.id, u.display_name, u.role,
             (SELECT COUNT(*) FROM conversations c
              WHERE c.assignee_id = u.id AND c.status != 'closed') AS active,
             (SELECT COALESCE(SUM(c.unread_count), 0) FROM conversations c
@@ -171,12 +174,15 @@ function autoAssignConversation(db, conversationId, config = {}, options = {}) {
     score: Number(agent.active) * 2 + Number(agent.backlog)
   })).filter(agent => {
     if (exclude.has(agent.id)) return false;
+    // 超管是兜底角色：只有确认在线才排进候选，否则客户会压在一个不常接待的账号上
+    if (agent.role === "super_admin" && !(online && online.has(agent.id))) return false;
     if (settings.onlineOnly && online && !online.has(agent.id)) return false;
     return !settings.maxActive || agent.active < settings.maxActive;
   });
 
-  // 接单的人就是本组启用中的客服和组长（管理员）：小团队里组长自己接待，不另建客服账号
-  const candidates = loadCandidates("'agent', 'admin'");
+  // 接单的人就是本组启用中的客服、组长（管理员）和超管：
+  // 小团队里组长自己接待，不另建客服账号；超管也排班，谁在线谁接
+  const candidates = loadCandidates("'agent', 'admin', 'super_admin'");
 
   // least_backlog：会话数算两份、未读算一份，谁手上「事最多」谁排后面。
   // 在 JS 里排序：ORDER BY 里写表达式时 SQLite 会优先解析成 users.active 列而不是别名
