@@ -932,7 +932,7 @@ function getConversationMessagesForExport(db, conversationId) {
 // 批量物理删除会话。两种模式二选一：按 id 列表（勾选），或按 created_at 早于某天（一键清理昨日之前）。
 // groupId 非空时限定只看该分组（组长只删本组）；为 null 表示超管删全站。
 // 消息表对 conversations 是 ON DELETE CASCADE，删会话即级联清空消息。
-function deleteConversationsBulk(db, { groupId, ids, beforeDate }) {
+function deleteConversationsBulk(db, { groupId, ids, beforeDate, all } = {}) {
   const conditions = [];
   const params = [];
 
@@ -949,7 +949,8 @@ function deleteConversationsBulk(db, { groupId, ids, beforeDate }) {
     // created_at 早于当天 0 点的会话都算"这一批之前"
     conditions.push("c.created_at < ?");
     params.push(`${String(beforeDate).slice(0, 10)}T00:00:00`);
-  } else {
+  } else if (!all) {
+    // all 是超管点「删除全部会话」才传的；没给条件就不动数据
     return { deleted: [] };
   }
 

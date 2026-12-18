@@ -540,6 +540,8 @@ function applyRoleScope() {
   const superAdmin = isSuperAdminUser();
   const cleanOldBtn = $("#cleanOldBtn");
   if (cleanOldBtn) cleanOldBtn.hidden = !superAdmin;
+  const wipeAllBtn = $("#wipeAllBtn");
+  if (wipeAllBtn) wipeAllBtn.hidden = !superAdmin;
   const bulkDeleteBtn = $("#bulkSelectDelete");
   if (bulkDeleteBtn) bulkDeleteBtn.hidden = !superAdmin;
   if (!isAdmin && state.filters.scope !== "mine") state.filters.scope = "mine";
@@ -3089,6 +3091,22 @@ function cleanOldConversations() {
   );
   if (!confirmed) return;
   bulkDelete({ beforeDate });
+}
+
+function wipeAllConversations() {
+  if (!isSuperAdminUser()) {
+    showToast("只有超级管理员可以删除会话", "error");
+    return;
+  }
+  const total = state.conversations.length;
+  const confirmed = window.confirm(
+    `删除工作台里的全部会话吗？${total ? `（当前列表 ${total} 个）` : ""}\n\n` +
+    "所有客户会话、聊天记录、内部备注都会从工作台消失。\n" +
+    "客户手机上的聊天记录不受影响，但工作台里删了就找不回来。"
+  );
+  if (!confirmed) return;
+  if (!window.confirm("最后确认一次：真的删除全部会话？删完客户列表是空的。")) return;
+  bulkDelete({ all: true });
 }
 
 function deleteBulkSelected() {
@@ -10329,6 +10347,7 @@ function bindEvents() {
   syncDayGroupButton();
   $("#toggleSelectBtn").addEventListener("click", toggleBulkSelect);
   $("#cleanOldBtn").addEventListener("click", cleanOldConversations);
+  $("#wipeAllBtn").addEventListener("click", wipeAllConversations);
   $("#bulkSelectCancel").addEventListener("click", exitBulkSelect);
   $("#bulkSelectDelete").addEventListener("click", deleteBulkSelected);
   $("#customerClose").addEventListener("click", () => { $("#customerPanel").hidden = true; });

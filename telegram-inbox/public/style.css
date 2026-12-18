@@ -309,6 +309,18 @@ textarea {
   color: #5a6f84;
 }
 
+/* 删全部会话这种不可逆操作：按钮自己红着，别跟刷新挨得一样 */
+.icon-button.danger {
+  color: var(--red, #c0392b);
+  border-color: var(--ui-danger-line, var(--ui-button-border, #f3d0d0));
+}
+
+.icon-button.danger:hover {
+  color: #fff;
+  background: var(--red, #c0392b);
+  border-color: var(--red, #c0392b);
+}
+
 .form-error {
   color: var(--red);
   background: #fff2f2;
