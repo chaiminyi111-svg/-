@@ -390,6 +390,9 @@
 
           <form id="composer" class="composer">
             <div id="slashPicker" class="slash-picker" hidden></div>
+            <button id="cannedBtn" class="composer-side" type="button" title="快捷回复：点开挑一条常用话术，也可以在输入框里直接打 /">
+              <span class="composer-side-icon" aria-hidden="true">⚡</span><span class="composer-side-text">快捷回复</span>
+            </button>
             <textarea id="messageInput" rows="1" maxlength="4096" placeholder="输入回复，Enter 发送，Shift + Enter 换行；输入 / 调出快捷回复" autocomplete="off"></textarea>
             <div class="composer-actions">
               <label id="replyLanguageWrap" class="reply-language" hidden>
@@ -399,7 +402,6 @@
               <button id="attachBtn" class="ghost" type="button">附件</button>
               <button id="aiDraftBtn" class="ghost" type="button" title="让 AI 按这段对话写一条回复，写完可以改">✨ AI 草稿</button>
               <button id="assetsBtn" class="ghost" type="button" title="常用报价单、产品图，一键发送">素材</button>
-              <button id="cannedBtn" class="ghost" type="button">快捷回复</button>
               <span id="charCount">0 / 4096</span>
               <button id="sendBtn" class="primary" type="submit">发送</button>
             </div>

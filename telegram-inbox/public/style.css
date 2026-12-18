@@ -3805,6 +3805,37 @@ input:focus, select:focus, textarea:focus {
   color: var(--ui-accent-ink);
   box-shadow: 0 0 22px var(--ui-accent-soft);
 }
+
+/* 输入框左侧的快捷回复入口 */
+.composer-side {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--ui-button-border);
+  border-radius: 12px;
+  background: var(--ui-button-bg);
+  color: var(--ui-button-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.composer-side:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
+.composer-side-icon { font-size: 14px; line-height: 1; }
+
+@media (max-width: 560px) {
+  .composer-side { padding: 0 10px; }
+  .composer-side-text { display: none; }
+}
 .reply-language { color: var(--ui-chat-text); }
 .reply-language select {
   background: var(--ui-input);
