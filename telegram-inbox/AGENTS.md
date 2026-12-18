@@ -808,6 +808,17 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 跑完不用重启服务，接口每次请求都直接查库；前端要刷新页面才看到。
 - `/deploy`（bridge）原来只同步 `src`、`public`、`server.js`、`package.json`，**`scripts/` 不在里面**，改脚本不会自动上生产——2026-12-18 已经补上（`ops/telegram-bridge/bridge.js` 的 syncs 和备份列表都加了 `scripts`），改 bridge 后要手动 sftp + `systemctl restart telegram-bridge`。
 
+## AI 自动回复：默认关，且有三道闸（2026-12-18）
+
+老板明确要求不开启 AI 自动回复。线上 `ai_enabled=0`、所有用户 `ai_enabled=0`，需要时由管理员在「管理 → AI」手动开。
+
+就算有人开了，也有三道闸挡着群发：
+1. **只回新鲜消息**：`AI_FRESH_MINUTES`（默认 10 分钟）之前的一律不回，`meta.history` 的更不回。
+2. **重启不补发**：`resumeQueued()` 只恢复 10 分钟内的队列，更早的标 `skipped`。
+3. **熔断**：`AI_AUTOREPLY_BURST_MAX`（默认 20 条）/ `AI_AUTOREPLY_BURST_WINDOW_MINUTES`（默认 10 分钟）内自动回复超量就停手，日志写「暂停自动回复」。
+
+注意：`ai_enabled` 是服务启动时读进内存的（`let enabled = ...`），**改数据库要重启才生效**；走「管理 → AI」页面保存则会即时生效。手动「AI 草稿」不受总开关影响，只有 `configured()` 要求配好接口。
+
 ## 消息突然涌进来（历史回放）怎么防（2026-12-18 事故）
 
 现象：某个时间点突然冒出一堆会话，里面的消息时间戳是几小时前甚至昨天的；紧接着 AI 自动回复挨个给这些老客户发了消息。
