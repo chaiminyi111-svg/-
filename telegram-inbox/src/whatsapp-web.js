@@ -463,12 +463,17 @@ function createWhatsAppWebService({
     const messages = Array.isArray(event?.messages) ? event.messages : [];
     // append = 重连后 WhatsApp 把离线消息和历史一次性补推过来，notify 才是实时新消息
     const live = event?.type !== "append";
+    let backfilled = 0;
     for (const message of messages) {
       try {
-        await ingestMessage(message, { live });
+        const result = await ingestMessage(message, { live });
+        if (result?.historical && result.changed) backfilled += 1;
       } catch (error) {
         logger?.warn("WhatsApp 个人号处理消息失败", error?.message || String(error));
       }
+    }
+    if (backfilled > 0) {
+      emit({ type: "waweb.backfill", count: backfilled, accountId, label: scopeLabel });
     }
   }
 
@@ -797,7 +802,7 @@ function createWhatsAppWebService({
           CHANNEL,
           accountId,
           title,
-          historical ? "closed" : "open",
+          "open",
           null,
           null,
           createdAt,
@@ -857,11 +862,16 @@ function createWhatsAppWebService({
       const changed = Number(insert.changes) > 0;
       const newest = !conversation.last_message_at || String(createdAt) >= String(conversation.last_message_at);
       if (changed && historical) {
-        // 补录：只把记录按真实时间摆好，不顶到列表顶部、不加未读、不重开已关闭的会话
+        // 补录：按真实时间摆好，不顶到列表顶部；但未读照加 —— 客户是漏在这儿等回复的，必须让客服看见
         if (newest) {
           db.prepare(
             `UPDATE conversations
-             SET last_message_at = ?, last_message_preview = ?, last_message_direction = 'in', updated_at = ?
+             SET last_message_at = ?,
+                 last_message_preview = ?,
+                 last_message_direction = 'in',
+                 unread_count = unread_count + 1,
+                 status = CASE WHEN status = 'closed' THEN 'open' ELSE status END,
+                 updated_at = ?
              WHERE id = ?`
           ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
         }
@@ -887,12 +897,6 @@ function createWhatsAppWebService({
 
     if (!result.changed) return { ...result, duplicate: true };
 
-    // 历史补录不广播、不喂给 AI：不然客服端会突然响一片，AI 还会挨个去回老客户
-    if (result.historical) {
-      logger?.info(`WhatsApp 个人号补录历史消息：${jid}（${createdAt}）`);
-      return { ...result, conversation: null, message: null };
-    }
-
     const conversationRow = getConversationById(db, result.conversationId);
     const messageRow = db.prepare(
       `SELECT * FROM messages
@@ -904,7 +908,14 @@ function createWhatsAppWebService({
       message: toPublicMessage(messageRow)
     };
 
-    if (result.created && !result.historical) {
+    // 历史补录：不响铃、不喂 AI，但照样推给前端并计未读，否则客户的消息会悄悄躺着没人管
+    if (result.historical) {
+      logger?.info(`WhatsApp 个人号补录历史消息：${jid}（${createdAt}）`);
+      emit(payload);
+      return { ...result, conversation: payload.conversation, message: payload.message };
+    }
+
+    if (result.created) {
       emit({ type: "conversation.created", conversation: payload.conversation });
     }
     emit(payload);
