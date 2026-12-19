@@ -110,7 +110,7 @@ function attachUser(db) {
     const tokenHash = sha256(token);
     const row = db.prepare(
       `SELECT s.token_hash, s.expires_at,
-              u.id, u.username, u.display_name, u.role, u.active, u.group_id,
+              u.id, u.username, u.display_name, u.role, u.active, u.accepting, u.group_id,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id

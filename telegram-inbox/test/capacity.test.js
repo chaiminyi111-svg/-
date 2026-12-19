@@ -212,3 +212,87 @@ test("接待上限设为 0 表示不限制，派单和自动分配都不再拦�
   });
   assert.equal(blocked.response.status, 409, "改回 1 之后立刻恢复拦截");
 });
+
+test("暂停接待的客服不会被自动派单", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  const paused = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "paused1", displayName: "请假客服", password: "paused-pass-1", role: "agent" }
+  });
+  assert.equal(paused.response.status, 201, JSON.stringify(paused.data));
+  const pausedId = paused.data.user.id;
+  const standby = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "standby1", displayName: "值班客服", password: "standby-pass-1", role: "agent" }
+  });
+  const standbyId = standby.data.user.id;
+
+  const off = await request(ctx.base, `/api/users/${pausedId}`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    body: { accepting: false }
+  });
+  assert.equal(off.response.status, 200, JSON.stringify(off.data));
+  assert.equal(off.data.user.accepting, false, "接口要回传暂停状态，前端按钮才能翻转");
+
+  const users = await request(ctx.base, "/api/users?includeInactive=1", { cookie: adminCookie });
+  assert.equal(users.data.users.find(user => user.id === pausedId).accepting, false, "列表里要能看到");
+
+  saveSettings(ctx.db, { enabled: true, strategy: "least_active", maxActive: 5 });
+  const now = new Date().toISOString();
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, created_at, updated_at)
+     VALUES ('tg:paused-1', 'telegram', '新客户', 'open', ?, ?)`
+  ).run(now, now).lastInsertRowid);
+
+  // least_active 本来会挑 id 更小的「请假客服」，暂停后必须跳过
+  const assigned = autoAssignConversation(ctx.db, conversationId, ctx.cfg);
+  assert.equal(assigned?.id, standbyId, "客户要派给还在接待的人");
+
+  const back = await request(ctx.base, `/api/users/${pausedId}`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    body: { accepting: true }
+  });
+  assert.equal(back.data.user.accepting, true, "恢复接待后状态要回来");
+
+  const nextId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, created_at, updated_at)
+     VALUES ('tg:paused-2', 'telegram', '又来一个', 'open', ?, ?)`
+  ).run(now, now).lastInsertRowid);
+  const resumed = autoAssignConversation(ctx.db, nextId, ctx.cfg);
+  assert.equal(resumed?.id, pausedId, "恢复后重新进候选");
+});
+
+test("暂停接待不动手上已有的会话", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "busy1", displayName: "在聊客服", password: "busy-pass-123", role: "agent" }
+  });
+  const agentId = created.data.user.id;
+  const now = new Date().toISOString();
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, assignee_id, created_at, updated_at)
+     VALUES ('tg:busy-1', 'telegram', '在聊的客户', 'open', ?, ?, ?)`
+  ).run(agentId, now, now).lastInsertRowid);
+
+  await request(ctx.base, `/api/users/${agentId}`, {
+    method: "PATCH",
+    cookie: adminCookie,
+    body: { accepting: false }
+  });
+
+  const row = ctx.db.prepare("SELECT assignee_id, status FROM conversations WHERE id = ?").get(conversationId);
+  assert.equal(row.assignee_id, agentId, "已经接的会话不能因为暂停就被抽走");
+  assert.equal(row.status, "open");
+});

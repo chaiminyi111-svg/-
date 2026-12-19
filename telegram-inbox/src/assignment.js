@@ -165,7 +165,7 @@ function autoAssignConversation(db, conversationId, config = {}, options = {}) {
             (SELECT COALESCE(SUM(c.unread_count), 0) FROM conversations c
              WHERE c.assignee_id = u.id AND c.status != 'closed') AS backlog
      FROM users u
-     WHERE u.active = 1 AND u.role IN (${roles}) ${groupFilter}
+     WHERE u.active = 1 AND u.accepting = 1 AND u.role IN (${roles}) ${groupFilter}
      ORDER BY ${order}`
   ).all(...(groupId ? [groupId] : [])).map(agent => ({
     ...agent,
