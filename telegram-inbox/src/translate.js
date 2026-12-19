@@ -530,7 +530,14 @@ function createTranslateService({ db, config = {}, logger } = {}) {
 
     let target = requested;
     if (target === "auto") {
-      target = normalizeLanguage(conversation.detected_language || conversation.detectedLanguage || "");
+      // 客服手动指定的语言优先，其次才是第一句自动识别的结果
+      target = normalizeLanguage(
+        conversation.reply_language ||
+        conversation.replyLanguage ||
+        conversation.detected_language ||
+        conversation.detectedLanguage ||
+        ""
+      );
       if (!target || target === "auto") {
         return { text, language: null, meta: { translationSkipped: "no_customer_language" } };
       }

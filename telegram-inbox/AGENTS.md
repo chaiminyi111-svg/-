@@ -926,3 +926,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 界面：团队弹窗每行多一个「暂停接待 / 恢复接待」按钮，暂停时行里挂琥珀色徽标「暂不接待 · 手上 N」；顶部汇总把暂停的人从「可接待」里剔除，另起一段「暂不接待 N 人」。
 - 自助开关：`POST /api/me/accepting {accepting: bool}` 改自己的状态（`requireAuth`，统计员 403），顶栏 `#acceptingBtn` 调它。暂停时按钮点亮成琥珀色「恢复接待」，免得人忘了自己还停着。`applyMe()` 里同步刷新按钮，角色不是 agent/admin/super_admin 就不显示。
 - 测试：`test/capacity.test.js` 六条用例——暂停后自动派单跳过、恢复后回到候选、暂停不动手上会话、自助暂停落库并生效、统计员 403、操作日志记 `user.accepting.pause/resume`。
+
+## 客户语言只认第一句（2026-12-19）
+
+问题：客户第一句是西语，后面回个「OK」，检测器判成英语，`conversations.detected_language` 被覆盖，之后整段回复都变英语。
+
+- 新模块 `src/language.js`：
+  - `isWeakLanguageSignal(text)` 判「这句话能不能代表母语」——去掉链接/提及/数字/表情/标点后，没字母、字母数 < 3、或者每个词都是通用词（ok/yes/thanks/hi/please…）都算弱信号，不拿来定语言。
+  - `recordConversationLanguage(db, id, 检测结果, 原文)`：只在会话还没有 `detected_language` 时写入，写过就再不自动改。五个渠道（`telegram.js` / `telegram-user.js` / `whatsapp.js` / `whatsapp-web.js` / `facebook.js`）的入库逻辑统一走它，别再直接 `UPDATE ... SET detected_language`。
+- 客服手动改：`PATCH /api/conversations/:id {replyLanguage}`，写新列 `conversations.reply_language`（自动识别的那列留着不动，方便「跟随客户」时回退）；传空字符串 = 清除。出站 `translate.prepareOutbound` 的顺序是 `reply_language → detected_language`。
+- 前端：composer 里的「回复语言」下拉不再只存浏览器内存（原来 `state.replyLanguages` 是本地 map，换台电脑就丢），改成改一次就 PATCH 到会话，别的客服和 AI 都跟着用。文案提示「已把这位客户的语言设为 X，之后默认用它回复」。
+- 已知边界：自动识别不会中途改语言，客户真换语言要客服手动选；老会话里已经被带偏的 `detected_language` 不会自动纠正，客服手动选一次即可。
+- 测试：`test/language-lock.test.js` 五条——通用词判定、第一句定调后 OK 不改、首句是 OK 不定调、手动改语言落库与清除、出站手动优先。

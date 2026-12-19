@@ -4,6 +4,7 @@ const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
+const { recordConversationLanguage } = require("./language");
 const {
   displayNameFromTelegram,
   messagePreview,
@@ -501,11 +502,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       }
 
       if (changed) {
-        if (translation?.language) {
-          db.prepare(
-            "UPDATE conversations SET detected_language = ? WHERE id = ?"
-          ).run(translation.language, conversation.id);
-        }
+        recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         if (isEdited) {
           db.prepare(
             `UPDATE conversations

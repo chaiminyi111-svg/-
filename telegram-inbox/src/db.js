@@ -241,6 +241,8 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "tags_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "conversations", "assigned_at", "TEXT");
   ensureColumn(db, "conversations", "detected_language", "TEXT");
+  // 客服手动指定的回复语言，优先级高于自动识别的 detected_language
+  ensureColumn(db, "conversations", "reply_language", "TEXT");
   ensureColumn(db, "groups", "default_reply_language", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");

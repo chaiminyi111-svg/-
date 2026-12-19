@@ -4,6 +4,7 @@ const path = require("node:path");
 const { withTransaction } = require("./db");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
+const { recordConversationLanguage } = require("./language");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
 const { normalizeStorageState } = require("./session-state");
 const { availableMemoryMb } = require("./system");
@@ -1901,10 +1902,7 @@ async function ingestMessage(conversation, message) {
 
       const changed = Number(insert.changes) > 0;
       if (changed) {
-        if (translation?.language) {
-          db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?")
-            .run(translation.language, row.id);
-        }
+        recordConversationLanguage(db, row.id, translation?.language, body);
         db.prepare(
           `UPDATE conversations
            SET last_message_at = ?,

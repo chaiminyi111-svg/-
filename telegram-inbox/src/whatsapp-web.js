@@ -6,6 +6,7 @@ const { withTransaction } = require("./db");
 const proxySupport = require("./proxy");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
+const { recordConversationLanguage } = require("./language");
 const {
   messagePreview,
   nowIso,
@@ -876,10 +877,7 @@ function createWhatsAppWebService({
           ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
         }
       } else if (changed) {
-        if (translation?.language) {
-          db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?")
-            .run(translation.language, conversation.id);
-        }
+        recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         db.prepare(
           `UPDATE conversations
            SET last_message_at = ?,
