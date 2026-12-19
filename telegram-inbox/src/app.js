@@ -840,6 +840,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
+  // 自己开关「暂时不接待」：客服去吃饭不用等管理员来点
+  app.post("/api/me/accepting", requireAuth, (req, res) => {
+    if (!["agent", "admin", "super_admin"].includes(req.user.role)) {
+      return jsonError(res, 403, "统计员不接客户，不用设置接待状态");
+    }
+    const accepting = [true, 1, "1", "true"].includes(req.body?.accepting);
+    db.prepare("UPDATE users SET accepting = ?, updated_at = ? WHERE id = ?")
+      .run(accepting ? 1 : 0, nowIso(), req.user.id);
+    audit(db, req.user.id, accepting ? "user.accepting.resume" : "user.accepting.pause", "user", req.user.id, "{}");
+    res.json({ user: toPublicUser(getUserById(req.user.id)) });
+  });
+
   app.get("/api/translate/config", requireAuth, (req, res) => {
     res.json({ translate: translate?.status?.() || {
       configured: false,

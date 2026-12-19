@@ -296,3 +296,82 @@ test("暂停接待不动手上已有的会话", async t => {
   assert.equal(row.assignee_id, agentId, "已经接的会话不能因为暂停就被抽走");
   assert.equal(row.status, "open");
 });
+
+test("客服可以自己暂停接待，不用管理员动手", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "selftoggle", displayName: "自助客服", password: "selftoggle-pass-1", role: "agent" }
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  const agentId = created.data.user.id;
+  const agentCookie = await login(ctx.base, "selftoggle", "selftoggle-pass-1");
+
+  const off = await request(ctx.base, "/api/me/accepting", {
+    method: "POST",
+    cookie: agentCookie,
+    body: { accepting: false }
+  });
+  assert.equal(off.response.status, 200, JSON.stringify(off.data));
+  assert.equal(off.data.user.accepting, false);
+  assert.equal(
+    ctx.db.prepare("SELECT accepting FROM users WHERE id = ?").get(agentId).accepting,
+    0,
+    "自己点暂停要落库"
+  );
+
+  saveSettings(ctx.db, { enabled: true, strategy: "least_active", maxActive: 5 });
+  const now = new Date().toISOString();
+  const conversationId = Number(ctx.db.prepare(
+    `INSERT INTO conversations (telegram_chat_id, channel, title, status, created_at, updated_at)
+     VALUES ('tg:self-1', 'telegram', '新客户', 'open', ?, ?)`
+  ).run(now, now).lastInsertRowid);
+  assert.equal(autoAssignConversation(ctx.db, conversationId, ctx.cfg), null, "暂停期间不派单");
+
+  const on = await request(ctx.base, "/api/me/accepting", {
+    method: "POST",
+    cookie: agentCookie,
+    body: { accepting: true }
+  });
+  assert.equal(on.data.user.accepting, true);
+  const resumed = autoAssignConversation(ctx.db, conversationId, ctx.cfg);
+  assert.equal(resumed?.id, agentId, "恢复后能接到客户");
+});
+
+test("统计员不能设置自己的接待状态", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  const created = await request(ctx.base, "/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "viewer1", displayName: "统计员甲", password: "viewer-pass-123", role: "viewer" }
+  });
+  assert.equal(created.response.status, 201, JSON.stringify(created.data));
+  const viewerCookie = await login(ctx.base, "viewer1", "viewer-pass-123");
+
+  const res = await request(ctx.base, "/api/me/accepting", {
+    method: "POST",
+    cookie: viewerCookie,
+    body: { accepting: false }
+  });
+  assert.equal(res.response.status, 403);
+});
+
+test("暂停接待会记进操作日志", async t => {
+  const ctx = await start();
+  t.after(() => ctx.close());
+
+  const adminCookie = await login(ctx.base, "root", "root-pass-123");
+  await request(ctx.base, "/api/me/accepting", { method: "POST", cookie: adminCookie, body: { accepting: false } });
+  await request(ctx.base, "/api/me/accepting", { method: "POST", cookie: adminCookie, body: { accepting: true } });
+  const actions = ctx.db.prepare(
+    "SELECT action FROM audit_logs ORDER BY id DESC LIMIT 2"
+  ).all().map(row => row.action);
+  assert.deepEqual(actions, ["user.accepting.resume", "user.accepting.pause"]);
+});

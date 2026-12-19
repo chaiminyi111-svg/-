@@ -5730,6 +5730,15 @@ body.image-viewer-open { overflow: hidden; }
   color: #b26a00 !important;
 }
 
+/* 顶栏「暂停接待」：暂停时点亮成琥珀色，免得人忘了自己还停着 */
+.accepting-toggle.paused {
+  background: #fff3e0;
+  border-color: #f0c48a;
+  color: #b26a00;
+}
+
+.accepting-toggle.paused:hover { background: #ffe8cc; }
+
 @media (max-width: 820px) {
   .team-layout {
     grid-template-columns: minmax(0, 1fr);
