@@ -829,7 +829,8 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 
 现在的口径：
 - `whatsapp-web.js` 按**时间戳**判新旧（比 `type` 可靠）：超过 `WAWEB_HISTORY_GRACE_MINUTES`（默认 30 分钟）算补录，超过 `WAWEB_HISTORY_MAX_AGE_HOURS`（默认 48 小时）直接丢弃。
-- 补录消息：照常入库（`meta.history=true`）但**不加未读、不重开已关闭会话、不顶到列表顶部、不派单、不广播、不喂 AI**；会话不存在时建成 `closed`，不占客服接待名额。
+- 补录消息：照常入库（`meta.history=true`）、**计未读、推到前端、会话建成 `open`**，但**不响铃、不自动派单、不喂 AI、不把 `last_message_at` 顶到当前时间**（列表按真实时间排，不会突然挤到最上面）。一批补录完会推一个 `waweb.backfill` 事件，前端弹提示「补推了 N 条之前漏收的消息」。
+  为什么计未读：WhatsApp 有时会把几小时前的客户消息延迟到重连时才吐出来（手机离线/同步延迟），这些是**真客户在等回复**，悄悄吞掉就会漏单（2026-12-19 就漏过两条：08:34、10:28 的消息 13:13 才到，无任何红点）。
 - `ai.js` 兜底：`handleInbound` 只接 10 分钟内（`AI_FRESH_MINUTES`）且没打 `history` 标记的消息；`resumeQueued()` 只恢复 10 分钟内的，更早的直接标 `skipped`。
 - 前端 `alertIncomingMessage` 见到 `meta.history` 不响铃不弹窗。
 

@@ -3562,6 +3562,13 @@ function handleRealtime(event) {
     return;
   }
 
+  // WhatsApp 重连后补推的消息：不响铃，但要告诉客服"这几条是之前漏收的"
+  if (event.type === "waweb.backfill") {
+    const who = event.label || "WhatsApp 个人号";
+    showToast(`${who}补推了 ${event.count} 条之前漏收的消息，已标未读`);
+    return;
+  }
+
   if (event.type === "message.created" || event.type === "message.updated") {
     if (event.type === "message.created" && event.message?.direction === "in") {
       alertIncomingMessage(event);

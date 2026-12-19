@@ -182,7 +182,7 @@ test("只要了配对码还没输的 session 不算登录，别拿它去连", as
   }
 });
 
-test("重连补推的老消息只补记录：不加未读、不派单、不喂 AI、不广播", async () => {
+test("重连补推的老消息：照样计未读、推到前端，但不响铃、不派单、不喂 AI", async () => {
   const ctx = createTestContext();
   try {
     const twoHoursAgo = Math.floor(Date.now() / 1000) - 2 * 3600;
@@ -195,16 +195,19 @@ test("重连补推的老消息只补记录：不加未读、不派单、不喂 A
 
     assert.equal(result.historical, true);
     assert.equal(ctx.inbound.length, 0, "历史消息不能触发 AI 自动回复");
-    assert.equal(ctx.events.some(event => event.type === "message.created"), false, "不广播，免得客服端一片响");
-    assert.equal(ctx.events.some(event => event.type === "conversation.created"), false);
+
+    // 推给前端但不响铃：前端看到 meta.history 会跳过提示音
+    const created = ctx.events.filter(event => event.type === "message.created");
+    assert.equal(created.length, 1, "要推到前端，否则客服根本看不到漏掉的消息");
+    assert.equal(created[0].message.meta.history, true);
 
     const conversation = ctx.db.prepare(
       "SELECT * FROM conversations WHERE telegram_chat_id = ?"
     ).get("waweb:8613800000123@s.whatsapp.net");
-    assert.ok(conversation, "记录还是要留的");
-    assert.equal(conversation.unread_count, 0);
-    assert.equal(conversation.status, "closed", "历史会话直接归到已结束，别占待处理队列");
-    assert.equal(conversation.assignee_id, null, "老客户不占客服的接待名额");
+    assert.ok(conversation, "记录要留");
+    assert.equal(conversation.unread_count, 1, "漏掉的消息必须计未读，客服才会看到红点");
+    assert.equal(conversation.status, "open", "未回的客户消息要出现在待办列表里");
+    assert.equal(conversation.assignee_id, null, "补录不自动派单，别占客服的接待名额");
 
     const stored = ctx.db.prepare(
       "SELECT * FROM messages WHERE conversation_id = ? AND direction = 'in'"
@@ -217,7 +220,34 @@ test("重连补推的老消息只补记录：不加未读、不派单、不喂 A
   }
 });
 
-test("历史补录不会把会话顶到列表顶部，也不加未读", async () => {
+test("一批补录会提示前端「补推了 N 条」", async () => {
+  const ctx = createTestContext();
+  try {
+    await ctx.service.beginLogin();
+    ctx.fake.handlers.get("connection.update")({ connection: "open" });
+    await flush();
+    const upsert = ctx.fake.handlers.get("messages.upsert");
+    assert.equal(typeof upsert, "function");
+    const old = Math.floor(Date.now() / 1000) - 3 * 3600;
+    await upsert({
+      type: "append",
+      messages: ["A", "B"].map((id, index) => ({
+        key: { remoteJid: `8613800000${index}10@s.whatsapp.net`, fromMe: false, id: "BACK-" + id },
+        pushName: "老客户" + id,
+        message: { conversation: "之前发的" },
+        messageTimestamp: old
+      }))
+    });
+    await flush();
+    const tip = ctx.events.find(event => event.type === "waweb.backfill");
+    assert.ok(tip, "要给前端一个提示，别让人纳闷消息从哪冒出来的");
+    assert.equal(tip.count, 2);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("历史补录不会把会话顶到列表顶部", async () => {
   const ctx = createTestContext();
   try {
     const now = Math.floor(Date.now() / 1000);
@@ -243,8 +273,7 @@ test("历史补录不会把会话顶到列表顶部，也不加未读", async ()
     const after = ctx.db.prepare(
       "SELECT * FROM conversations WHERE telegram_chat_id = ?"
     ).get("waweb:8613800000456@s.whatsapp.net");
-    assert.equal(after.unread_count, 1, "老消息不加未读");
-    assert.equal(after.last_message_at, before.last_message_at, "列表位置不动");
+    assert.equal(after.last_message_at, before.last_message_at, "列表位置按真实时间，不跳到最上面");
     assert.equal(after.last_message_preview, before.last_message_preview);
     assert.equal(ctx.inbound.length, 1, "只有实时那条喂了 AI");
   } finally {
