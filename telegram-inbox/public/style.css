@@ -1664,8 +1664,8 @@ textarea {
 
 .message-row {
   display: flex;
-  gap: 8px;
-  margin: 8px 0;
+  gap: 10px;
+  margin: 10px 0;
   align-items: flex-end;
 }
 
@@ -1673,37 +1673,37 @@ textarea {
 
 .message-avatar {
   --hue: 200;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   color: hsl(var(--hue) 55% 32%);
   background: hsl(var(--hue) 78% 92%);
 }
 
 .message-stack {
-  max-width: min(72%, 620px);
+  max-width: min(76%, 700px);
   min-width: 0;
 }
 
 .message-sender {
   color: #7c8fa3;
-  font-size: 10px;
-  margin: 0 0 3px 2px;
+  font-size: 11.5px;
+  margin: 0 0 4px 2px;
 }
 
 .bubble {
-  border-radius: 13px;
-  padding: 8px 11px;
+  border-radius: 14px;
+  padding: 10px 14px;
   background: #fff;
   border: 1px solid #e2ebf3;
   box-shadow: 0 2px 6px rgba(25, 55, 82, .04);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 14.5px;
+  line-height: 1.62;
   word-break: break-word;
   white-space: pre-wrap;
 }
@@ -1716,9 +1716,9 @@ textarea {
 }
 
 .message-time {
-  margin-top: 3px;
+  margin-top: 4px;
   color: #98a8b8;
-  font-size: 9px;
+  font-size: 10.5px;
 }
 
 .message-row.out .message-time { text-align: right; }
@@ -1819,13 +1819,13 @@ textarea {
 
 .composer textarea {
   flex: 1 1 auto;
-  min-height: 42px;
-  max-height: 150px;
-  padding: 10px 12px;
+  min-height: 46px;
+  max-height: 160px;
+  padding: 11px 13px;
   border-radius: 12px;
   background: #f4f8fb;
   border-color: #e0eaf2;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .composer-actions {
