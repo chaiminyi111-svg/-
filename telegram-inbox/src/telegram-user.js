@@ -8,7 +8,7 @@ const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
 const { recordConversationLanguage } = require("./language");
 const proxySupport = require("./proxy");
-const { applyPendingOutbound, getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   messagePreview,
@@ -302,6 +302,7 @@ function createTelegramUserService({
       }
 
       if (changed) {
+        markInboundActivity(db, conversation.id, createdAt);
         recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         if (isEdited) {
           db.prepare(

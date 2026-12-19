@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const { withTransaction, getSetting, setSetting } = require("./db");
-const { applyPendingOutbound, getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
@@ -334,6 +334,7 @@ function createWhatsAppService({ db, config, logger, broadcaster, translate, hoo
       const changed = Number(insert.changes) > 0;
 
       if (changed) {
+        markInboundActivity(db, conversation.id, createdAt);
         recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         db.prepare(
           `UPDATE conversations

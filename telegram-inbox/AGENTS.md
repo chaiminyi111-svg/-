@@ -938,3 +938,14 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 前端：composer 里的「回复语言」下拉不再只存浏览器内存（原来 `state.replyLanguages` 是本地 map，换台电脑就丢），改成改一次就 PATCH 到会话，别的客服和 AI 都跟着用。文案提示「已把这位客户的语言设为 X，之后默认用它回复」。
 - 已知边界：自动识别不会中途改语言，客户真换语言要客服手动选；老会话里已经被带偏的 `detected_language` 不会自动纠正，客服手动选一次即可。
 - 测试：`test/language-lock.test.js` 五条——通用词判定、第一句定调后 OK 不改、首句是 OK 不定调、手动改语言落库与清除、出站手动优先。
+
+## 会话列表只按客户最后一条消息排序（2026-12-19）
+
+问题：客服一回复，`last_message_at` 就更新，会话立刻被顶到列表最上面，翻着别的客户就被打乱。
+
+- 新列 `conversations.last_inbound_at`：只在客户来消息时写（`store.markInboundActivity(db, id, at)`，五个渠道的入库处各调一次；WhatsApp 补录历史消息那条分支也算）。客服自己的回复不动它。
+- 列表排序键 `COALESCE(c.last_inbound_at, c.last_message_at, c.created_at)`：`src/store.js` 的 `listConversations` 和前端 `conversationSortStamp()` 用同一套，未读永远在最上面那段照旧。
+- 前端 `conversationDay()`（今日/昨日/更早分组）也用 `conversationSortStamp()`，否则会出现「排在前面却归到更早」的错位。
+- 老库迁移：`ensureColumn` 现在返回是否新增列；新增时调 `backfillLastInboundAt(db)` 用 `MAX(messages.created_at) WHERE direction='in'` 回填，只跑一次。
+- 想改回「回复也顶上去」，只需把排序键换回 `last_message_at`。
+- 测试：`test/list-order.test.js` 两条——出站不挪位置、客户新消息才顶到最上面；`test/modals.test.js` 里按日分组的断言同步改成新函数。
