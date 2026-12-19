@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { withTransaction } = require("./db");
-const { applyPendingOutbound, getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
@@ -1902,6 +1902,7 @@ async function ingestMessage(conversation, message) {
 
       const changed = Number(insert.changes) > 0;
       if (changed) {
+        markInboundActivity(db, row.id, createdAt);
         recordConversationLanguage(db, row.id, translation?.language, body);
         db.prepare(
           `UPDATE conversations

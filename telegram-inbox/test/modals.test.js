@@ -176,7 +176,8 @@ test("会话列表可以按日分组：今日 / 昨日 / 更早，且组长能�
   }
   assert.match(app, /function toggleDaySection\(/);
   assert.match(app, /localStorage\.setItem\(DAY_GROUP_KEY/, "开关要记住组长的选择");
-  assert.match(app, /conversation\.lastMessageAt \|\| conversation\.updatedAt/, "按最后活跃时间分天");
+  assert.match(app, /function conversationDay\(conversation\) \{\n  const stamp = conversationSortStamp\(conversation\);/, "分天也按会话排序时间戳");
+  assert.match(app, /return conversation\.lastInboundAt\n    \|\| conversation\.lastMessageAt/, "客户最后一条消息优先，客服回复不挪位置");
 });
 
 test("超管可以聊天，会话按管理员折叠，组长照旧只能回自己的", () => {

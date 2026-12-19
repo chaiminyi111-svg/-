@@ -1620,8 +1620,16 @@ function localDayKey(value) {
 }
 
 // 按「最后活跃时间」分天：昨天聊过、今天又来的会话算今天的
+// 会话在列表里的位置只看客户最后一条消息：客服回复不会把会话顶到最上面
+function conversationSortStamp(conversation) {
+  return conversation.lastInboundAt
+    || conversation.lastMessageAt
+    || conversation.updatedAt
+    || conversation.createdAt;
+}
+
 function conversationDay(conversation) {
-  const stamp = conversation.lastMessageAt || conversation.updatedAt || conversation.createdAt;
+  const stamp = conversationSortStamp(conversation);
   const key = localDayKey(stamp);
   const today = localDayKey(new Date());
   const yesterdayDate = new Date();
@@ -1814,7 +1822,7 @@ function visibleConversations() {
 // 未读永远在最上面：分成「未读」和其余两组，各自按最后消息时间倒序
 function splitUnreadFirst(items) {
   const byTime = (a, b) =>
-    Date.parse(b.lastMessageAt || b.updatedAt || 0) - Date.parse(a.lastMessageAt || a.updatedAt || 0);
+    Date.parse(conversationSortStamp(b) || 0) - Date.parse(conversationSortStamp(a) || 0);
   const unread = [];
   const rest = [];
   for (const item of items) (conversationIsUnread(item) ? unread : rest).push(item);
@@ -2088,8 +2096,8 @@ function upsertConversation(conversation) {
   else state.conversations.push(conversation);
 
   state.conversations.sort((a, b) => {
-    const left = new Date(a.lastMessageAt || a.createdAt || 0).getTime();
-    const right = new Date(b.lastMessageAt || b.createdAt || 0).getTime();
+    const left = new Date(conversationSortStamp(a) || 0).getTime();
+    const right = new Date(conversationSortStamp(b) || 0).getTime();
     return right - left;
   });
 

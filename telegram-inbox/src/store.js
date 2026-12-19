@@ -36,6 +36,12 @@ function escapeLike(value) {
   return String(value || "").replace(/[\\%_]/g, ch => "\\" + ch);
 }
 
+// 客户发来消息才记这一笔；客服自己的回复不动它，列表顺序因此不会被顶上去
+function markInboundActivity(db, conversationId, at) {
+  if (!db || !conversationId) return;
+  db.prepare("UPDATE conversations SET last_inbound_at = ? WHERE id = ?").run(at || nowIso(), conversationId);
+}
+
 function getConversationById(db, id) {
   return db.prepare(`${CONVERSATION_SELECT} WHERE c.id = ?`).get(id);
 }
@@ -129,7 +135,7 @@ function listConversations(db, options) {
   );
   const rows = db.prepare(
     `${CONVERSATION_SELECT}${whereSql}
-     ORDER BY (c.unread_count > 0) DESC, COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
+     ORDER BY (c.unread_count > 0) DESC, COALESCE(c.last_inbound_at, c.last_message_at, c.created_at) DESC, c.id DESC
      LIMIT ? OFFSET ?`
   ).all(...params, limit, offset);
 
@@ -976,6 +982,7 @@ module.exports = {
   escapeLike,
   getConversationById,
   getConversationByChatId,
+  markInboundActivity,
   listConversations,
   getConversationCounts,
   listMessages,

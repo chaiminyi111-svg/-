@@ -243,6 +243,10 @@ function openDatabase(dbPath) {
   ensureColumn(db, "conversations", "detected_language", "TEXT");
   // 客服手动指定的回复语言，优先级高于自动识别的 detected_language
   ensureColumn(db, "conversations", "reply_language", "TEXT");
+  // 最后一条客户消息的时间：会话列表只按它排，客服自己回复不会把会话顶到最上面
+  if (ensureColumn(db, "conversations", "last_inbound_at", "TEXT")) {
+    backfillLastInboundAt(db);
+  }
   ensureColumn(db, "groups", "default_reply_language", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
@@ -710,9 +714,20 @@ function migrateLegacyTelegramBot(db, config) {
 
 function ensureColumn(db, table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all();
-  if (!columns.some(item => item.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
+  if (columns.some(item => item.name === column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  return true;
+}
+
+function backfillLastInboundAt(db) {
+  db.exec(`
+    UPDATE conversations
+       SET last_inbound_at = (
+         SELECT MAX(m.created_at) FROM messages m
+          WHERE m.conversation_id = conversations.id AND m.direction = 'in'
+       )
+     WHERE last_inbound_at IS NULL
+  `);
 }
 
 function bootstrapAdmin(db, config) {
@@ -771,6 +786,7 @@ function setSetting(db, key, value) {
 
 module.exports = {
   openDatabase,
+  backfillLastInboundAt,
   migrateChannelAccounts,
   bootstrapAdmin,
   migrateAccountOwnersToAdmin,

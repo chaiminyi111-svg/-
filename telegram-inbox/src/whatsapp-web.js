@@ -4,7 +4,7 @@ const path = require("node:path");
 const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
 const proxySupport = require("./proxy");
-const { applyPendingOutbound, getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const {
@@ -865,6 +865,7 @@ function createWhatsAppWebService({
       if (changed && historical) {
         // 补录：按真实时间摆好，不顶到列表顶部；但未读照加 —— 客户是漏在这儿等回复的，必须让客服看见
         if (newest) {
+          markInboundActivity(db, conversation.id, createdAt);
           db.prepare(
             `UPDATE conversations
              SET last_message_at = ?,
@@ -877,6 +878,7 @@ function createWhatsAppWebService({
           ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
         }
       } else if (changed) {
+        markInboundActivity(db, conversation.id, createdAt);
         recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         db.prepare(
           `UPDATE conversations

@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
-const { applyPendingOutbound, getConversationById } = require("./store");
+const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const {
@@ -502,6 +502,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       }
 
       if (changed) {
+        markInboundActivity(db, conversation.id, createdAt);
         recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         if (isEdited) {
           db.prepare(
