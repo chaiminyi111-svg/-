@@ -901,3 +901,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 切会话 `selectConversation()` 会 `clearComposerMedia()`，避免把上一条的图发给别的客户；挂的图不跨刷新保存。
 - 「发图」按钮保留，给「不想改、直接发」的场景。
 - 样式用 `--ui-card` / `--ui-ink`（别用没定义的 `--ui-surface`，深色主题会白底白字）。
+
+## 内部备注面板白底白字（2026-12-19）
+
+老板反馈「内部备注会话框看不清楚字」。原因是深色主题下这几处还写着浅色背景的硬编码：
+
+- `.comments-panel` 用了 `var(--ui-soft-1, #fafbfc)`，`--ui-soft-1` 根本没定义 → 落到接近白色的兜底值，面板上却是米白色文字，对比度 1.05:1。
+- `.comment-item`、`.mention-picker` 硬写 `background: #fff`，同理变成白底白字。
+- 顺带 `.asset-item`（素材库）也是 `var(--ui-soft-1, #f7f8fa)` + `.asset-thumb { background: #fff }`，`.asset-name` 用的 `--ui-text` 也不存在。
+
+统一改成主题变量：面板 `--ui-soft`，卡片 `--ui-card`，文字 `--ui-chat-text` / `--ui-chat-muted`，边框 `--ui-line`。改完用无头浏览器量过对比度：备注正文 13.98:1（改前 1.05:1）。
+
+规矩：新增样式只用 `--ui-*` 变量，别写死 `#fff` / `#fafbfc`，也别引用不存在的变量名（CSS 不会报错，只是悄悄用兜底色）。
