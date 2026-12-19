@@ -114,6 +114,7 @@ function toPublicUser(row) {
     groupId: row.group_id || null,
     groupName: row.group_name || "",
     active: Boolean(row.active),
+    accepting: row.accepting === undefined || row.accepting === null ? true : Boolean(row.accepting),
     aiAllowed: Boolean(row.ai_allowed),
     aiEnabled: Boolean(row.ai_enabled),
     aiMode: row.ai_mode || "auto",

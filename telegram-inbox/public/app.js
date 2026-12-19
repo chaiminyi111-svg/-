@@ -2849,7 +2849,7 @@ function renderAssigneeOptions(conversation) {
       const full = cap > 0 && load >= cap && user.id !== conversation.assigneeId;
       addOption(
         user.id,
-        `${user.displayName}（接待 ${load}${cap > 0 ? `/${cap}` : " · 不限"}）${full ? " 已满" : ""}`,
+        `${user.displayName}（接待 ${load}${cap > 0 ? `/${cap}` : " · 不限"}）${user.accepting === false ? " 暂不接待" : ""}${full ? " 已满" : ""}`,
         full
       );
     }
@@ -8327,15 +8327,18 @@ function renderTeamSummary() {
   const el = $("#teamSummary");
   if (!el) return;
   const members = state.teamUsers || [];
-  const agents = members.filter(user => user.active && ["agent", "admin"].includes(user.role));
+  const serviceable = members.filter(user => user.active && ["agent", "admin"].includes(user.role));
+  const agents = serviceable.filter(user => user.accepting !== false);
+  const paused = serviceable.length - agents.length;
   const busy = agents.reduce((sum, user) => sum + Number(user.activeConversationCount || 0), 0);
   const caps = agents.map(userCapacity);
   const cap = caps.every(Boolean) ? caps.reduce((sum, item) => sum + item, 0) : 0;
   const idle = agents.filter((user, index) => !caps[index] || Number(user.activeConversationCount || 0) < caps[index]).length;
   const unassigned = state.counts?.unassigned ?? 0;
+  const pausedHint = paused ? ` · 暂不接待 ${paused} 人` : "";
   el.textContent = agents.length
-    ? `可接待 ${agents.length} 人 · 接待中 ${cap ? `${busy}/${cap}` : busy}${cap ? "" : "（不限）"} · 空闲 ${idle} 人 · 未分配会话 ${unassigned}`
-    : `还没有可接待的客服 · 未分配会话 ${unassigned}`;
+    ? `可接待 ${agents.length} 人 · 接待中 ${cap ? `${busy}/${cap}` : busy}${cap ? "" : "（不限）"} · 空闲 ${idle} 人${pausedHint} · 未分配会话 ${unassigned}`
+    : `还没有可接待的客服${pausedHint} · 未分配会话 ${unassigned}`;
 }
 
 function renderTeamUsers() {
@@ -8360,14 +8363,17 @@ function renderTeamUsers() {
     username.textContent = "@" + user.username + " · " + roleLabel(user.role) + (user.active ? "" : " · 已停用");
     info.append(name, username);
     if (user.active && ["agent", "admin"].includes(user.role)) {
+      const paused = user.accepting === false;
       const cap = userCapacity(user);
       const load = Number(user.activeConversationCount || 0);
       const full = cap > 0 && load >= cap;
       const badge = document.createElement("span");
-      badge.className = "team-load" + (full ? " full" : load ? "" : " idle");
-      badge.textContent = full
-        ? `已满 ${load}/${cap}`
-        : `${load ? "接待中" : "空闲"} ${load}${cap > 0 ? `/${cap}` : " · 不限"}`;
+      badge.className = "team-load" + (paused ? " paused" : full ? " full" : load ? "" : " idle");
+      badge.textContent = paused
+        ? `暂不接待 · 手上 ${load}`
+        : full
+          ? `已满 ${load}/${cap}`
+          : `${load ? "接待中" : "空闲"} ${load}${cap > 0 ? `/${cap}` : " · 不限"}`;
       info.append(badge);
     }
 
@@ -8396,6 +8402,14 @@ function renderTeamUsers() {
     if (!isSuperAdminUser()) role.title = "管理员可以把成员设为客服或统计员";
     role.addEventListener("change", () => updateTeamUser(user.id, { role: role.value }));
 
+    const pause = document.createElement("button");
+    pause.type = "button";
+    pause.className = "mini-button";
+    pause.textContent = user.accepting === false ? "恢复接待" : "暂停接待";
+    pause.title = "暂停后自动派单不会派给这位同事，手上已有的会话不动";
+    pause.disabled = !user.active || user.role === "viewer";
+    pause.addEventListener("click", () => updateTeamUser(user.id, { accepting: user.accepting === false }));
+
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "mini-button" + (user.active ? " danger" : "");
@@ -8417,7 +8431,7 @@ function renderTeamUsers() {
     remove.disabled = user.id === state.me.id;
     remove.addEventListener("click", () => deleteUserAccount(user));
 
-    controls.append(aiPermission, role, toggle, reset, remove);
+    controls.append(aiPermission, role, pause, toggle, reset, remove);
     row.append(avatar, info, controls);
     list.appendChild(row);
   }

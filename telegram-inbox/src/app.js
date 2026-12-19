@@ -458,7 +458,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
   function getUserById(id) {
     return db.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.group_id,
+      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.accepting, u.group_id,
               g.name AS group_name,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at,
               (SELECT COUNT(*) FROM channel_accounts a WHERE a.owner_id = u.id) AS account_count,
@@ -1023,7 +1023,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       params.push(req.user.id);
     }
     const rows = db.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.group_id,
+      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.accepting, u.group_id,
               g.name AS group_name,
               u.ai_allowed, u.ai_enabled, u.ai_mode, u.totp_enabled, u.created_at,
               (SELECT COUNT(*) FROM channel_accounts a WHERE a.owner_id = u.id) AS account_count,
@@ -1137,6 +1137,10 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const nextActive = req.body?.active !== undefined
       ? [true, 1, "1", "true"].includes(req.body.active)
       : Boolean(target.active);
+    // 暂时不接待：只影响自动派单，手上已经接的会话不回收
+    const nextAccepting = req.body?.accepting !== undefined
+      ? [true, 1, "1", "true"].includes(req.body.accepting)
+      : target.accepting !== 0;
     const requestedAiAllowed = req.body?.aiAllowed !== undefined
       ? [true, 1, "1", "true"].includes(req.body.aiAllowed)
       : Boolean(target.ai_allowed);
@@ -1189,12 +1193,13 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     db.prepare(
       `UPDATE users
-       SET display_name = ?, role = ?, active = ?, ai_allowed = ?, ai_enabled = ?, updated_at = ?
+       SET display_name = ?, role = ?, active = ?, accepting = ?, ai_allowed = ?, ai_enabled = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       nextDisplayName,
       nextRole,
       nextActive ? 1 : 0,
+      nextAccepting ? 1 : 0,
       nextAiAllowed ? 1 : 0,
       nextAiEnabled ? 1 : 0,
       nowIso(),
@@ -1211,6 +1216,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       displayName: nextDisplayName,
       role: nextRole,
       active: nextActive,
+      accepting: nextAccepting,
       aiAllowed: nextAiAllowed
     }));
     res.json({ user: toPublicUser(getUserById(id)) });

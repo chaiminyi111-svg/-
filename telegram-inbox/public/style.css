@@ -5724,6 +5724,12 @@ body.image-viewer-open { overflow: hidden; }
   color: #b3261e !important;
 }
 
+/* 暂时不接待：浅琥珀底 + 深琥珀字，深浅主题都能看清 */
+.team-load.paused {
+  background: #fff3e0;
+  color: #b26a00 !important;
+}
+
 @media (max-width: 820px) {
   .team-layout {
     grid-template-columns: minmax(0, 1fr);

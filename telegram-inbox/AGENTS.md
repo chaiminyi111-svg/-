@@ -913,3 +913,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 统一改成主题变量：面板 `--ui-soft`，卡片 `--ui-card`，文字 `--ui-chat-text` / `--ui-chat-muted`，边框 `--ui-line`。改完用无头浏览器量过对比度：备注正文 13.98:1（改前 1.05:1）。
 
 规矩：新增样式只用 `--ui-*` 变量，别写死 `#fff` / `#fafbfc`，也别引用不存在的变量名（CSS 不会报错，只是悄悄用兜底色）。
+
+## 暂时不接待（2026-12-19）
+
+老板要一个「暂时不接待」的开关：按下去之后，客户不会自动派给这个人。
+
+- 数据：`users.accepting`（默认 1），`openDatabase()` 里 `ensureColumn` 补列，老库自动加上。
+- 接口：`PATCH /api/users/:id` 收 `accepting`（`toPublicUser` 里回传，前端按钮靠它翻转）。权限沿用这个接口原有的：超管管所有人，管理员管本组客服/统计员。
+- 派单：`src/assignment.js` 的候选查询加了 `AND u.accepting = 1`，`least_active` / `round_robin` / `least_backlog` 三种策略、规则指定的人、一键派单全部走这一条 SQL，所以一处改完都生效。
+- 边界：**只拦新派单**，手上已经接的会话不回收、不改状态——人可能在聊到一半去吃饭，回来接着回。
+- 手动派单不拦：管理员在会话顶部下拉里还能选他，选项后面标「暂不接待」，属于明知故犯，交给人判断。
+- 界面：团队弹窗每行多一个「暂停接待 / 恢复接待」按钮，暂停时行里挂琥珀色徽标「暂不接待 · 手上 N」；顶部汇总把暂停的人从「可接待」里剔除，另起一段「暂不接待 N 人」。
+- 测试：`test/capacity.test.js` 两条用例——暂停后自动派单跳过、恢复后回到候选；暂停不动手上会话。

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'agent' CHECK (role IN ('super_admin', 'admin', 'agent', 'viewer')),
   active INTEGER NOT NULL DEFAULT 1,
+  accepting INTEGER NOT NULL DEFAULT 1,
   ai_allowed INTEGER NOT NULL DEFAULT 0,
   ai_enabled INTEGER NOT NULL DEFAULT 0,
   ai_mode TEXT NOT NULL DEFAULT 'auto',
@@ -257,6 +258,8 @@ function openDatabase(dbPath) {
   ensureColumn(db, "messages", "deleted_by", "INTEGER");
   ensureColumn(db, "messages", "deletion_scope", "TEXT");
   ensureColumn(db, "messages", "deletion_reason", "TEXT");
+  // 暂时不接待：管理员可以让人先下线，自动派单绕开他，已经接的会话不动
+  ensureColumn(db, "users", "accepting", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "users", "ai_allowed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "ai_enabled", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "ai_mode", "TEXT NOT NULL DEFAULT 'auto'");
