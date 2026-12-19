@@ -293,7 +293,6 @@ const state = {
   viewerDays: 1,
   translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
   contact: { visible: false, enabled: false, telegram: "", wechat: "", note: "", qr: "" },
-  replyLanguages: {},
   groupReplyLanguage: "auto",
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
   channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null },
@@ -855,7 +854,6 @@ function showLogin() {
   state.sidebarStats = null;
   state.viewerDays = 1;
   state.translate = { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" };
-  state.replyLanguages = {};
   state.channels = { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null };
   state.cannedReplies = [];
   state.editingCannedId = null;
@@ -2818,6 +2816,35 @@ function renderConversationStatus(conversation) {
   badge.textContent = closed ? "已关闭" : "跟进中";
 }
 
+// 客服改语言 = 改这个客户的默认语言，写进会话，别的客服和 AI 都跟着用
+async function changeReplyLanguage() {
+  const conversation = state.active;
+  const select = $("#replyLanguage");
+  if (!conversation || !select) return;
+  const value = select.value;
+  const replyLanguage = value === "auto" ? "" : value;
+  select.disabled = true;
+  try {
+    const data = await api(`/api/conversations/${conversation.id}`, {
+      method: "PATCH",
+      body: { replyLanguage }
+    });
+    if (data?.conversation) Object.assign(conversation, data.conversation);
+    renderReplyLanguageOptions(conversation);
+    showToast(
+      replyLanguage
+        ? `已把这位客户的语言设为${languageName(replyLanguage)}，之后默认用它回复`
+        : "已改为跟随客户语言",
+      "success"
+    );
+  } catch (error) {
+    renderReplyLanguageOptions(conversation);
+    showToast(error.message, "error");
+  } finally {
+    select.disabled = state.uploading;
+  }
+}
+
 function renderReplyLanguageOptions(conversation) {
   const wrap = $("#replyLanguageWrap");
   const select = $("#replyLanguage");
@@ -2829,8 +2856,11 @@ function renderReplyLanguageOptions(conversation) {
   if (!configured) return;
 
   const detected = conversation.detectedLanguage;
-  // 没单独选过就用本组管理员设的默认语言
-  const previous = state.replyLanguages[conversation.id] || state.groupReplyLanguage || "auto";
+  const groupDefault = state.groupReplyLanguage && state.groupReplyLanguage !== "auto"
+    ? state.groupReplyLanguage
+    : "";
+  // 客服手动改过就听客服的，否则用本组默认，再否则跟随客户第一句的语言
+  const previous = conversation.replyLanguage || groupDefault || "auto";
   select.replaceChildren();
 
   const auto = document.createElement("option");
@@ -10768,9 +10798,7 @@ $("#fileInput").addEventListener("change", event => {
   $("#translateForm").addEventListener("submit", saveTranslateKey);
   $("#translateProvider").addEventListener("change", saveTranslateProvider);
   $("#translateClearBtn").addEventListener("click", clearTranslateKey);
-  $("#replyLanguage").addEventListener("change", () => {
-    if (state.active) state.replyLanguages[state.active.id] = $("#replyLanguage").value;
-  });
+  $("#replyLanguage").addEventListener("change", changeReplyLanguage);
 
   $("#groupsClose").addEventListener("click", () => { $("#groupsModal").hidden = true; });
   $("#groupsExpandAll").addEventListener("click", () => {

@@ -182,6 +182,7 @@ function toConversationSummary(row) {
     assigneeUsername: row.assignee_username || "",
     assignedAt: row.assigned_at || null,
     detectedLanguage: row.detected_language || null,
+    replyLanguage: row.reply_language || null,
     firstResponseAt: row.first_response_at || null,
     resolvedAt: row.resolved_at || null,
     lastMessageAt: row.last_message_at,

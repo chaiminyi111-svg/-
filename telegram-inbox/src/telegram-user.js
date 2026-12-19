@@ -6,6 +6,7 @@ const { Api, TelegramClient } = require("teleproto");
 const { StoreSession } = require("teleproto/sessions");
 const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
+const { recordConversationLanguage } = require("./language");
 const proxySupport = require("./proxy");
 const { applyPendingOutbound, getConversationById } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
@@ -301,10 +302,7 @@ function createTelegramUserService({
       }
 
       if (changed) {
-        if (translation?.language) {
-          db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?")
-            .run(translation.language, conversation.id);
-        }
+        recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         if (isEdited) {
           db.prepare(
             `UPDATE conversations

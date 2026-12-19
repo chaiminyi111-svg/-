@@ -2750,7 +2750,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     const hasTags = Object.prototype.hasOwnProperty.call(body, "tags");
     const hasFollowUp = Object.prototype.hasOwnProperty.call(body, "followUpAt")
       || Object.prototype.hasOwnProperty.call(body, "followUpNote");
-    if (!hasAssignee && !hasStatus && !hasNotes && !hasTags && !hasFollowUp) {
+    const hasReplyLanguage = Object.prototype.hasOwnProperty.call(body, "replyLanguage");
+    if (!hasAssignee && !hasStatus && !hasNotes && !hasTags && !hasFollowUp && !hasReplyLanguage) {
       return jsonError(res, 400, "没有需要更新的字段");
     }
 
@@ -2858,6 +2859,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       }
     }
 
+    // 客服手动指定回复语言：写 reply_language，之后自动识别不再覆盖它；传空则回到「跟随客户」
+    let nextReplyLanguage = null;
+    if (hasReplyLanguage) {
+      const raw = String(body.replyLanguage ?? "").trim();
+      if (raw && !/^[a-z]{2,3}(-[a-z]{2,4})?$/i.test(raw)) {
+        return jsonError(res, 400, "语言代码不合法");
+      }
+      nextReplyLanguage = raw ? raw.toLowerCase() : null;
+      sets.push("reply_language = ?");
+      params.push(nextReplyLanguage);
+    }
+
     sets.push("updated_at = ?");
     params.push(nowIso(), id);
     db.prepare(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`).run(...params);
@@ -2873,6 +2886,9 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     }
     if (hasTags) {
       audit(db, req.user.id, "conversation.tags", "conversation", id, JSON.stringify({ tags: nextTags }));
+    }
+    if (hasReplyLanguage) {
+      audit(db, req.user.id, "conversation.replyLanguage", "conversation", id, JSON.stringify({ replyLanguage: nextReplyLanguage }));
     }
 
     const summary = toConversationSummary(getConversationById(db, id));
