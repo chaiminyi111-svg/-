@@ -20,23 +20,28 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           BASE: feat/snapchat-channel
         run: |
-          existing=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number // empty')
+          # 1) 已经有该分支发往 BASE 的 PR，直接算成功
+          existing=$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             echo "PR 已存在：#$existing"
             exit 0
           fi
+
+          # 2) 尝试创建
           if gh pr create --head "$BRANCH" --base "$BASE" \
               --title "agent: ${BRANCH#agent/}" \
               --body "由服务器上的 agent 自动提交，请审阅后再合并。" > /tmp/pr.log 2>&1; then
             cat /tmp/pr.log
             exit 0
           fi
-          echo "::error::建 PR 失败，错误已推到 agent-pr-error 分支"
+
+          # 3) 失败原因是"PR 已存在"，同样算成功
+          if grep -qi "already exists" /tmp/pr.log; then
+            echo "PR 已经存在，跳过创建"
+            cat /tmp/pr.log
+            exit 0
+          fi
+
+          # 4) 其他错误：只打警告，不再推错误分支、不再让任务失败
+          echo "::warning::建 PR 失败（不影响分支本身，可手动到 GitHub 开 PR）"
           cat /tmp/pr.log
-          git config user.name "agent-pr"
-          git config user.email "agent-pr@local"
-          { echo "分支: $BRANCH"; echo "退出码: $?"; echo; cat /tmp/pr.log; } > pr-error.txt
-          git add pr-error.txt
-          git commit -q -m "chore: PR 创建失败日志"
-          git push -q origin HEAD:agent-pr-error
-          exit 1
