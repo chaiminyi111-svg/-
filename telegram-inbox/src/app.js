@@ -3175,7 +3175,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
     const quote = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const lines = [[
-      "客服", "用户名", "角色", "进人", "新分配", "当前接待", "待处理",
+      "客服", "用户名", "角色", "进人", "新分配", "当前接待", "未回",
       "跟进中", "已关闭", "未读", "发出消息", "平均首响(分钟)", "平均解决(分钟)", "SLA超时"
     ]];
     for (const agent of stats.agents) {

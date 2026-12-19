@@ -1218,7 +1218,7 @@ textarea {
 }
 .bulk-btn.active { box-shadow: inset 0 0 0 1px var(--ui-accent); }
 
-/* 会话快速筛选：未读 / 待处理 / 超时 */
+/* 会话快速筛选：未读 / 未回 / 超时 */
 .quick-filters {
   display: flex;
   align-items: center;

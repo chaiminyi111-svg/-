@@ -855,7 +855,7 @@ function bulkAssignAgents() {
   return agents.length ? agents : pool.filter(user => user.role === "admin");
 }
 
-// 一键派单只派「待处理 + 没人接」的会话，按钮上的数字得按同一个口径
+// 一键派单只派「未回 + 没人接」的会话，按钮上的数字得按同一个口径
 function bulkAssignCount() {
   const counts = state.counts || {};
   return Number(counts.unassignedOpen ?? counts.unassigned ?? 0);
@@ -1088,8 +1088,8 @@ function renderCounts() {
   const open = state.counts.open ?? 0;
   $("#inboxSubtitle").textContent = total
     ? (isAdminUser()
-      ? `${total} 个会话 · ${open} 个待处理`
-      : `${total} 个分配给我的会话 · ${open} 个待处理`)
+      ? `${total} 个会话 · ${open} 个未回`
+      : `${total} 个分配给我的会话 · ${open} 个未回`)
     : (isAdminUser()
       ? "全部渠道会话会集中显示在这里"
       : `暂无分配给我的会话`);
@@ -1700,7 +1700,7 @@ const QUICK_FILTER_KEY = "ailis.quickFilter";
 const QUICK_FILTERS = [
   { key: "all", label: "全部" },
   { key: "unread", label: "未读" },
-  { key: "pending", label: "待处理" },
+  { key: "pending", label: "未回" },
   { key: "timeout", label: "超时" },
   { key: "followup", label: "待跟进" }
 ];
@@ -4151,7 +4151,7 @@ function renderSidebarStats() {
     const name = document.createElement("strong");
     name.textContent = agent.displayName;
     const value = document.createElement("span");
-    value.textContent = `进人 ${agent.newConversations} · 接待 ${agent.assigned} · 待处理 ${agent.open}`;
+    value.textContent = `进人 ${agent.newConversations} · 接待 ${agent.assigned} · 未回 ${agent.open}`;
     row.append(name, value);
     rows.appendChild(row);
   }
@@ -4541,7 +4541,7 @@ function renderStats() {
     ["未读消息", totals.unread, "客户未读"],
     ["收到消息", totals.messagesIn, "客户发来"],
     ["发出消息", totals.messagesOut, "客服回复"],
-    ["待处理", totals.open, "需要跟进"],
+    ["未回", totals.open, "需要跟进"],
     ["未分配", totals.unassigned, "等待分配"],
     ["平均首响", formatMinutes(totals.avgFirstResponseMinutes), `SLA ${totals.slaTargetMinutes || 15} 分钟`],
     ["平均解决", formatMinutes(totals.avgResolutionMinutes), "已关闭会话"],
@@ -10142,7 +10142,7 @@ function hueFor(value) {
 }
 
 function statusLabel(status) {
-  return { open: "待处理", pending: "跟进中", closed: "已关闭" }[status] || status;
+  return { open: "进行中", pending: "跟进中", closed: "已关闭" }[status] || status;
 }
 
 async function retryMessage(messageId, element) {
