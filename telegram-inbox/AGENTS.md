@@ -949,3 +949,14 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 老库迁移：`ensureColumn` 现在返回是否新增列；新增时调 `backfillLastInboundAt(db)` 用 `MAX(messages.created_at) WHERE direction='in'` 回填，只跑一次。
 - 想改回「回复也顶上去」，只需把排序键换回 `last_message_at`。
 - 测试：`test/list-order.test.js` 两条——出站不挪位置、客户新消息才顶到最上面；`test/modals.test.js` 里按日分组的断言同步改成新函数。
+
+## 聊天窗口字号（2026-12-19）
+
+老板反馈「聊天窗口显示的稍微大一点」，只调了尺寸，没动布局：
+
+- `.bubble` 13px → 14.5px，行高 1.55 → 1.62，内边距 8/11 → 10/14，圆角 13 → 14
+- `.message-stack` 上限 min(72%, 620px) → min(76%, 700px)，字大了不至于一行太挤
+- 发送者名 10 → 11.5px，时间戳 9 → 10.5px，头像 28 → 30px，行间距 8 → 10px
+- 输入框 13 → 14px，最小高度 42 → 46px
+- 主题层只覆盖颜色，不用改；手机断点（`.message-stack` 84%/88%）实测 414px 无横向溢出
+- 已知老问题（这次没动）：窄屏下输入框会被右侧按钮和翻译状态条挤到很窄，要修另说
