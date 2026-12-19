@@ -448,6 +448,42 @@ function applyMe(user) {
   if (user && user.groupReplyLanguage !== undefined) {
     state.groupReplyLanguage = user.groupReplyLanguage || "auto";
   }
+  renderAcceptingButton();
+}
+
+// 顶栏「暂停接待」：客服自己去吃饭不用等管理员来点
+function canToggleAccepting() {
+  const role = state.me?.role;
+  return Boolean(state.me?.active) && ["agent", "admin", "super_admin"].includes(role);
+}
+
+function renderAcceptingButton() {
+  const btn = $("#acceptingBtn");
+  if (!btn) return;
+  const visible = canToggleAccepting();
+  btn.hidden = !visible;
+  if (!visible) return;
+  const paused = state.me.accepting === false;
+  btn.classList.toggle("paused", paused);
+  btn.textContent = paused ? "恢复接待" : "暂停接待";
+  btn.title = paused
+    ? "你现在暂停接待，客户不会自动派给你；点一下恢复"
+    : "暂停接待：自动派单不会派给你，手上已接的客户不受影响";
+}
+
+async function toggleAccepting() {
+  const paused = state.me?.accepting === false;
+  const btn = $("#acceptingBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/me/accepting", { method: "POST", body: { accepting: paused } });
+    applyMe({ ...state.me, ...data.user });
+    showToast(paused ? "已恢复接待，客户会重新派给你" : "已暂停接待，客户不会派给你了", "success");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function boot() {
@@ -10899,6 +10935,7 @@ $("#fileInput").addEventListener("change", event => {
     input?.addEventListener("change", applyAdminUserFilter);
   }
   $("#teamBtn").addEventListener("click", () => openTeamModal());
+  $("#acceptingBtn").addEventListener("click", toggleAccepting);
   $("#teamOpenGroups").addEventListener("click", () => {
     $("#teamModal").hidden = true;
     openGroupsModal();

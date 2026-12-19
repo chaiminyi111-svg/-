@@ -924,4 +924,5 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 边界：**只拦新派单**，手上已经接的会话不回收、不改状态——人可能在聊到一半去吃饭，回来接着回。
 - 手动派单不拦：管理员在会话顶部下拉里还能选他，选项后面标「暂不接待」，属于明知故犯，交给人判断。
 - 界面：团队弹窗每行多一个「暂停接待 / 恢复接待」按钮，暂停时行里挂琥珀色徽标「暂不接待 · 手上 N」；顶部汇总把暂停的人从「可接待」里剔除，另起一段「暂不接待 N 人」。
-- 测试：`test/capacity.test.js` 两条用例——暂停后自动派单跳过、恢复后回到候选；暂停不动手上会话。
+- 自助开关：`POST /api/me/accepting {accepting: bool}` 改自己的状态（`requireAuth`，统计员 403），顶栏 `#acceptingBtn` 调它。暂停时按钮点亮成琥珀色「恢复接待」，免得人忘了自己还停着。`applyMe()` 里同步刷新按钮，角色不是 agent/admin/super_admin 就不显示。
+- 测试：`test/capacity.test.js` 六条用例——暂停后自动派单跳过、恢复后回到候选、暂停不动手上会话、自助暂停落库并生效、统计员 403、操作日志记 `user.accepting.pause/resume`。
