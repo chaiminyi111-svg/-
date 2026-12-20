@@ -938,7 +938,43 @@ function getConversationMessagesForExport(db, conversationId) {
 // 批量物理删除会话。两种模式二选一：按 id 列表（勾选），或按 created_at 早于某天（一键清理昨日之前）。
 // groupId 非空时限定只看该分组（组长只删本组）；为 null 表示超管删全站。
 // 消息表对 conversations 是 ON DELETE CASCADE，删会话即级联清空消息。
-function deleteConversationsBulk(db, { groupId, ids, beforeDate, all } = {}) {
+// 删掉的会话只删本地记录，WhatsApp / Facebook 那边的聊天还在，
+// 重连或重新同步时会把老消息再推一遍，会话就又"复活"了。
+// 所以删除时记一条墓碑：比删除时间旧的消息一律不重建，删除之后客户真发了新消息才放行。
+// 消息时间戳只到秒，WhatsApp 的时间还带自己的时钟，删完紧接着来的新消息可能看着比删除时间还早，
+// 所以留 60 秒缓冲：一分钟内的时间都算"新消息"，不至于把真客户的留言吞掉。
+const TOMBSTONE_GRACE_MS = 60 * 1000;
+
+function isChatDeleted(db, channel, chatId, messageAt) {
+  if (!db || !channel || !chatId) return false;
+  const row = db
+    .prepare("SELECT deleted_at FROM conversation_tombstones WHERE channel = ? AND chat_id = ?")
+    .get(String(channel), String(chatId));
+  if (!row) return false;
+  const atMs = Date.parse(String(messageAt || ""));
+  const deletedMs = Date.parse(String(row.deleted_at));
+  const isNewMessage = Number.isFinite(atMs) && Number.isFinite(deletedMs)
+    ? atMs > deletedMs - TOMBSTONE_GRACE_MS
+    : false;
+  if (isNewMessage) {
+    db.prepare("DELETE FROM conversation_tombstones WHERE channel = ? AND chat_id = ?")
+      .run(String(channel), String(chatId));
+    return false;
+  }
+  return true;
+}
+
+function markChatDeleted(db, { channel, chatId, at, deletedBy = null }) {
+  if (!db || !channel || !chatId) return;
+  db.prepare(
+    `INSERT INTO conversation_tombstones (channel, chat_id, deleted_at, deleted_by)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (channel, chat_id)
+     DO UPDATE SET deleted_at = excluded.deleted_at, deleted_by = excluded.deleted_by`
+  ).run(String(channel), String(chatId), at || nowIso(), deletedBy);
+}
+
+function deleteConversationsBulk(db, { groupId, ids, beforeDate, all, deletedBy = null } = {}) {
   const conditions = [];
   const params = [];
 
@@ -971,7 +1007,16 @@ function deleteConversationsBulk(db, { groupId, ids, beforeDate, all } = {}) {
 
   const idsToDelete = rows.map(row => row.id);
   const placeholders = idsToDelete.map(() => "?").join(",");
+  const deletedAt = nowIso();
   db.prepare(`DELETE FROM conversations WHERE id IN (${placeholders})`).run(...idsToDelete);
+  for (const row of rows) {
+    markChatDeleted(db, {
+      channel: row.channel,
+      chatId: row.telegram_chat_id,
+      at: deletedAt,
+      deletedBy
+    });
+  }
 
   return { deleted: rows };
 }
@@ -991,6 +1036,8 @@ module.exports = {
   softDeleteMessage,
   getConversationMessagesForExport,
   deleteConversationsBulk,
+  isChatDeleted,
+  markChatDeleted,
   getLatestAiSuggestion,
   getAiSuggestionById,
   updateAiSuggestionStatus,

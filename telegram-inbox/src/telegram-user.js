@@ -8,7 +8,7 @@ const { NewMessage } = require("teleproto/events");
 const { withTransaction } = require("./db");
 const { recordConversationLanguage } = require("./language");
 const proxySupport = require("./proxy");
-const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
+const { applyPendingOutbound, getConversationById, isChatDeleted, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const {
   messagePreview,
@@ -216,6 +216,8 @@ function createTelegramUserService({
     if (!messageId) return null;
 
     const result = withTransaction(db, () => {
+      if (isChatDeleted(db, CHANNEL, chatKey, createdAt)) return { skipped: "deleted" };
+
       let conversation = db.prepare(
         "SELECT * FROM conversations WHERE telegram_chat_id = ?"
       ).get(chatKey);
@@ -327,6 +329,7 @@ function createTelegramUserService({
       return { conversationId: conversation.id, created, changed, isEdited };
     });
 
+    if (result.skipped) return result;
     if (!result.changed) return { ...result, duplicate: true };
 
     const conversationRow = getConversationById(db, result.conversationId);

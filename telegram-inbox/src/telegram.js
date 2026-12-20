@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { getSetting, setSetting, withTransaction } = require("./db");
-const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
+const { applyPendingOutbound, getConversationById, isChatDeleted, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const {
@@ -425,6 +425,8 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
     const isEdited = Boolean(update.edited_message);
 
     const result = withTransaction(db, () => {
+      if (isChatDeleted(db, "telegram", chatId, createdAt)) return { skipped: "deleted" };
+
       let conversation = db.prepare(
         "SELECT * FROM conversations WHERE telegram_chat_id = ?"
       ).get(chatId);
@@ -527,6 +529,7 @@ function createTelegramService({ db, config, logger, broadcaster, translate, hoo
       return { conversationId: conversation.id, created, changed, isEdited };
     });
 
+    if (result.skipped) return result;
     if (!result.changed) return { ...result, duplicate: true };
 
     const conversationRow = getConversationById(db, result.conversationId);
