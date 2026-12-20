@@ -223,10 +223,12 @@ test("侧栏筛选默认收起，会话列表紧贴「收件箱」标题", () =>
   const end = html.indexOf('<div id="conversationList"', start);
   assert.ok(end > start, "会话列表应该在筛选面板后面");
   const panel = html.slice(start, end);
-  for (const id of ["searchInput", "countMine", "filterUnread", "sidebarStatsDetails", "bulkBar"]) {
+  for (const id of ["searchInput", "countMine", "filterUnread", "sidebarStatsDetails"]) {
     assert.ok(panel.includes(`id="${id}"`), `${id} 应该在折叠面板里，否则收起后列表不会上移`);
   }
-  assert.match(html, /<\/div>\s*<\/div>\s*<div id="bulkSelectFooter"/, "勾选底部条要留在面板外，否则勾选时看不到");
+  // 「勾选删除」以前藏在折叠面板里，超管不点「筛选」根本看不到，现在挪到面板外
+  assert.match(html, /<\/div>\s*<div id="bulkBar"/, "勾选按钮要在筛选面板外，不然超管找不到");
+  assert.match(html, /<\/div>\s*<div id="bulkSelectFooter"/, "勾选底部条要留在面板外，否则勾选时看不到");
   assert.ok(html.includes('id="sidebarFiltersBtn"'), "缺少「筛选」开关");
   assert.match(app, /function applySidebarFilters\(\)/);
   assert.match(app, /toggleSidebarFilters\(false\);\n  renderConversationList\(\);/, "选完快捷筛选应该自动收起");
