@@ -179,6 +179,41 @@ function createTranslateService({ db, config = {}, logger } = {}) {
     return Boolean(currentKey());
   }
 
+  // 客服实际用过的语言：出站译文的目标语言 + 手动指定的回复语言，按次数排，次数一样看谁更近
+  function recentLanguages(limit = 6) {
+    let rows = [];
+    try {
+      // 出站译文的目标语言记在 meta_json.targetLanguage 里（老数据可能落在 translation_language 列）
+      rows = db.prepare(
+        `SELECT lang, SUM(n) AS n, MAX(last_at) AS last_at FROM (
+           SELECT COALESCE(
+             NULLIF(translation_language, ''),
+             CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.targetLanguage') END
+           ) AS lang, COUNT(*) AS n, MAX(created_at) AS last_at
+           FROM messages
+           WHERE direction = 'out'
+           GROUP BY 1
+           UNION ALL
+           SELECT reply_language AS lang, COUNT(*) AS n, MAX(updated_at) AS last_at
+           FROM conversations
+           WHERE reply_language IS NOT NULL AND reply_language <> ''
+           GROUP BY 1
+         )
+         WHERE lang IS NOT NULL AND lang <> ''
+         GROUP BY lang
+         ORDER BY n DESC, last_at DESC
+         LIMIT ?`
+      ).all(Math.max(limit * 5, 30));
+    } catch {
+      return [];
+    }
+    const known = new Set(LANGUAGES.map(item => item.code));
+    return rows
+      .map(row => normalizeLanguage(row.lang))
+      .filter(code => code && known.has(code))
+      .slice(0, limit);
+  }
+
   function status() {
     const dbKey = databaseKey();
     const provider = currentProvider();
@@ -191,7 +226,8 @@ function createTranslateService({ db, config = {}, logger } = {}) {
       keyConfigured: Boolean(dbKey || envKey),
       providers: PROVIDERS,
       defaultTarget,
-      languages: LANGUAGES
+      languages: LANGUAGES,
+      recentLanguages: recentLanguages()
     };
   }
 

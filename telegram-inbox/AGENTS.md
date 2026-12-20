@@ -997,3 +997,11 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 注意各渠道的 channel 常量：telegram.js 里没有 `CHANNEL` 常量，要写死 `"telegram"`（踩过一次，`CHANNEL is not defined` 直接把入库全干掉了）
 
 测试：`test/deleted-conversations.test.js`（老消息拦截、新消息放行、渠道隔离、接口写墓碑、五渠道源码守卫）。
+
+## 语言下拉按使用频率排序（2026-12-20）
+
+老板要求：用过的语言自动排到选择列表靠前。
+
+- 后端 `src/translate.js` 的 `status()` 多返回 `recentLanguages`：出站译文的目标语言（**记在 `messages.meta_json.targetLanguage`，不是 `translation_language` 列，那列只有入站才写**）+ `conversations.reply_language`，按次数降序、次数相同看谁更近，最多 6 个，只保留 `LANGUAGES` 里认识的语言。
+- 前端 `public/app.js` 的 `orderedLanguages()` 把 recent 提到最前、其余保持原顺序，用在会话内「回复语言」下拉和分组默认语言下拉；客服手动改语言后 `rememberRecentLanguage()` 本地立即把它提到最前，不用刷新。
+- 坑：SQL 别名别叫 `language`，`messages` 表本来就有 `language` 列，`HAVING language ...` 会解析成那个列（出站是 NULL），整段统计直接空掉。用 `lang` 并放到外层 `WHERE`。
