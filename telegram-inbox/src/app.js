@@ -68,6 +68,7 @@ const {
   getMessageById,
   softDeleteMessage,
   deleteConversationsBulk,
+  markChatDeleted,
   listCannedReplies,
   getCannedReplyById,
   getStats,
@@ -2297,6 +2298,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
 
     const summary = toConversationSummary(conversation);
     db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+    markChatDeleted(db, {
+      channel: conversation.channel,
+      chatId: conversation.telegram_chat_id,
+      deletedBy: req.user.id
+    });
     audit(db, req.user.id, "conversation.deleted", "conversation", id, JSON.stringify({
       title: conversation.title,
       channel: conversation.channel,
@@ -2323,7 +2329,8 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       groupId: null,
       ids: all || !ids.length ? undefined : ids,
       beforeDate: all ? undefined : beforeDate || undefined,
-      all
+      all,
+      deletedBy: req.user.id
     });
     for (const conversation of deleted) {
       audit(db, req.user.id, "conversation.deleted", "conversation", conversation.id, JSON.stringify({

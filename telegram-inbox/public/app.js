@@ -3191,7 +3191,8 @@ function wipeAllConversations() {
   const confirmed = window.confirm(
     `删除工作台里的全部会话吗？${total ? `（当前列表 ${total} 个）` : ""}\n\n` +
     "所有客户会话、聊天记录、内部备注都会从工作台消失。\n" +
-    "客户手机上的聊天记录不受影响，但工作台里删了就找不回来。"
+    "客户手机上的聊天记录不受影响，但工作台里删了就找不回来。\n" +
+    "删过的客户不会因为 WhatsApp 重连、重新同步又冒出来；只有他再发新消息才会重新进来。"
   );
   if (!confirmed) return;
   if (!window.confirm("最后确认一次：真的删除全部会话？删完客户列表是空的。")) return;
@@ -3206,7 +3207,7 @@ function deleteBulkSelected() {
   const ids = [...state.bulkSelected];
   if (!ids.length) return;
   const confirmed = window.confirm(
-    `确定删除选中的 ${ids.length} 个会话吗？\n\n删除后无法恢复。`
+    `确定删除选中的 ${ids.length} 个会话吗？\n\n删除后无法恢复，重连同步也不会再把这些老会话导回来。`
   );
   if (!confirmed) return;
   bulkDelete({ ids });

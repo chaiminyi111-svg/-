@@ -98,6 +98,15 @@ CREATE INDEX IF NOT EXISTS idx_conversations_last_message ON conversations(last_
 CREATE INDEX IF NOT EXISTS idx_conversations_assignee ON conversations(assignee_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
 
+CREATE TABLE IF NOT EXISTS conversation_tombstones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  deleted_at TEXT NOT NULL,
+  deleted_by INTEGER,
+  UNIQUE (channel, chat_id)
+);
+
 CREATE TABLE IF NOT EXISTS conversation_links (
       a_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
       b_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

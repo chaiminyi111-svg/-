@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const { withTransaction, getSetting, setSetting } = require("./db");
-const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
+const { applyPendingOutbound, getConversationById, isChatDeleted, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const { messagePreview, nowIso, toConversationSummary, toPublicMessage } = require("./util");
@@ -287,6 +287,8 @@ function createWhatsAppService({ db, config, logger, broadcaster, translate, hoo
     const waMessageId = "wa:" + String(message.id);
 
     const result = withTransaction(db, () => {
+      if (isChatDeleted(db, "whatsapp", externalId, createdAt)) return { skipped: "deleted" };
+
       let conversation = db.prepare(
         "SELECT * FROM conversations WHERE telegram_chat_id = ?"
       ).get(externalId);
@@ -351,6 +353,7 @@ function createWhatsAppService({ db, config, logger, broadcaster, translate, hoo
       return { conversationId: conversation.id, created, changed };
     });
 
+    if (result.skipped) return result;
     if (!result.changed) return { ...result, duplicate: true };
 
     const conversationRow = getConversationById(db, result.conversationId);

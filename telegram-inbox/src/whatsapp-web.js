@@ -4,7 +4,7 @@ const path = require("node:path");
 const QRCode = require("qrcode");
 const { withTransaction } = require("./db");
 const proxySupport = require("./proxy");
-const { applyPendingOutbound, getConversationById, markInboundActivity } = require("./store");
+const { applyPendingOutbound, getConversationById, isChatDeleted, markInboundActivity } = require("./store");
 const { autoAssignConversation, onlineAgentIds } = require("./assignment");
 const { recordConversationLanguage } = require("./language");
 const {
@@ -763,6 +763,9 @@ function createWhatsAppWebService({
     if (!messageId) return null;
     const createdAt = timestampOf(message);
     const chatKey = accountId ? `waweb:${accountId}:${jid}` : "waweb:" + jid;
+
+    // 客服删过这个客户、消息又比删除时间旧：这是重连后的历史重推，别再建回来
+    if (isChatDeleted(db, CHANNEL, chatKey, createdAt)) return { skipped: "deleted" };
 
     // 补发/历史消息按时间戳判：太老的直接丢，稍微老一点的只补记录不打扰人
     const parsedAt = Date.parse(createdAt);

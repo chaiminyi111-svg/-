@@ -982,3 +982,18 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
    - 客服手动改 `reply_language` 仍优先，不受影响
 3. 老库自动回填：`language_locked` 列新增时跑 `backfillConversationLanguage()`，已识别的锁住，没识别的按**最早一条客户消息**补（整句优先，找不到整句就用短句做临时值）。
 4. 回归守卫：`test/language-lock.test.js` 里有条源码级断言，补录分支漏调 `recordConversationLanguage` 会直接红。
+
+## 删掉的会话又被导回来（2026-12-20 修）
+
+老板清空会话后，过一会儿全部又回来了。原因：**删除只删本地库，WhatsApp / Facebook 那边的聊天还在**。
+WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `messages.upsert` 的 `append` 分支，把历史消息整批重推，
+`ingestMessage` 找不到会话就新建 —— 于是删掉的会话原地复活。
+
+修法：**墓碑表 `conversation_tombstones`**
+- 删除会话（单个 `DELETE /api/conversations/:id` 和批量 `/api/conversations/bulk-delete`）时写一条 `(channel, chat_id, deleted_at, deleted_by)`
+- 五个渠道（telegram / telegram_user / whatsapp / whatsapp_web / facebook）在 `INSERT INTO conversations` 前调 `isChatDeleted(db, channel, chatKey, 消息时间)`
+- 消息比删除时间旧 → 直接 `return { skipped: "deleted" }`，不建会话也不存消息
+- 消息比删除时间新（含 60 秒缓冲，防秒级时间戳截断把新消息误杀）→ 放行，并清掉墓碑
+- 注意各渠道的 channel 常量：telegram.js 里没有 `CHANNEL` 常量，要写死 `"telegram"`（踩过一次，`CHANNEL is not defined` 直接把入库全干掉了）
+
+测试：`test/deleted-conversations.test.js`（老消息拦截、新消息放行、渠道隔离、接口写墓碑、五渠道源码守卫）。
