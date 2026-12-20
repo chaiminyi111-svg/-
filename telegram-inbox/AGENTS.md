@@ -960,3 +960,13 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 输入框 13 → 14px，最小高度 42 → 46px
 - 主题层只覆盖颜色，不用改；手机断点（`.message-stack` 84%/88%）实测 414px 无横向溢出
 - 已知老问题（这次没动）：窄屏下输入框会被右侧按钮和翻译状态条挤到很窄，要修另说
+
+## 翻译语言表（2026-12-19）
+
+老板问「翻译里怎么没有马来语」：线上客户确实有说马来语（`ms`）和罗马尼亚语（`ro`）的，但 `LANGUAGES` 只有 17 种，客服选不了，标题还会显示成裸语言码 `ms`。
+
+- `src/translate.js` 的 `LANGUAGES` 扩到 57 种（Google 翻译都支持），顺序按 中文 → 东南亚 → 南亚 → 中东/中亚 → 欧洲 → 非洲，`ms` 紧挨着 `id`。
+- `public/app.js` 的 `FALLBACK_LANGUAGES` 必须同步（接口没回来时用它渲染下拉），`test/language-labels.test.js` 会比对两边是否一致——改一边不改另一边测试会红。
+- 顺带影响：`groups.js` 的 `REPLY_LANGUAGE_CODES`、组默认语言校验、`languageLabel()`、前端 `languageName()` 都自动跟着扩展。
+- 加语言只要往这两个数组里加一对 code/label，不用改别处。
+- 测试：`test/languages.test.js`（马来语标签、会话 PATCH replyLanguage=ms）、`test/language-labels.test.js`（57 条中文名 + 前后端一致）。
