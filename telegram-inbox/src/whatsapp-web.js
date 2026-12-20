@@ -879,7 +879,6 @@ function createWhatsAppWebService({
         }
       } else if (changed) {
         markInboundActivity(db, conversation.id, createdAt);
-        recordConversationLanguage(db, conversation.id, translation?.language, content.body);
         db.prepare(
           `UPDATE conversations
            SET last_message_at = ?,
@@ -890,6 +889,10 @@ function createWhatsAppWebService({
                updated_at = ?
            WHERE id = ?`
         ).run(createdAt, messagePreview(content.body), nowIso(), conversation.id);
+      }
+
+      if (changed) {
+        recordConversationLanguage(db, conversation.id, translation?.language, content.body);
       }
 
       return { conversationId: conversation.id, created, changed, historical };

@@ -41,30 +41,64 @@ function isWeakLanguageSignal(text) {
   return false;
 }
 
-// 只在一个会话还没有语言时定调；定过之后不再自动改，只有客服手动改才变
-function nextConversationLanguage(currentLanguage, incomingLanguage, text) {
+// 定调规则：
+// - 有把握的消息（一句正常的话）定下来就锁住，之后客户回「OK / YES」不会被带偏
+// - 只有「Hi / Si / 👍」这种没把握的，先临时填上，界面至少有东西显示；
+//   等客户说出一句完整的话再换成锁定的语言
+function decideConversationLanguage(currentLanguage, incomingLanguage, text, { locked = false } = {}) {
   const incoming = normalizeCode(incomingLanguage);
-  if (!incoming) return null;
+  if (!incoming || locked) return null;
+  if (!isWeakLanguageSignal(text)) return { language: incoming, locked: true };
   if (normalizeCode(currentLanguage)) return null;
-  if (isWeakLanguageSignal(text)) return null;
-  return incoming;
+  return { language: incoming, locked: false };
 }
 
 function recordConversationLanguage(db, conversationId, incomingLanguage, text) {
   if (!db || !conversationId) return null;
-  const incoming = normalizeCode(incomingLanguage);
-  if (!incoming) return null;
-  const row = db.prepare("SELECT detected_language FROM conversations WHERE id = ?").get(conversationId);
-  const next = nextConversationLanguage(row?.detected_language, incoming, text);
-  if (!next) return null;
-  db.prepare("UPDATE conversations SET detected_language = ? WHERE id = ?").run(next, conversationId);
-  return next;
+  const row = db
+    .prepare("SELECT detected_language, language_locked FROM conversations WHERE id = ?")
+    .get(conversationId);
+  const decision = decideConversationLanguage(row?.detected_language, incomingLanguage, text, {
+    locked: Boolean(row?.language_locked)
+  });
+  if (!decision) return null;
+  db.prepare("UPDATE conversations SET detected_language = ?, language_locked = ? WHERE id = ?")
+    .run(decision.language, decision.locked ? 1 : 0, conversationId);
+  return decision.language;
+}
+
+// 老库回填：已经识别过的直接锁住，没识别的从最早一条客户消息里找（优先整句）
+function backfillConversationLanguage(db) {
+  const update = db.prepare("UPDATE conversations SET detected_language = ?, language_locked = ? WHERE id = ?");
+  const inbound = db.prepare(
+    `SELECT body, language FROM messages
+     WHERE conversation_id = ? AND direction = 'in' AND language IS NOT NULL AND language <> ''
+     ORDER BY created_at LIMIT 50`
+  );
+  let filled = 0;
+  for (const row of db.prepare("SELECT id, detected_language FROM conversations").all()) {
+    const known = normalizeCode(row.detected_language);
+    if (known) {
+      update.run(known, 1, row.id);
+      continue;
+    }
+    const messages = inbound.all(row.id);
+    if (!messages.length) continue;
+    const strong = messages.find(message => !isWeakLanguageSignal(message.body));
+    const pick = strong || messages[0];
+    const language = normalizeCode(pick.language);
+    if (!language) continue;
+    update.run(language, strong ? 1 : 0, row.id);
+    filled += 1;
+  }
+  return filled;
 }
 
 module.exports = {
+  backfillConversationLanguage,
+  decideConversationLanguage,
   isWeakLanguageSignal,
   letterWords,
-  nextConversationLanguage,
   normalizeCode,
   recordConversationLanguage
 };
