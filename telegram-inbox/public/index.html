@@ -1358,6 +1358,56 @@
           </div>
         </div>
       </details>
+      <details class="channel-section" data-section="autoreply">
+        <summary class="channel-section-head">
+          <span class="channel-section-title">自动回复</span>
+          <span class="channel-section-desc">客服不在线时，客户发消息自动回一句</span>
+        </summary>
+        <div class="channel-section-body">
+          <div class="channel-status" id="autoReplyStatus">
+            <span class="channel-dot" id="autoReplyDot" aria-hidden="true"></span>
+            <div>
+              <strong>自动回复</strong>
+              <span id="autoReplyStatusText">正在检查配置…</span>
+            </div>
+          </div>
+
+          <form id="autoReplyForm" class="channel-form">
+            <label class="checkline">
+              <input id="autoReplyEnabled" type="checkbox">
+              启用自动回复
+            </label>
+
+            <label>
+              什么时候回
+              <select id="autoReplyTrigger">
+                <option value="offline">没有客服在线时（推荐）</option>
+                <option value="after_hours">非工作时间（用上面 AI 的上下班时间）</option>
+                <option value="always">每条新消息都回</option>
+              </select>
+            </label>
+
+            <label>
+              回复内容
+              <textarea id="autoReplyText" rows="4" maxlength="500"
+                placeholder="例如：您好，客服现在不在线，看到消息会第一时间回复您，请稍等～"></textarea>
+            </label>
+
+            <label>
+              同一个客户多少分钟内只回一次
+              <input id="autoReplyCooldown" type="number" min="0" max="1440" step="10" value="60">
+            </label>
+
+            <p class="channel-note">内容里可以写 <code>{name}</code>，发送时会换成客户名字。配置了翻译时，会自动翻成客户说的语言再发。<b>断线重连补进来的老消息不会自动回复</b>（防止给老客户群发）；会话被 AI 接管时也不回，避免两个机器人抢着说话。自动回复不算客服首响，不影响响应时间统计。</p>
+            <p class="channel-note">「没有客服在线」的判断：有客服或管理员开着收件箱（且没设成暂停接待）就算在线。如果你自己一直挂着这个页面，自动回复不会触发，这时候选「非工作时间」或「每条新消息都回」更合适。</p>
+
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="autoReplySaveBtn">保存自动回复</button>
+            </div>
+            <div id="autoReplyError" class="form-error" hidden></div>
+          </form>
+        </div>
+      </details>
     </div>
   </div>
 

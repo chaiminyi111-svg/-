@@ -1016,3 +1016,22 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 勾选 → `#bulkSelectFooter`（已选 N 个 / 全选 / 取消 / 删除所选）→ 确认 → `POST /api/conversations/bulk-delete { ids }`（`requireSuperAdmin`）→ 写墓碑
 - 组长（admin）只能看到「按日分组」，看不到「勾选删除」
 - 测试：`test/bulk-select-delete.test.js`（结构守卫：bulkBar 必须在 sidebarFilters 之外；角色守卫；全选；确认文案）；`test/modals.test.js` 里原来断言 bulkBar 在面板内的用例同步改了
+
+## 自动回复（客服不在线时）（2026-12-21）
+
+需求：客户不在线/客服不在线时，客户发消息自动回一句，内容可设置。
+
+- `src/auto-reply.js`：新服务。设置存 `settings` 表（`auto_reply_enabled/text/trigger/cooldown_minutes`），
+  触发条件三选一：`offline`（默认，没有客服在线）/ `after_hours`（复用 AI 的 `ai_work_start/end/timezone`）/ `always`
+- 挂载点：`server.js` 的 `hooks.onInbound`（五个渠道共用），`ai.handleInbound` 之后调 `autoReply.handleInbound`
+- 发送走各渠道的 `sendReply(conversation, text, {id:null, displayName:"自动回复"}, {meta:{autoReply:true}})`，
+  所以会进会话线程、会按客户语言翻译（translate.prepareOutbound）
+- 拦截：历史补录（`meta.history` 或超过 `autoReplyFreshMinutes`，默认 10 分钟）不回、群聊不回、已关闭会话不回、
+  AI 接管（`ai.handles()`）不回、冷却期内不回（`conversations.auto_replied_at`）
+- 自动回复**不算首响**：发送后把 `first_response_at` 还原成 NULL
+- API：`GET/POST /api/admin/auto-reply`（`requireAdmin`，写审计 `auto_reply.updated`）
+- UI：渠道配置弹窗新增 `<details data-section="autoreply">`（开关 / 触发条件 / 内容 / 冷却分钟），
+  `renderAutoReplySettings()` 挂在 `renderChannelSettings()` 末尾
+- 测试：`test/auto-reply.test.js`（9 个用例，含假 Telegram API 之外的全部路径 + API 往返 + 前端结构守卫）；
+  `test/modals.test.js` 的段落列表要同步加 `autoreply`
+- 本地联调技巧：`TELEGRAM_API_BASE=http://127.0.0.1:8099` + 假 `getMe/getUpdates/sendMessage` 就能端到端跑通入站→自动回复

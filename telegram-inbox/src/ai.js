@@ -530,6 +530,20 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     return Number.isFinite(at) && Date.now() - at > freshMs;
   }
 
+  // 这个会话现在是不是 AI 在接管：普通自动回复看到它就该闭嘴，别两个机器人抢着说话
+  function handles(conversation) {
+    if (!enabled || !configured()) return false;
+    if (!conversation?.assignee_id) return false;
+    if (conversation.status === "closed") return false;
+    const assignee = db.prepare(
+      "SELECT role, active, ai_allowed, ai_enabled, ai_mode FROM users WHERE id = ?"
+    ).get(conversation.assignee_id);
+    if (!assignee || !assignee.active || !["admin", "agent"].includes(assignee.role)) return false;
+    if (!assignee.ai_allowed) return false;
+    if (!assignee.ai_enabled) return false;
+    return normalizeMode(assignee.ai_mode, defaultMode) !== "off";
+  }
+
   function handleInbound(event = {}) {
     try {
       const { conversation, message, isEdited } = event;
@@ -767,6 +781,7 @@ function createAIService({ db, config = {}, logger, broadcaster, sendReply }) {
     savePreferences,
     testConnection,
     handleInbound,
+    handles,
     resumeQueued,
     processConversation,
     draftFor,

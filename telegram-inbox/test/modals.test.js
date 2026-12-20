@@ -36,8 +36,9 @@ test("渠道设置按段落折叠，段落结构完整", () => {
     "whatsapp",
     "translate",
     "ai",
+    "autoreply",
   ]);
-  for (const id of ["channelsModal", "channelsClose", "telegramForm", "whatsappForm", "translateForm", "aiForm"]) {
+  for (const id of ["channelsModal", "channelsClose", "telegramForm", "whatsappForm", "translateForm", "aiForm", "autoReplyForm"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} 被改丢了`);
   }
 });
