@@ -612,6 +612,10 @@ function applyRoleScope() {
   if (wipeAllBtn) wipeAllBtn.hidden = !superAdmin;
   const bulkDeleteBtn = $("#bulkSelectDelete");
   if (bulkDeleteBtn) bulkDeleteBtn.hidden = !superAdmin;
+  // 勾选就是为批量删除准备的，别的角色留着只会点了没反应
+  const selectBtn = $("#toggleSelectBtn");
+  if (selectBtn) selectBtn.hidden = !superAdmin;
+  if (!superAdmin && state.bulkSelect) exitBulkSelect();
   if (!isAdmin && state.filters.scope !== "mine") state.filters.scope = "mine";
   $$(".scope-tab").forEach(tab => tab.classList.toggle("active", tab.dataset.scope === state.filters.scope));
 }
@@ -3169,16 +3173,34 @@ function toggleConversationSelected(id) {
   updateConversationItemSelected(id);
 }
 
+function toggleSelectAll() {
+  const items = visibleConversations();
+  const allSelected = items.length > 0 && items.every(item => state.bulkSelected.has(item.id));
+  for (const item of items) {
+    if (allSelected) state.bulkSelected.delete(item.id);
+    else state.bulkSelected.add(item.id);
+  }
+  for (const item of items) updateConversationItemSelected(item.id);
+  renderBulkSelectFooter();
+}
+
 function renderBulkSelectFooter() {
   const footer = $("#bulkSelectFooter");
   const count = state.bulkSelected.size;
   $("#bulkSelectCount").textContent = `已选 ${count} 个`;
   footer.hidden = !state.bulkSelect;
   $("#bulkSelectDelete").disabled = count === 0;
+  const allBtn = $("#bulkSelectAll");
+  if (allBtn) {
+    const total = state.bulkSelect ? visibleConversations().length : 0;
+    allBtn.hidden = !state.bulkSelect;
+    allBtn.disabled = total === 0;
+    allBtn.textContent = total > 0 && count >= total ? "取消全选" : "全选";
+  }
   $("#bulkBar").classList.toggle("active", state.bulkSelect);
   const toggle = $("#toggleSelectBtn");
-  toggle.textContent = state.bulkSelect ? "取消勾选" : "勾选";
-  toggle.title = state.bulkSelect ? "退出勾选模式" : "进入勾选模式，批量删除会话";
+  toggle.textContent = state.bulkSelect ? "取消勾选" : "勾选删除";
+  toggle.title = state.bulkSelect ? "退出勾选模式" : "进入勾选模式，批量删除客户会话";
 }
 
 function updateConversationItemSelected(id) {
@@ -10572,6 +10594,7 @@ function bindEvents() {
   $("#cleanOldBtn").addEventListener("click", cleanOldConversations);
   $("#wipeAllBtn").addEventListener("click", wipeAllConversations);
   $("#bulkSelectCancel").addEventListener("click", exitBulkSelect);
+  $("#bulkSelectAll").addEventListener("click", toggleSelectAll);
   $("#bulkSelectDelete").addEventListener("click", deleteBulkSelected);
   $("#customerClose").addEventListener("click", () => { $("#customerPanel").hidden = true; });
   $("#tagForm").addEventListener("submit", event => {

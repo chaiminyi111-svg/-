@@ -1005,3 +1005,14 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 后端 `src/translate.js` 的 `status()` 多返回 `recentLanguages`：出站译文的目标语言（**记在 `messages.meta_json.targetLanguage`，不是 `translation_language` 列，那列只有入站才写**）+ `conversations.reply_language`，按次数降序、次数相同看谁更近，最多 6 个，只保留 `LANGUAGES` 里认识的语言。
 - 前端 `public/app.js` 的 `orderedLanguages()` 把 recent 提到最前、其余保持原顺序，用在会话内「回复语言」下拉和分组默认语言下拉；客服手动改语言后 `rememberRecentLanguage()` 本地立即把它提到最前，不用刷新。
 - 坑：SQL 别名别叫 `language`，`messages` 表本来就有 `language` 列，`HAVING language ...` 会解析成那个列（出站是 NULL），整段统计直接空掉。用 `lang` 并放到外层 `WHERE`。
+
+## 超管勾选删除客户（2026-12-20）
+
+老板说「超管要能勾选删除聊天客户」，其实功能早就写好了，问题是 `#bulkBar`（含「勾选」按钮）被塞在 `#sidebarFilters` 折叠面板里，
+面板默认收起 → 超管根本看不到按钮，只能去点「删除全部」。
+
+- `public/index.html`：`#bulkBar` 挪到筛选面板外面，紧贴列表上方；按钮文案改「勾选删除」
+- `public/app.js`：`#toggleSelectBtn` 只给超管（`applyRoleScope`），角色不对自动 `exitBulkSelect()`；新增 `#bulkSelectAll` 全选/取消全选（只选当前 `visibleConversations()`）
+- 勾选 → `#bulkSelectFooter`（已选 N 个 / 全选 / 取消 / 删除所选）→ 确认 → `POST /api/conversations/bulk-delete { ids }`（`requireSuperAdmin`）→ 写墓碑
+- 组长（admin）只能看到「按日分组」，看不到「勾选删除」
+- 测试：`test/bulk-select-delete.test.js`（结构守卫：bulkBar 必须在 sidebarFilters 之外；角色守卫；全选；确认文案）；`test/modals.test.js` 里原来断言 bulkBar 在面板内的用例同步改了

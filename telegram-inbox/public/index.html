@@ -248,15 +248,17 @@
         </section>
         </details>
 
+        </div>
         <div id="bulkBar" class="bulk-bar" hidden>
           <button id="dayGroupBtn" class="bulk-btn" type="button" aria-pressed="false"
             title="把昨日和更早的会话收进「昨日」「更早」标题，不和今天的混在一起">按日分组</button>
-          <button id="toggleSelectBtn" class="bulk-btn" type="button">勾选</button>
-        </div>
+          <button id="toggleSelectBtn" class="bulk-btn" type="button"
+            title="勾选客户批量删除（只有超级管理员能用）">勾选删除</button>
         </div>
         <div id="bulkSelectFooter" class="bulk-select-footer" hidden>
           <span id="bulkSelectCount">已选 0 个</span>
           <div class="bulk-footer-actions">
+            <button id="bulkSelectAll" class="bulk-btn" type="button">全选</button>
             <button id="bulkSelectCancel" class="bulk-btn" type="button">取消</button>
             <button id="bulkSelectDelete" class="bulk-btn danger" type="button" disabled>删除所选</button>
           </div>
