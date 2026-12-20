@@ -197,6 +197,24 @@ function languageName(code) {
   return LANGUAGE_LABELS[normalized] || LANGUAGE_LABELS[normalized.split("-")[0]] || normalized;
 }
 
+// 用过的语言排前面：最近/最常用的一眼就能选到，剩下的保持原来的顺序
+function orderedLanguages(languages, recent) {
+  const list = Array.isArray(languages) ? languages : [];
+  const byCode = new Map(list.map(item => [item.code, item]));
+  const head = [];
+  for (const code of Array.isArray(recent) ? recent : []) {
+    const item = byCode.get(code);
+    if (item && !head.includes(item)) head.push(item);
+  }
+  return [...head, ...list.filter(item => !head.includes(item))];
+}
+
+function rememberRecentLanguage(code) {
+  if (!code || !state.translate) return;
+  const current = Array.isArray(state.translate.recentLanguages) ? state.translate.recentLanguages : [];
+  state.translate.recentLanguages = [code, ...current.filter(item => item !== code)].slice(0, 6);
+}
+
 function currentTheme() {
   return document.documentElement.dataset.theme || "sunset";
 }
@@ -302,7 +320,7 @@ const state = {
   leadTimer: null,
   sidebarTimer: null,
   viewerDays: 1,
-  translate: { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" },
+  translate: { configured: false, source: "none", languages: [], recentLanguages: [], defaultTarget: "zh-CN" },
   contact: { visible: false, enabled: false, telegram: "", wechat: "", note: "", qr: "" },
   groupReplyLanguage: "auto",
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
@@ -864,7 +882,7 @@ function showLogin() {
   state.stats = null;
   state.sidebarStats = null;
   state.viewerDays = 1;
-  state.translate = { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" };
+  state.translate = { configured: false, source: "none", languages: [], recentLanguages: [], defaultTarget: "zh-CN" };
   state.channels = { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null };
   state.cannedReplies = [];
   state.editingCannedId = null;
@@ -1040,7 +1058,7 @@ async function loadTranslateConfig() {
       if (item?.code) LANGUAGE_LABELS[item.code] = item.label || item.code;
     }
   } catch {
-    state.translate = { configured: false, source: "none", languages: [], defaultTarget: "zh-CN" };
+    state.translate = { configured: false, source: "none", languages: [], recentLanguages: [], defaultTarget: "zh-CN" };
   }
   if (state.active) renderChatHeader();
 }
@@ -2849,6 +2867,7 @@ async function changeReplyLanguage() {
       body: { replyLanguage }
     });
     if (data?.conversation) Object.assign(conversation, data.conversation);
+    rememberRecentLanguage(replyLanguage);
     renderReplyLanguageOptions(conversation);
     showToast(
       replyLanguage
@@ -2887,9 +2906,12 @@ function renderReplyLanguageOptions(conversation) {
   auto.textContent = detected ? `跟随客户（${languageName(detected)}）` : "跟随客户（自动识别）";
   select.appendChild(auto);
 
-  const languages = (state.translate.languages || []).length
-    ? state.translate.languages
-    : FALLBACK_LANGUAGES.map(([code, label]) => ({ code, label }));
+  const languages = orderedLanguages(
+    (state.translate.languages || []).length
+      ? state.translate.languages
+      : FALLBACK_LANGUAGES.map(([code, label]) => ({ code, label })),
+    state.translate.recentLanguages
+  );
   for (const item of languages) {
     const option = document.createElement("option");
     option.value = item.code;
@@ -8196,9 +8218,12 @@ function renderGroupReplyLanguage() {
 
   const group = (state.groups || []).find(item => Number(item.id) === Number(state.me.groupId));
   const current = group?.defaultReplyLanguage || state.groupReplyLanguage || "auto";
-  const languages = (state.translate?.languages || []).length
-    ? state.translate.languages
-    : FALLBACK_LANGUAGES.map(([code, label]) => ({ code, label }));
+  const languages = orderedLanguages(
+    (state.translate?.languages || []).length
+      ? state.translate.languages
+      : FALLBACK_LANGUAGES.map(([code, label]) => ({ code, label })),
+    state.translate?.recentLanguages
+  );
 
   select.replaceChildren();
   const auto = document.createElement("option");
