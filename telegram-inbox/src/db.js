@@ -3,6 +3,7 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { hashPassword } = require("./auth");
 const { generatePassword, nowIso, sha256 } = require("./util");
+const { backfillConversationLanguage } = require("./language");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -244,6 +245,9 @@ function openDatabase(dbPath) {
   // 客服手动指定的回复语言，优先级高于自动识别的 detected_language
   ensureColumn(db, "conversations", "reply_language", "TEXT");
   // 最后一条客户消息的时间：会话列表只按它排，客服自己回复不会把会话顶到最上面
+  if (ensureColumn(db, "conversations", "language_locked", "INTEGER NOT NULL DEFAULT 0")) {
+    backfillConversationLanguage(db);
+  }
   if (ensureColumn(db, "conversations", "last_inbound_at", "TEXT")) {
     backfillLastInboundAt(db);
   }

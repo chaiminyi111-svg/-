@@ -970,3 +970,15 @@ sudo -u inbox DATABASE_PATH=... node scripts/copy-canned-template.js --from <用
 - 顺带影响：`groups.js` 的 `REPLY_LANGUAGE_CODES`、组默认语言校验、`languageLabel()`、前端 `languageName()` 都自动跟着扩展。
 - 加语言只要往这两个数组里加一对 code/label，不用改别处。
 - 测试：`test/languages.test.js`（马来语标签、会话 PATCH replyLanguage=ms）、`test/language-labels.test.js`（57 条中文名 + 前后端一致）。
+
+## 客户语言显示（2026-12-19 修）
+
+老板反馈「怎么无法显示客户语言的信息了」。两个原因：
+
+1. **WhatsApp Web 补录历史消息的分支没调 `recordConversationLanguage`**（只在实时分支调了）。重连/重新扫码后整批老会话按补录入库，语言全空 —— 线上 28 个会话里 25 个没语言就是这么来的。现在 `if (changed)` 统一在分支外调一次，实时和补录都记。
+2. **只有「Hi / Si / OK」这种短句的会话原来干脆不记语言**，界面就空着。现在改成两级：
+   - 整句 → 直接定调并**锁住**（`conversations.language_locked = 1`），之后客户回 OK/YES 不会带偏（TASK-1 的规则保留）
+   - 短句 → 先记成**临时值**（`language_locked = 0`），界面有东西看；等客户说整句自动换成锁定的语言
+   - 客服手动改 `reply_language` 仍优先，不受影响
+3. 老库自动回填：`language_locked` 列新增时跑 `backfillConversationLanguage()`，已识别的锁住，没识别的按**最早一条客户消息**补（整句优先，找不到整句就用短句做临时值）。
+4. 回归守卫：`test/language-lock.test.js` 里有条源码级断言，补录分支漏调 `recordConversationLanguage` 会直接红。
