@@ -262,6 +262,7 @@ function openDatabase(dbPath) {
   }
   ensureColumn(db, "groups", "default_reply_language", "TEXT NOT NULL DEFAULT 'auto'");
   ensureColumn(db, "conversations", "first_response_at", "TEXT");
+  ensureColumn(db, "conversations", "auto_replied_at", "TEXT");
   ensureColumn(db, "conversations", "resolved_at", "TEXT");
   ensureColumn(db, "messages", "language", "TEXT");
   ensureColumn(db, "messages", "translated_body", "TEXT");

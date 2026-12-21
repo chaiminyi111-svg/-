@@ -408,7 +408,7 @@ function renderShareCardPage({ card, targetUrl, imageUrl, shareUrl }) {
 </html>`;
 }
 
-function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai }) {
+function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai, autoReply }) {
   const site = createSiteService({ db });
   // 「谁正在回复这个客户」：内存里存 12 秒，前端每 4 秒续一次
   const typing = createTypingTracker({ ttlMs: 12000 });
@@ -1464,6 +1464,30 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!removed) return jsonError(res, 404, "分享卡不存在");
     audit(db, req.user.id, "share_card.deleted", "share_card", String(id));
     res.json({ ok: true });
+  });
+
+  // 自动回复：客户不在线时（默认）自动回一句，内容和触发条件由超管/组长设置
+  app.get("/api/admin/auto-reply", requireAdmin, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    res.json({ autoReply: autoReply.status() });
+  });
+
+  app.post("/api/admin/auto-reply", requireAdmin, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    try {
+      const saved = autoReply.save({
+        enabled: req.body?.enabled,
+        text: req.body?.text,
+        trigger: req.body?.trigger,
+        cooldownMinutes: req.body?.cooldownMinutes
+      });
+      audit(db, req.user.id, "auto_reply.updated", "setting", "auto_reply",
+        JSON.stringify({ enabled: saved.enabled, trigger: saved.trigger, cooldownMinutes: saved.cooldownMinutes }));
+      res.json({ autoReply: saved });
+    } catch (error) {
+      if (error instanceof Error && error.code) return jsonError(res, 400, error.message);
+      throw error;
+    }
   });
 
   app.get("/api/admin/translate", requireAdmin, (req, res) => {

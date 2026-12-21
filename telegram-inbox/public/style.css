@@ -299,6 +299,45 @@ textarea {
 
 .ghost:hover { border-color: #bfd3e3; background: #f8fbfd; }
 
+/* 自动回复快捷开关：顶栏和各面板头部都用这一套 */
+.auto-reply-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: #6b7f92;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.auto-reply-switch:hover { border-color: #bfd3e3; background: #f8fbfd; }
+.auto-reply-switch .ar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c3d0da;
+  flex: none;
+}
+.auto-reply-switch .ar-state { font-weight: 700; }
+.auto-reply-switch.on {
+  border-color: #b7e2c9;
+  background: #eefaf3;
+  color: #1f7a4d;
+}
+.auto-reply-switch.on .ar-dot {
+  background: #22a05f;
+  box-shadow: 0 0 0 3px rgba(34, 160, 95, .16);
+}
+.auto-reply-switch:disabled { opacity: .55; cursor: default; }
+@media (max-width: 860px) {
+  .topbar .auto-reply-switch .ar-label { display: none; }
+}
+
 .icon-button {
   width: 34px;
   height: 34px;
@@ -6182,3 +6221,24 @@ body.image-viewer-open { overflow: hidden; }
 .landing-cell.is-idle .landing-short {
   color: #9aa7b4;
 }
+
+/* 自动回复开关：各主题给 .ghost 的底色会压掉开关的开启态，这里按主题再补一层 */
+:root[data-theme] .auto-reply-switch.on {
+  background: rgba(34, 170, 100, .18);
+  border-color: var(--green);
+  color: var(--ui-ink);
+}
+:root[data-theme] .auto-reply-switch.on .ar-dot { background: var(--green); }
+
+/* 自动回复的气泡留在会话里给客服回看：虚线浅色 + 标签，一眼看出不是客服本人发的 */
+.message-row.out.auto-reply .bubble {
+  background: var(--ui-bubble-in, linear-gradient(145deg, #f4f9fd, #e8f2fa));
+  border: 1px dashed var(--ui-bubble-in-border, #a9cde4);
+  color: var(--ui-bubble-in-text, #2b4a5f);
+  box-shadow: none;
+}
+.message-row.out.auto-reply .bubble a,
+.message-row.out.auto-reply .file-link { color: inherit; }
+.message-row.out.auto-reply .message-time { text-align: right; }
+.message-row.auto-reply .message-sender { text-align: right; margin: 0 2px 4px 0; }
+.auto-reply-tag { font-weight: 600; letter-spacing: .02em; }

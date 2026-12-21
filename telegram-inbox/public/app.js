@@ -324,7 +324,9 @@ const state = {
   contact: { visible: false, enabled: false, telegram: "", wechat: "", note: "", qr: "" },
   groupReplyLanguage: "auto",
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
-  channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null },
+  channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null, autoReply: null },
+  // 自动回复的全局状态：顶栏和各面板上的快捷开关都读这一份
+  autoReply: null,
   admin: { system: null, users: [], audit: null, backups: [], diagnostics: null, security: null, tab: "overview" },
   whatsappWebPollTimer: null,
   ai: {
@@ -566,6 +568,7 @@ async function enterInbox() {
   loadAlerts();
   refreshAccountStatus();
   refreshPresence();
+  loadAutoReplyState();
   if (!state.accountStatusTimer) {
     state.accountStatusTimer = setInterval(refreshAccountStatus, 60000);
   }
@@ -2470,11 +2473,21 @@ function buildMessageRow(message) {
   const stack = document.createElement("div");
   stack.className = "message-stack";
 
+  const autoReply = out && Boolean(message.meta?.autoReply);
+  if (autoReply) row.classList.add("auto-reply");
+
   if (!out) {
     const sender = document.createElement("div");
     sender.className = "message-sender";
     sender.textContent = message.senderName || "联系人";
     stack.appendChild(sender);
+  } else if (autoReply) {
+    // 客服回来要一眼看出这条是系统自动发的，不是自己回的
+    const tag = document.createElement("div");
+    tag.className = "message-sender auto-reply-tag";
+    tag.textContent = "自动回复";
+    tag.title = "系统自动发的，客户还在等真人回复";
+    stack.appendChild(tag);
   }
 
   const bubble = document.createElement("div");
@@ -6368,16 +6381,19 @@ function renderChannelSettings() {
   renderWhatsAppWebSettings();
   renderTranslateSettings();
   renderAiSettings();
+  renderAutoReplySettings();
 }
 
 async function loadChannelSettings() {
-  const [telegramResult, whatsappResult, whatsappWebResult, translateResult, aiResult] = await Promise.allSettled([
-    api("/api/admin/telegram"),
-    api("/api/admin/whatsapp"),
-    api("/api/admin/whatsapp-web"),
-    api("/api/admin/translate"),
-    api("/api/admin/ai")
-  ]);
+  const [telegramResult, whatsappResult, whatsappWebResult, translateResult, aiResult, autoReplyResult] =
+    await Promise.allSettled([
+      api("/api/admin/telegram"),
+      api("/api/admin/whatsapp"),
+      api("/api/admin/whatsapp-web"),
+      api("/api/admin/translate"),
+      api("/api/admin/ai"),
+      api("/api/admin/auto-reply")
+    ]);
 
   if (telegramResult.status === "fulfilled") {
     state.channels.telegram = telegramResult.value.telegram;
@@ -6424,6 +6440,14 @@ async function loadChannelSettings() {
     setChannelError("aiError", aiResult.reason.message);
     $("#aiDot").className = "channel-dot off";
     $("#aiStatusText").textContent = "读取配置失败";
+  }
+
+  if (autoReplyResult.status === "fulfilled") {
+    state.channels.autoReply = autoReplyResult.value.autoReply;
+  } else {
+    setChannelError("autoReplyError", autoReplyResult.reason.message);
+    $("#autoReplyDot").className = "channel-dot off";
+    $("#autoReplyStatusText").textContent = "读取配置失败";
   }
 
   renderChannelSettings();
@@ -7278,11 +7302,14 @@ async function openChannelsModal() {
   $("#whatsappWebQr").removeAttribute("src");
   $("#translateStatusText").textContent = "正在检查配置…";
   $("#aiStatusText").textContent = "正在检查配置…";
+  $("#autoReplyStatusText").textContent = "正在检查配置…";
+  $("#autoReplyDot").className = "channel-dot";
   setChannelError("channelError", "");
   setChannelError("whatsappError", "");
   setChannelError("whatsappWebError", "");
   setChannelError("translateError", "");
   setChannelError("aiError", "");
+  setChannelError("autoReplyError", "");
   setChannelError("shareCardError", "");
   await Promise.all([loadChannelSettings(), loadSupportLinks(), loadSupportImage(), loadShareCards()]);
 }
@@ -7573,6 +7600,112 @@ async function saveAiSettings(event) {
   } finally {
     button.disabled = false;
     button.textContent = "保存 AI 配置";
+  }
+}
+
+function renderAutoReplySettings() {
+  const settings = state.channels.autoReply || {};
+  const on = Boolean(settings.enabled);
+  $("#autoReplyDot").className = "channel-dot " + (on ? "on" : "off");
+  const triggerLabel = (settings.triggers || []).find(item => item.code === settings.trigger)?.label || "没有客服在线时";
+  $("#autoReplyStatusText").textContent = on
+    ? `已开启 · ${triggerLabel} · ${settings.cooldownMinutes ?? 60} 分钟内同一客户只回一次`
+    : "未开启";
+  $("#autoReplyEnabled").checked = on;
+  $("#autoReplyTrigger").value = settings.trigger || "offline";
+  $("#autoReplyText").value = settings.text || "";
+  $("#autoReplyCooldown").value = String(settings.cooldownMinutes ?? 60);
+}
+
+async function saveAutoReplySettings(event) {
+  event.preventDefault();
+  const button = $("#autoReplySaveBtn");
+  button.disabled = true;
+  button.textContent = "保存中…";
+  setChannelError("autoReplyError", "");
+  try {
+    const data = await api("/api/admin/auto-reply", {
+      method: "POST",
+      body: {
+        enabled: $("#autoReplyEnabled").checked,
+        trigger: $("#autoReplyTrigger").value,
+        text: $("#autoReplyText").value,
+        cooldownMinutes: Number($("#autoReplyCooldown").value) || 0
+      }
+    });
+    state.channels.autoReply = data.autoReply;
+    state.autoReply = data.autoReply;
+    renderAutoReplySettings();
+    renderAutoReplyToggles();
+    showToast(data.autoReply.enabled ? "自动回复已开启" : "自动回复已关闭", "success");
+  } catch (error) {
+    setChannelError("autoReplyError", error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "保存自动回复";
+  }
+}
+
+const AUTO_REPLY_TRIGGER_LABELS = {
+  offline: "没有客服在线时",
+  after_hours: "非工作时间",
+  always: "每条新消息都回"
+};
+
+async function loadAutoReplyState() {
+  if (!isAdminUser()) {
+    state.autoReply = null;
+    renderAutoReplyToggles();
+    return;
+  }
+  try {
+    const data = await api("/api/admin/auto-reply");
+    state.autoReply = data.autoReply || null;
+  } catch {
+    state.autoReply = null;
+  }
+  renderAutoReplyToggles();
+}
+
+function renderAutoReplyToggles() {
+  const data = state.autoReply || state.channels.autoReply;
+  const show = Boolean(isAdminUser() && data);
+  const on = Boolean(data?.enabled);
+  for (const button of $$("[data-auto-reply-toggle]")) {
+    button.hidden = !show;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    const stateEl = button.querySelector(".ar-state");
+    if (stateEl) stateEl.textContent = on ? "开" : "关";
+    button.title = on
+      ? `自动回复已开启（${AUTO_REPLY_TRIGGER_LABELS[data.trigger] || "没有客服在线时"}），点一下关闭`
+      : "自动回复已关闭，点一下开启：客服不在线时自动回客户消息";
+  }
+}
+
+let autoReplyToggling = false;
+async function toggleAutoReplyQuick() {
+  if (autoReplyToggling) return;
+  const current = state.autoReply || state.channels.autoReply;
+  if (!current) {
+    showToast("自动回复状态还没读出来，稍后再点一次", "error");
+    return;
+  }
+  const next = !current.enabled;
+  autoReplyToggling = true;
+  for (const button of $$("[data-auto-reply-toggle]")) button.disabled = true;
+  try {
+    const data = await api("/api/admin/auto-reply", { method: "POST", body: { enabled: next } });
+    state.autoReply = data.autoReply;
+    if (state.channels.autoReply) state.channels.autoReply = data.autoReply;
+    showToast(next ? "自动回复已开启" : "自动回复已关闭", "success");
+    if ($("#autoReplyForm")) renderAutoReplySettings();
+  } catch (error) {
+    showToast(error.message || "自动回复开关失败", "error");
+  } finally {
+    autoReplyToggling = false;
+    for (const button of $$("[data-auto-reply-toggle]")) button.disabled = false;
+    renderAutoReplyToggles();
   }
 }
 
@@ -10808,6 +10941,10 @@ $("#fileInput").addEventListener("change", event => {
     $("#channelsModal").classList.remove("modal-stacked");
   });
   $("#aiForm").addEventListener("submit", saveAiSettings);
+  $("#autoReplyForm").addEventListener("submit", saveAutoReplySettings);
+  for (const button of $$("[data-auto-reply-toggle]")) {
+    button.addEventListener("click", toggleAutoReplyQuick);
+  }
   $("#aiPreset").addEventListener("change", applyAiPreset);
   $("#aiBaseUrl").addEventListener("input", updateAiPresetHint);
   $("#aiTestBtn").addEventListener("click", testAiConnection);

@@ -8,6 +8,7 @@ const { createWhatsAppWebService } = require("./src/whatsapp-web");
 const { createAccountsService } = require("./src/accounts");
 const { createTranslateService } = require("./src/translate");
 const { createAIService } = require("./src/ai");
+const { createAutoReplyService } = require("./src/auto-reply");
 const { createOpsService } = require("./src/ops");
 const { createWatchdog } = require("./src/watchdog");
 const { createApp } = require("./src/app");
@@ -40,24 +41,23 @@ async function main() {
   const whatsapp = createWhatsAppService({ db, config, logger, broadcaster, translate, hooks });
   const whatsappWeb = createWhatsAppWebService({ db, config, logger, broadcaster, translate, hooks });
   const accounts = createAccountsService({ db, config, logger, broadcaster, translate, hooks });
-  const ai = createAIService({
-    db,
-    config,
-    logger,
-    broadcaster,
-    sendReply: (conversation, text, user, options) => {
-      if (conversation.account_id) {
-        return accounts.sendReply(conversation, text, user, options);
-      }
-      const channel = conversation.channel || "telegram";
-      const service = channel === "whatsapp" ? whatsapp
-        : channel === "whatsapp_web" ? whatsappWeb
-          : telegram;
-      return service.sendReply(conversation, text, user, options);
+  const sendReply = (conversation, text, user, options) => {
+    if (conversation.account_id) {
+      return accounts.sendReply(conversation, text, user, options);
     }
-  });
-  hooks.onInbound = event => ai.handleInbound(event);
-  const app = createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai });
+    const channel = conversation.channel || "telegram";
+    const service = channel === "whatsapp" ? whatsapp
+      : channel === "whatsapp_web" ? whatsappWeb
+        : telegram;
+    return service.sendReply(conversation, text, user, options);
+  };
+  const ai = createAIService({ db, config, logger, broadcaster, sendReply });
+  const autoReply = createAutoReplyService({ db, config, logger, broadcaster, sendReply, ai });
+  hooks.onInbound = event => {
+    ai.handleInbound(event);
+    return autoReply.handleInbound(event);
+  };
+  const app = createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broadcaster, logger, translate, ai, autoReply });
 
   const ops = createOpsService({
     db,
