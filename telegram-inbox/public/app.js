@@ -149,9 +149,13 @@ const PHONE_REGIONS = [
 ].sort((a, b) => b.code.length - a.code.length);
 
 function regionFromPhone(chatId) {
-  const remote = String(chatId || "").split("@")[0].replace(/\D/g, "");
-  if (remote.length < 8) return null;
-  const hit = PHONE_REGIONS.find(item => remote.startsWith(item.code));
+  const raw = String(chatId || "");
+  // @lid 是 WhatsApp 的隐私 ID（waweb:24:35742784995411@lid），里面不是手机号，
+  // 硬取数字会把号段认错，只能退回按语言猜
+  if (/@lid$/i.test(raw)) return null;
+  const tail = raw.split("@")[0].split(":").pop().replace(/^\+/, "");
+  if (!/^\d{8,15}$/.test(tail)) return null;
+  const hit = PHONE_REGIONS.find(item => tail.startsWith(item.code));
   return hit ? { country: hit.country, tz: hit.tz, source: "phone" } : null;
 }
 

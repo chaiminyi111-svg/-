@@ -65,6 +65,15 @@ test("客户地区：拉美西语国家靠号段分开，不被当成西班牙",
   assert.equal(spain.country, "西班牙");
   assert.equal(spain.tz, "Europe/Madrid");
 
+  // WhatsApp 的 @lid 隐私 ID 里没有手机号，不能当成号段来认
+  const lid = helpers.customerRegion({ channel: "whatsapp_web", chatId: "waweb:24:35742784995411@lid", detectedLanguage: "es" });
+  assert.equal(lid.country, "西班牙语区", "@lid 只能按语言兜底");
+  assert.equal(lid.source, "language");
+
+  // 带账号前缀的真手机号仍然认得出
+  const prefixed = helpers.customerRegion({ channel: "whatsapp_web", chatId: "waweb:24:51987654321@s.whatsapp.net" });
+  assert.equal(prefixed.country, "秘鲁");
+
   // 北美 +1 没被多米尼加的 1809 抢走
   const usa = helpers.customerRegion({ channel: "whatsapp", chatId: "12125550123@s.whatsapp.net", detectedLanguage: "en" });
   assert.equal(usa.country, "美国 / 加拿大");
