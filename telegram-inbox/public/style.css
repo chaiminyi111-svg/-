@@ -6229,3 +6229,16 @@ body.image-viewer-open { overflow: hidden; }
   color: var(--ui-ink);
 }
 :root[data-theme] .auto-reply-switch.on .ar-dot { background: var(--green); }
+
+/* 自动回复的气泡留在会话里给客服回看：虚线浅色 + 标签，一眼看出不是客服本人发的 */
+.message-row.out.auto-reply .bubble {
+  background: var(--ui-bubble-in, linear-gradient(145deg, #f4f9fd, #e8f2fa));
+  border: 1px dashed var(--ui-bubble-in-border, #a9cde4);
+  color: var(--ui-bubble-in-text, #2b4a5f);
+  box-shadow: none;
+}
+.message-row.out.auto-reply .bubble a,
+.message-row.out.auto-reply .file-link { color: inherit; }
+.message-row.out.auto-reply .message-time { text-align: right; }
+.message-row.auto-reply .message-sender { text-align: right; margin: 0 2px 4px 0; }
+.auto-reply-tag { font-weight: 600; letter-spacing: .02em; }

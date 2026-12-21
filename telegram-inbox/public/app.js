@@ -2473,11 +2473,21 @@ function buildMessageRow(message) {
   const stack = document.createElement("div");
   stack.className = "message-stack";
 
+  const autoReply = out && Boolean(message.meta?.autoReply);
+  if (autoReply) row.classList.add("auto-reply");
+
   if (!out) {
     const sender = document.createElement("div");
     sender.className = "message-sender";
     sender.textContent = message.senderName || "联系人";
     stack.appendChild(sender);
+  } else if (autoReply) {
+    // 客服回来要一眼看出这条是系统自动发的，不是自己回的
+    const tag = document.createElement("div");
+    tag.className = "message-sender auto-reply-tag";
+    tag.textContent = "自动回复";
+    tag.title = "系统自动发的，客户还在等真人回复";
+    stack.appendChild(tag);
   }
 
   const bubble = document.createElement("div");

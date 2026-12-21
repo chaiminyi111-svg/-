@@ -1049,3 +1049,14 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 主题坑：各主题用 `:root[data-theme] .ghost` 覆盖底色，会把 `.auto-reply-switch.on` 压掉；
   所以文件末尾有 `:root[data-theme] .auto-reply-switch.on` 兜底，用 `var(--green)` + `var(--ui-ink)`
 - 窄屏（<860px）顶栏只留圆点和开/关，隐藏「自动回复」文字，避免顶栏溢出
+
+### 自动回复的气泡要留着给客服回看（2026-12-21 追加）
+
+老板要求：自动回复发出去的消息气泡必须留在会话里，客服回来能看到。
+
+- 消息本身就落库（`messages`，`sender_name='自动回复'`，`meta.autoReply=true`），只有 180 天保留期会清
+- 关键点：`src/auto-reply.js` 发完后把会话的 `last_message_direction` 改回 `'in'`，
+  这样会话还留在「未回复」里（统计口径就是 `status != 'closed' AND last_message_direction = 'in'`），
+  客服回来第一眼就能看到还没人接手；真人回复后自然变回 `'out'`
+- 前端 `buildMessageRow`：出向且 `meta.autoReply` 的气泡加 `auto-reply` class + 上方「自动回复」标签，
+  样式是虚线浅色气泡（和客服自己发的实色气泡明显区分），别加 emoji，服务器字体常缺

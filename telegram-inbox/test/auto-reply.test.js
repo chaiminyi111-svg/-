@@ -21,9 +21,12 @@ function startService(t, options = {}) {
   const sent = [];
   const sendReply = async (conversation, text, user, opts) => {
     sent.push({ conversationId: conversation.id, text, user, opts });
-    // 模拟真实发送：会顺手把首响时间写上，自动回复必须再清掉
-    db.prepare("UPDATE conversations SET first_response_at = COALESCE(first_response_at, ?) WHERE id = ?")
-      .run(new Date().toISOString(), conversation.id);
+    // 模拟真实发送：会顺手把首响时间写上、把最后一条算成我方，自动回复这两样都要改回去
+    db.prepare(
+      `UPDATE conversations
+       SET first_response_at = COALESCE(first_response_at, ?), last_message_direction = 'out'
+       WHERE id = ?`
+    ).run(new Date().toISOString(), conversation.id);
     return { message: { id: sent.length, body: text } };
   };
   const autoReply = createAutoReplyService({
@@ -110,9 +113,10 @@ test("没有客服在线时，客户来消息自动回一句，内容里的 {nam
   assert.equal(ctx.sent[0].opts.meta.trigger, "offline");
   assert.equal(ctx.sent[0].opts.meta.sourceMessageId, message.id);
 
-  const after = ctx.db.prepare("SELECT auto_replied_at, first_response_at FROM conversations WHERE id = ?").get(conversation.id);
+  const after = ctx.db.prepare("SELECT auto_replied_at, first_response_at, last_message_direction FROM conversations WHERE id = ?").get(conversation.id);
   assert.ok(after.auto_replied_at, "要记下这次自动回复的时间，用来算冷却");
   assert.equal(after.first_response_at, null, "自动回复不能算客服首响");
+  assert.equal(after.last_message_direction, "in", "会话要留在「未回复」里，客服回来才看得到");
 });
 
 test("有客服在线就不自动回；切换成「每条都回」才回", async t => {
@@ -350,4 +354,16 @@ test("顶栏和各面板头部都有自动回复快捷开关，点一下就开�
 
   const css = read("public/style.css");
   assert.match(css, /\.auto-reply-switch\.on/, "开启状态要有明显样式");
+});
+
+test("自动回复的气泡带「自动回复」标签，客服回来能分清是谁发的", () => {
+  const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  const app = read("public/app.js");
+  assert.match(app, /const autoReply = out && Boolean\(message\.meta\?\.autoReply\)/);
+  assert.match(app, /tag\.className = "message-sender auto-reply-tag";/);
+  assert.match(app, /tag\.textContent = "自动回复";/);
+
+  const css = read("public/style.css");
+  assert.match(css, /\.message-row\.out\.auto-reply \.bubble \{/);
+  assert.match(css, /border: 1px dashed/, "自动回复气泡要跟客服自己的气泡长得不一样");
 });

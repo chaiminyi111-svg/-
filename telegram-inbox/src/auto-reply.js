@@ -169,10 +169,14 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
     const result = await sendReply(latest, body, systemUser, {
       meta: { autoReply: true, trigger, sourceMessageId: message.id }
     });
-    // 自动回复不算客服首响，否则「平均首响」会被机器刷成 1 秒
-    if (!hadFirstResponse) {
-      db.prepare("UPDATE conversations SET first_response_at = NULL WHERE id = ?").run(latest.id);
-    }
+    // 自动回复不算客服首响，否则「平均首响」会被机器刷成 1 秒；
+    // 「最后一条」仍按客户消息算，会话留在「未回复」里，客服回来才看得到
+    db.prepare(
+      `UPDATE conversations
+       SET first_response_at = CASE WHEN ? = 1 THEN first_response_at ELSE NULL END,
+           last_message_direction = 'in'
+       WHERE id = ?`
+    ).run(hadFirstResponse ? 1 : 0, latest.id);
     logger?.info(`自动回复已发送（会话 ${latest.id}，${trigger}）：${body.slice(0, 40)}`);
     return { status: "sent", message: result?.message || null };
   }
