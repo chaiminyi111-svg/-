@@ -1070,3 +1070,17 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 装完先 `node --check`，再 grep 兜底：`src/app.js` 里不该出现 `document.readyState`
 - 重启后要轮询 `/api/health` 最多 60 秒再判定成败；5 秒就判定会把正常启动误判成失败
 - 判定失败自动回滚（`cp -a 备份/src/. 应用/src/`）要等回滚后的健康检查通过再收工
+
+### 自动回复：跟着在线人数自动开关，内容只有超管能改（2026-12-21 追加）
+
+老板要求：在线员工 0 人自动开始回，有人上线自动停；员工可以自己开关，但**改不了回复内容**。
+
+- `src/auto-reply.js` 的 `resolve()` 是唯一判定入口，优先级：总开关(`enabled`) > 员工开关(`staffSwitch`: `auto|on|off`) > 在线人数
+- `followPresence` 只对 `trigger === "offline"` 生效；「每条都回」「非工作时间」按各自规则，别把它也套上去
+- `handlePresenceChange()` 在 `broadcastPresence()` 里调用：在线人数 0 ↔ 有人的**bucket 变化**时把 `staffSwitch` 清回 `auto`
+  （所以员工手动开的，只要有人上线/下线一次就回到自动模式，符合「有人上线自动取消」）
+- 权限：`POST /api/admin/auto-reply`（内容/总开关/跟随开关）只有超管；`POST /api/auto-reply/switch` 是客服/组长/超管都能用的开关；
+  `GET /api/auto-reply` 给所有员工读状态（`canEdit` 标记能不能改内容），统计员(viewer) 一律 403
+- 前端：顶栏 `.auto-reply-switch` 现在对所有员工可见（`isStaffUser()`），`auto` class = 跟随在线人数（虚线边）；
+  渠道设置面板里 `renderAutoReplySettings()` 按 `isSuperAdminUser()` 禁用输入并隐藏保存按钮
+- 状态广播走 SSE `{type:"auto-reply", autoReply}`；`presence` 事件也会触发前端重读一次
