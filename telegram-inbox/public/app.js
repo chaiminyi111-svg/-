@@ -79,6 +79,53 @@ const LANGUAGE_REGIONS = {
   en: { country: "英语区", tz: "" }
 };
 
+// 同一种语言跨好几个国家时，光看语言猜不出客户在哪，这里列出可能的国家和时区（靠前的先显示）
+const LANGUAGE_REGION_CANDIDATES = {
+  // 西语：西班牙 + 拉美，靠语言完全分不出来
+  es: [
+    ["墨西哥", "America/Mexico_City"], ["哥伦比亚", "America/Bogota"], ["西班牙", "Europe/Madrid"],
+    ["秘鲁", "America/Lima"], ["阿根廷", "America/Argentina/Buenos_Aires"], ["委内瑞拉", "America/Caracas"],
+    ["智利", "America/Santiago"], ["厄瓜多尔", "America/Guayaquil"], ["玻利维亚", "America/La_Paz"],
+    ["危地马拉", "America/Guatemala"], ["古巴", "America/Havana"], ["多米尼加", "America/Santo_Domingo"],
+    ["巴拉圭", "America/Asuncion"], ["乌拉圭", "America/Montevideo"], ["美国", "America/New_York"],
+    ["巴拿马", "America/Panama"], ["哥斯达黎加", "America/Costa_Rica"], ["洪都拉斯", "America/Tegucigalpa"],
+    ["萨尔瓦多", "America/El_Salvador"], ["尼加拉瓜", "America/Managua"]
+  ],
+  en: [
+    ["美国", "America/New_York"], ["英国", "Europe/London"], ["加拿大", "America/Toronto"],
+    ["澳大利亚", "Australia/Sydney"], ["菲律宾", "Asia/Manila"], ["印度", "Asia/Kolkata"],
+    ["尼日利亚", "Africa/Lagos"], ["南非", "Africa/Johannesburg"], ["新加坡", "Asia/Singapore"]
+  ],
+  pt: [
+    ["巴西", "America/Sao_Paulo"], ["葡萄牙", "Europe/Lisbon"],
+    ["安哥拉", "Africa/Luanda"], ["莫桑比克", "Africa/Maputo"]
+  ],
+  ar: [
+    ["沙特", "Asia/Riyadh"], ["埃及", "Africa/Cairo"], ["阿联酋", "Asia/Dubai"],
+    ["阿尔及利亚", "Africa/Algiers"], ["摩洛哥", "Africa/Casablanca"], ["伊拉克", "Asia/Baghdad"],
+    ["约旦", "Asia/Amman"], ["科威特", "Asia/Kuwait"]
+  ],
+  fr: [
+    ["法国", "Europe/Paris"], ["加拿大", "America/Toronto"], ["比利时", "Europe/Brussels"],
+    ["瑞士", "Europe/Zurich"], ["塞内加尔", "Africa/Dakar"], ["科特迪瓦", "Africa/Abidjan"],
+    ["摩洛哥", "Africa/Casablanca"], ["刚果（金）", "Africa/Kinshasa"]
+  ],
+  zh: [
+    ["中国", "Asia/Shanghai"], ["中国台湾", "Asia/Taipei"], ["中国香港", "Asia/Hong_Kong"],
+    ["新加坡", "Asia/Singapore"], ["马来西亚", "Asia/Kuala_Lumpur"]
+  ],
+  de: [["德国", "Europe/Berlin"], ["奥地利", "Europe/Vienna"], ["瑞士", "Europe/Zurich"]],
+  it: [["意大利", "Europe/Rome"], ["瑞士", "Europe/Zurich"]],
+  ru: [
+    ["俄罗斯", "Europe/Moscow"], ["哈萨克斯坦", "Asia/Almaty"],
+    ["白俄罗斯", "Europe/Minsk"], ["吉尔吉斯斯坦", "Asia/Bishkek"]
+  ],
+  ms: [["马来西亚", "Asia/Kuala_Lumpur"], ["文莱", "Asia/Brunei"], ["新加坡", "Asia/Singapore"]],
+  sw: [["肯尼亚", "Africa/Nairobi"], ["坦桑尼亚", "Africa/Dar_es_Salaam"]],
+  fa: [["伊朗", "Asia/Tehran"], ["阿富汗", "Asia/Kabul"]],
+  ur: [["巴基斯坦", "Asia/Karachi"], ["印度", "Asia/Kolkata"]]
+};
+
 // 号段表按长度倒序排，匹配时取最长前缀
 const PHONE_REGIONS = [
   { code: "852", country: "中国香港", tz: "Asia/Hong_Kong" },
@@ -193,11 +240,30 @@ function utcOffsetLabel(tz, date = new Date()) {
   }
 }
 
+// 一种语言跨多个国家时，列出可能的国家和它们此刻的当地时间
+function languageCandidates(conversation) {
+  const raw = String(conversation?.detectedLanguage || "").toLowerCase();
+  const list = LANGUAGE_REGION_CANDIDATES[raw] || LANGUAGE_REGION_CANDIDATES[raw.split("-")[0]];
+  if (!Array.isArray(list) || list.length < 2) return [];
+  return list.map(([country, tz]) => ({ country, tz }));
+}
+
 // 客户语言 + 所在地区 + 客户当地时间，例如：老挝语 · 老挝 UTC+7 · 当地 20:35
+// 分不清国家的语言（西语、英语这种）就列出几个可能的国家和当地时间
 function customerClockText(conversation) {
   const language = conversation?.detectedLanguage ? languageName(conversation.detectedLanguage) : "";
   const region = customerRegion(conversation);
   if (!region) return language ? `客户语言：${language}` : "";
+  if (region.source === "language") {
+    const candidates = languageCandidates(conversation);
+    if (candidates.length > 1) {
+      const head = candidates
+        .slice(0, 3)
+        .map(item => `${item.country} ${formatLocalTime(item.tz)}`.trim())
+        .join(" / ");
+      return `客户语言：${language || "未识别"} · 可能是 ${head} 等 ${candidates.length} 国`;
+    }
+  }
   const offset = utcOffsetLabel(region.tz);
   const local = formatLocalTime(region.tz);
   const place = [region.country, offset].filter(Boolean).join(" ");
@@ -207,9 +273,13 @@ function customerClockText(conversation) {
 function customerClockTitle(conversation) {
   const region = customerRegion(conversation);
   if (!region) return "客户语言由入站消息自动识别";
-  return region.source === "phone"
-    ? "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间"
-    : "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
+  if (region.source === "phone") return "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间";
+  const candidates = languageCandidates(conversation);
+  if (candidates.length > 1) {
+    const lines = candidates.map(item => `${item.country} ${formatLocalTime(item.tz)}（${utcOffsetLabel(item.tz)}）`);
+    return ["同一种语言在好几个国家通用，从文字判断不出客户在哪。可能是（当地时间）：", ...lines].join("\n");
+  }
+  return "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
 }
 
 function refreshCustomerClock() {

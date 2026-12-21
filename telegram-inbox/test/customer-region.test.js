@@ -79,6 +79,30 @@ test("客户地区：拉美西语国家靠号段分开，不被当成西班牙",
   assert.equal(usa.country, "美国 / 加拿大");
 });
 
+test("客户地区：一种语言跨多国时，列出可能的国家和当地时间", () => {
+  const helpers = loadRegionHelpers();
+
+  // 西语：inline 显示前三个国家 + 总数
+  const es = helpers.customerClockText({ channel: "telegram", detectedLanguage: "es" });
+  assert.match(es, /^客户语言：lang:es · 可能是 墨西哥 \d{2}:\d{2} \/ 哥伦比亚 \d{2}:\d{2} \/ 西班牙 \d{2}:\d{2} 等 20 国$/);
+
+  // 悬停能看到全部国家和它们的时间
+  const title = helpers.customerClockTitle({ channel: "telegram", detectedLanguage: "es" });
+  assert.match(title, /从文字判断不出客户在哪/);
+  const lines = title.split("\n");
+  assert.equal(lines.length, 21, "标题头 + 20 个国家");
+  assert.match(title, /秘鲁 \d{2}:\d{2}（UTC-5）/);
+  assert.match(title, /西班牙 \d{2}:\d{2}（UTC\+1）/);
+
+  // 英语也跨多国
+  assert.match(helpers.customerClockText({ channel: "telegram", detectedLanguage: "en" }), /等 9 国$/);
+
+  // 单一国家的语言保持原来的写法，不列清单
+  const th = helpers.customerClockText({ channel: "telegram", detectedLanguage: "th" });
+  assert.match(th, /^客户语言：lang:th · 泰国 UTC\+7 · 当地 \d{2}:\d{2}$/);
+  assert.equal(helpers.languageCandidates({ detectedLanguage: "th" }).length, 0, "泰国只有一种可能，不用列");
+});
+
 test("客户地区：角标文案带语言、地区、时区和当地时间", () => {
   const helpers = loadRegionHelpers();
   const text = helpers.customerClockText({
