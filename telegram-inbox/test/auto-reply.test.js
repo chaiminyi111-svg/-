@@ -324,3 +324,30 @@ test("渠道配置里有自动回复面板，开关、内容、触发条件、�
   assert.match(app, /function renderAutoReplySettings\(\)/);
   assert.match(app, /renderAiSettings\(\);\n  renderAutoReplySettings\(\);/, "渠道配置打开时要渲染自动回复");
 });
+
+test("顶栏和各面板头部都有自动回复快捷开关，点一下就开关", () => {
+  const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  const html = read("public/index.html");
+  const toggles = html.match(/data-auto-reply-toggle/g) || [];
+  assert.ok(toggles.length >= 8, `快捷开关太少：${toggles.length}`);
+  // 顶栏那个要在 header 里，管理员一进页面就能看见
+  const topbar = html.slice(html.indexOf('<header class="topbar">'), html.indexOf("</header>"));
+  assert.match(topbar, /data-auto-reply-toggle/, "顶栏缺少自动回复开关");
+  for (const title of ["团队与客服", "统计看板", "管理员渠道设置", "我的 AI 助手", "上号 · 账号池", "分组与管理员", "管理员控制台"]) {
+    const start = html.indexOf(title);
+    assert.ok(start > 0, `找不到面板 ${title}`);
+    const head = html.slice(start, html.indexOf("</header>", start));
+    assert.match(head, /data-auto-reply-toggle/, `${title} 头部缺少自动回复开关`);
+  }
+
+  const app = read("public/app.js");
+  assert.match(app, /async function loadAutoReplyState\(\)/);
+  assert.match(app, /function renderAutoReplyToggles\(\)/);
+  assert.match(app, /async function toggleAutoReplyQuick\(\)/);
+  assert.match(app, /\$\$\("\[data-auto-reply-toggle\]"\)\) \{\n    button\.addEventListener\("click", toggleAutoReplyQuick\)/);
+  assert.match(app, /api\("\/api\/admin\/auto-reply", \{ method: "POST", body: \{ enabled: next \} \}\)/, "开关只改 enabled，不该动内容和冷却");
+  assert.match(app, /loadAutoReplyState\(\);\n  if \(!state\.accountStatusTimer\)/, "进收件箱要读一次开关状态");
+
+  const css = read("public/style.css");
+  assert.match(css, /\.auto-reply-switch\.on/, "开启状态要有明显样式");
+});

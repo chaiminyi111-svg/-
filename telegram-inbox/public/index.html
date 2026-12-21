@@ -156,6 +156,10 @@
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="statsBtn" class="ghost" type="button">数据</button>
         <button id="aiBtn" class="ghost" type="button" hidden>AI 助手</button>
+        <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+          title="自动回复：客服不在线时自动回客户消息，点一下开关">
+          <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+        </button>
         <span class="topbar-divider" aria-hidden="true"></span>
         <button id="planChipBtn" class="ghost plan-chip" type="button" hidden title="本组套餐与续费"></button>
         <button id="accountsBtn" class="ghost topbar-primary" type="button" hidden title="上号：添加 Bot / 飞机号 / WhatsApp / Facebook 账号">上号</button>
@@ -595,6 +599,10 @@
         <div class="modal-head-actions">
           <button id="teamPasswordBtn" class="ghost" type="button">修改密码</button>
           <button id="teamOpenGroups" class="ghost" type="button" hidden>分组与管理员</button>
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
           <button id="teamClose" class="modal-close" type="button" aria-label="关闭">×</button>
         </div>
       </header>
@@ -752,6 +760,10 @@
             <option value="14">最近 14 天</option>
             <option value="30">最近 30 天</option>
           </select>
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
           <button id="statsClose" class="modal-close" type="button" aria-label="关闭">×</button>
         </div>
       </header>
@@ -929,7 +941,13 @@
           <h3 id="channelsTitle">管理员渠道设置</h3>
           <p>这里只填密钥和参数；Bot、飞机号、WhatsApp、Facebook 账号都在顶栏「上号」里添加。保存后立即生效，无需重启。</p>
         </div>
-        <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="channelsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <details class="channel-section" data-section="appearance" open>
@@ -1418,7 +1436,13 @@
           <h3 id="aiTitle">我的 AI 助手</h3>
           <p>AI 只处理分配给你的会话；你可以单独开关和选择回复模式。</p>
         </div>
-        <button id="aiClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="aiClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div class="channel-status" id="aiUserStatus">
@@ -1547,7 +1571,13 @@
           <h3 id="accountsTitle">上号 · 账号池</h3>
           <p>本组的人在这里上本组的号：① 选类型填名称 → ② 添加 → ③ 按提示扫码，或上传登录状态。Bot 只要粘 Token，不用扫码。组长、客服能上号，号自动归到本组；统计员只读。超级管理员可以替任意小组上号，在「归属分组」里选好是哪个组。</p>
         </div>
-        <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="accountsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div id="accountsPoolSummary" class="admin-channel-summary"></div>
@@ -1614,7 +1644,13 @@
           <p>超级管理员建分组、发一次性邀请码；管理员用邀请码自己开通账号，再管理本组客服和接待规则。</p>
           <p class="build-stamp">界面版本 <span data-build-stamp>读取中…</span>（看不到「本组接单号」说明还是旧界面，按 F5 或 Ctrl+Shift+R 强刷）</p>
         </div>
-        <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="groupsClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div class="group-toolbar">
@@ -1649,7 +1685,13 @@
           <h3 id="adminTitle">管理员控制台</h3>
           <p id="adminSubtitle">左边选一项，右边只看这一项。加号上号请点顶栏「上号」，这里只管配置、人和数据。</p>
         </div>
-        <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：客服不在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="adminClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
 
       <div class="admin-shell">

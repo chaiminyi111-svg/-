@@ -325,6 +325,8 @@ const state = {
   groupReplyLanguage: "auto",
   assignment: { enabled: false, strategy: "least_active", maxActive: 1 },
   channels: { telegram: null, whatsapp: null, whatsappWeb: null, translate: null, ai: null, autoReply: null },
+  // 自动回复的全局状态：顶栏和各面板上的快捷开关都读这一份
+  autoReply: null,
   admin: { system: null, users: [], audit: null, backups: [], diagnostics: null, security: null, tab: "overview" },
   whatsappWebPollTimer: null,
   ai: {
@@ -566,6 +568,7 @@ async function enterInbox() {
   loadAlerts();
   refreshAccountStatus();
   refreshPresence();
+  loadAutoReplyState();
   if (!state.accountStatusTimer) {
     state.accountStatusTimer = setInterval(refreshAccountStatus, 60000);
   }
@@ -7621,13 +7624,78 @@ async function saveAutoReplySettings(event) {
       }
     });
     state.channels.autoReply = data.autoReply;
+    state.autoReply = data.autoReply;
     renderAutoReplySettings();
+    renderAutoReplyToggles();
     showToast(data.autoReply.enabled ? "自动回复已开启" : "自动回复已关闭", "success");
   } catch (error) {
     setChannelError("autoReplyError", error.message);
   } finally {
     button.disabled = false;
     button.textContent = "保存自动回复";
+  }
+}
+
+const AUTO_REPLY_TRIGGER_LABELS = {
+  offline: "没有客服在线时",
+  after_hours: "非工作时间",
+  always: "每条新消息都回"
+};
+
+async function loadAutoReplyState() {
+  if (!isAdminUser()) {
+    state.autoReply = null;
+    renderAutoReplyToggles();
+    return;
+  }
+  try {
+    const data = await api("/api/admin/auto-reply");
+    state.autoReply = data.autoReply || null;
+  } catch {
+    state.autoReply = null;
+  }
+  renderAutoReplyToggles();
+}
+
+function renderAutoReplyToggles() {
+  const data = state.autoReply || state.channels.autoReply;
+  const show = Boolean(isAdminUser() && data);
+  const on = Boolean(data?.enabled);
+  for (const button of $$("[data-auto-reply-toggle]")) {
+    button.hidden = !show;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    const stateEl = button.querySelector(".ar-state");
+    if (stateEl) stateEl.textContent = on ? "开" : "关";
+    button.title = on
+      ? `自动回复已开启（${AUTO_REPLY_TRIGGER_LABELS[data.trigger] || "没有客服在线时"}），点一下关闭`
+      : "自动回复已关闭，点一下开启：客服不在线时自动回客户消息";
+  }
+}
+
+let autoReplyToggling = false;
+async function toggleAutoReplyQuick() {
+  if (autoReplyToggling) return;
+  const current = state.autoReply || state.channels.autoReply;
+  if (!current) {
+    showToast("自动回复状态还没读出来，稍后再点一次", "error");
+    return;
+  }
+  const next = !current.enabled;
+  autoReplyToggling = true;
+  for (const button of $$("[data-auto-reply-toggle]")) button.disabled = true;
+  try {
+    const data = await api("/api/admin/auto-reply", { method: "POST", body: { enabled: next } });
+    state.autoReply = data.autoReply;
+    if (state.channels.autoReply) state.channels.autoReply = data.autoReply;
+    showToast(next ? "自动回复已开启" : "自动回复已关闭", "success");
+    if ($("#autoReplyForm")) renderAutoReplySettings();
+  } catch (error) {
+    showToast(error.message || "自动回复开关失败", "error");
+  } finally {
+    autoReplyToggling = false;
+    for (const button of $$("[data-auto-reply-toggle]")) button.disabled = false;
+    renderAutoReplyToggles();
   }
 }
 
@@ -10864,6 +10932,9 @@ $("#fileInput").addEventListener("change", event => {
   });
   $("#aiForm").addEventListener("submit", saveAiSettings);
   $("#autoReplyForm").addEventListener("submit", saveAutoReplySettings);
+  for (const button of $$("[data-auto-reply-toggle]")) {
+    button.addEventListener("click", toggleAutoReplyQuick);
+  }
   $("#aiPreset").addEventListener("change", applyAiPreset);
   $("#aiBaseUrl").addEventListener("input", updateAiPresetHint);
   $("#aiTestBtn").addEventListener("click", testAiConnection);
