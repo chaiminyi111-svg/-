@@ -1060,3 +1060,13 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
   客服回来第一眼就能看到还没人接手；真人回复后自然变回 `'out'`
 - 前端 `buildMessageRow`：出向且 `meta.autoReply` 的气泡加 `auto-reply` class + 上方「自动回复」标签，
   样式是虚线浅色气泡（和客服自己发的实色气泡明显区分），别加 emoji，服务器字体常缺
+
+### 部署踩过的坑：src/app.js 和 public/app.js 同名（2026-12-21）
+
+一次部署把 `src/app.js` 写成了浏览器版的 `public/app.js`，服务起来直接
+`ReferenceError: document is not defined` 崩循环，生产停了 2 分钟。
+
+- 传文件时临时名必须带目录前缀（`/tmp/up_src_app.js`、`/tmp/up_public_app.js`），别只用 basename
+- 装完先 `node --check`，再 grep 兜底：`src/app.js` 里不该出现 `document.readyState`
+- 重启后要轮询 `/api/health` 最多 60 秒再判定成败；5 秒就判定会把正常启动误判成失败
+- 判定失败自动回滚（`cp -a 备份/src/. 应用/src/`）要等回滚后的健康检查通过再收工
