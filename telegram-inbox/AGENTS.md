@@ -1035,3 +1035,17 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 测试：`test/auto-reply.test.js`（9 个用例，含假 Telegram API 之外的全部路径 + API 往返 + 前端结构守卫）；
   `test/modals.test.js` 的段落列表要同步加 `autoreply`
 - 本地联调技巧：`TELEGRAM_API_BASE=http://127.0.0.1:8099` + 假 `getMe/getUpdates/sendMessage` 就能端到端跑通入站→自动回复
+
+### 自动回复快捷开关（2026-12-21 追加）
+
+老板要求"所有面板明显位置都能开关"，所以开关做成了可复用的小药丸按钮：
+
+- 标记：`<button class="ghost auto-reply-switch" data-auto-reply-toggle>`，里面 `.ar-dot` + `.ar-label` + `.ar-state`（开/关）
+- 位置共 8 处：顶栏（`#aiBtn` 后面）+ 管理控制台 / 渠道配置 / 上号 / 团队 / 分组 / 统计看板 / AI 助手 的 `.modal-head`
+  （弹窗头部要用 `.modal-head-actions` 包一层，和关闭按钮并排）
+- JS：`state.autoReply` 是唯一真源；`loadAutoReplyState()` 进收件箱拉一次，`renderAutoReplyToggles()` 统一渲染，
+  `toggleAutoReplyQuick()` 只 POST `{enabled}`（不动内容和冷却），成功后会同步渠道配置里的设置区和 `#autoReplyEnabled`
+- 只对 admin / super_admin 显示（接口本身 requireAdmin，客服看不到开关）
+- 主题坑：各主题用 `:root[data-theme] .ghost` 覆盖底色，会把 `.auto-reply-switch.on` 压掉；
+  所以文件末尾有 `:root[data-theme] .auto-reply-switch.on` 兜底，用 `var(--green)` + `var(--ui-ink)`
+- 窄屏（<860px）顶栏只留圆点和开/关，隐藏「自动回复」文字，避免顶栏溢出
