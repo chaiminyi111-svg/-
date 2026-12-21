@@ -294,6 +294,8 @@ function openDatabase(dbPath) {
   ensureColumn(db, "channel_accounts", "egress_ip", "TEXT");
   ensureColumn(db, "channel_accounts", "egress_country", "TEXT");
   ensureColumn(db, "channel_accounts", "egress_checked_at", "TEXT");
+  // 这个号接哪个国家：客户没手机号（WhatsApp 的 @lid、Telegram）时按它算时区
+  ensureColumn(db, "channel_accounts", "default_region", "TEXT");
   // 每个号一条对外落地页：slug 不可猜，target 是客户点开后的加好友地址
   ensureColumn(db, "channel_accounts", "landing_slug", "TEXT");
   ensureColumn(db, "channel_accounts", "landing_target", "TEXT");

@@ -1013,3 +1013,41 @@ test("抓不到昵称的号可以自己改名，别组的号改不动", async t 
   const outsider = { id: 999, role: "admin", groupId: 12345 };
   assert.throws(() => accounts.rename(outsider, fb.id, "抢号"), /分组|权限/);
 });
+
+test("渠道账号可以设默认地区，会话里带上这个国家", async t => {
+  const ctx = setup();
+  const accounts = createAccountsService({ db: ctx.db, config: ctx.config, logger: ctx.logger });
+  t.after(() => {
+    ctx.db.close();
+    fs.rmSync(ctx.dataDir, { recursive: true, force: true });
+  });
+
+  const account = await accounts.createAccount(ctx.leader, "whatsapp_web", "秘鲁线");
+  assert.equal(accounts.get(ctx.leader, account.id).defaultRegion, "");
+
+  const peru = accounts.setRegion(ctx.leader, account.id, "America/Lima");
+  assert.equal(peru.defaultRegion, "America/Lima");
+
+  // 不认识的时区不许写
+  assert.throws(
+    () => accounts.setRegion(ctx.leader, account.id, "Mars/Olympus"),
+    error => error.code === "INVALID_INPUT"
+  );
+
+  const conversation = insertConversation(ctx.db, {
+    chatId: `waweb:${account.id}:35742784995411@lid`,
+    channel: "whatsapp_web",
+    accountId: account.id,
+    title: "秘鲁客户"
+  });
+  const listed = listConversations(ctx.db, { mode: "shared", userId: ctx.admin.id, isAdmin: true, limit: 50 });
+  const row = listed.items.find(item => item.id === conversation);
+  assert.deepEqual(row.accountRegion, { country: "秘鲁", tz: "America/Lima" });
+
+  // 取消后又回到按语言猜
+  const cleared = accounts.setRegion(ctx.leader, account.id, "");
+  assert.equal(cleared.defaultRegion, "");
+  const after = listConversations(ctx.db, { mode: "shared", userId: ctx.admin.id, isAdmin: true, limit: 50 })
+    .items.find(item => item.id === conversation);
+  assert.equal(after.accountRegion, null);
+});

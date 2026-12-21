@@ -6,6 +6,7 @@ const { createTelegramUserService, sessionExists } = require("./telegram-user");
 const { createTelegramService, TelegramClient } = require("./telegram");
 const { createFacebookService } = require("./facebook");
 const { nowIso } = require("./util");
+const { isRegionTz } = require("./regions");
 const proxySupport = require("./proxy");
 
 const CHANNELS = new Set(["whatsapp_web", "telegram_user", "telegram_bot", "facebook"]);
@@ -247,6 +248,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
       groupId: row.group_id || null,
       groupName: row.group_name || "",
       label: row.label,
+      defaultRegion: row.default_region || "",
       externalId: row.external_id || "",
       displayName: row.display_name || "",
       available: channelAvailable(row.channel),
@@ -285,6 +287,18 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     const next = String(label || "").trim().slice(0, 60);
     if (!next) throw new AccountError("名字不能为空", "INVALID_INPUT");
     db.prepare("UPDATE channel_accounts SET label = ?, updated_at = ? WHERE id = ?").run(next, nowIso(), id);
+    return serialize(rowById(id));
+  }
+
+  // 这条线接哪个国家：客户没手机号、语言又分不清国家时，按它算时区和国家
+  function setRegion(user, id, regionTz) {
+    const row = rowById(id);
+    if (!row) throw new AccountError("渠道账号不存在", "NOT_FOUND");
+    assertCanManage(user, row);
+    const next = String(regionTz || "").trim();
+    if (next && !isRegionTz(next)) throw new AccountError("地区不正确", "INVALID_INPUT");
+    db.prepare("UPDATE channel_accounts SET default_region = ?, updated_at = ? WHERE id = ?")
+      .run(next || null, nowIso(), id);
     return serialize(rowById(id));
   }
 
@@ -744,6 +758,7 @@ function createAccountsService({ db, config, logger, broadcaster, translate, hoo
     list,
     listForGroup,
     setGroup,
+    setRegion,
     rename,
     setProxy,
     testProxy,

@@ -107,6 +107,34 @@ test("客户地区：一种语言跨多国时，列出可能的国家和当地�
   assert.equal(peruCode.source, "code");
   assert.equal(helpers.languageCandidates({ detectedLanguage: "es-PE" }).length, 0);
 
+  // 账号设了「这条线接哪个国家」就按它算，不再按语言猜
+  const peruLine = helpers.customerRegion({
+    channel: "whatsapp_web",
+    chatId: "waweb:24:35742784995411@lid",
+    detectedLanguage: "es",
+    accountRegion: { country: "秘鲁", tz: "America/Lima" }
+  });
+  assert.equal(peruLine.country, "秘鲁");
+  assert.equal(peruLine.source, "account");
+  assert.match(
+    helpers.customerClockText({ channel: "telegram_user", detectedLanguage: "es", accountRegion: { country: "秘鲁", tz: "America/Lima" } }),
+    /^客户语言：lang:es · 秘鲁 UTC-5 · 当地 \d{2}:\d{2}$/
+  );
+  assert.match(
+    helpers.customerClockTitle({ channel: "telegram_user", detectedLanguage: "es", accountRegion: { country: "秘鲁", tz: "America/Lima" } }),
+    /渠道账号的默认地区/
+  );
+
+  // 但有真手机号时还是手机号准：西班牙客户打秘鲁线，显示西班牙
+  const spainOnPeruLine = helpers.customerRegion({
+    channel: "whatsapp",
+    chatId: "34612345678@s.whatsapp.net",
+    detectedLanguage: "es",
+    accountRegion: { country: "秘鲁", tz: "America/Lima" }
+  });
+  assert.equal(spainOnPeruLine.country, "西班牙");
+  assert.equal(spainOnPeruLine.source, "phone");
+
   // 单一国家的语言保持原来的写法，不列清单
   const th = helpers.customerClockText({ channel: "telegram", detectedLanguage: "th" });
   assert.match(th, /^客户语言：lang:th · 泰国 UTC\+7 · 当地 \d{2}:\d{2}$/);

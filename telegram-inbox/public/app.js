@@ -229,6 +229,11 @@ function customerRegion(conversation) {
     const byPhone = regionFromPhone(conversation.chatId);
     if (byPhone) return byPhone;
   }
+  // 账号上设了「这条线接哪个国家」就按它算（手机号拿不到时才轮到它）
+  const accountRegion = conversation.accountRegion;
+  if (accountRegion && accountRegion.tz) {
+    return { country: accountRegion.country || "", tz: accountRegion.tz, source: "account" };
+  }
   const code = String(conversation.detectedLanguage || "").toLowerCase();
   const exact = REGION_CODE_PLACES[code];
   if (exact) return { country: exact[0], tz: exact[1], source: "code" };
@@ -295,6 +300,7 @@ function customerClockTitle(conversation) {
   if (!region) return "客户语言由入站消息自动识别";
   if (region.source === "phone") return "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间";
   if (region.source === "code") return "地区按客户语言代码里的地区推算，当地时间为此刻客户那边的时间";
+  if (region.source === "account") return "地区按这个渠道账号的默认地区算（在「渠道账号」里可以改），当地时间为此刻客户那边的时间";
   const candidates = languageCandidates(conversation);
   if (candidates.length > 1) {
     const lines = candidates.map(item => `${item.country} ${formatLocalTime(item.tz)}（${utcOffsetLabel(item.tz)}）`);
@@ -308,6 +314,7 @@ function refreshCustomerClock() {
   if (!badge || badge.hidden || !state.active) return;
   const text = customerClockText(state.active);
   if (text) badge.textContent = text;
+  badge.title = customerClockTitle(state.active);
 }
 
 function languageName(code) {
@@ -9146,6 +9153,31 @@ function openAccountsModal() {
   });
 }
 
+async function ensureRegionsLoaded() {
+  if (state.regions) return state.regions;
+  try {
+    const data = await api("/api/regions");
+    state.regions = data.regions || [];
+  } catch {
+    state.regions = [];
+  }
+  return state.regions;
+}
+
+// 这个号接哪个国家：客户没手机号（WhatsApp @lid / Telegram）时按它算时区
+function accountRegionOptions(selectedTz) {
+  const current = String(selectedTz || "");
+  const options = ['<option value="">不指定（按客户语言猜）</option>'];
+  for (const region of state.regions || []) {
+    const offset = utcOffsetLabel(region.tz);
+    const label = `${region.country}${offset ? `（${offset}）` : ""}`;
+    options.push(
+      `<option value="${escapeHtml(region.tz)}"${region.tz === current ? " selected" : ""}>${escapeHtml(label)}</option>`
+    );
+  }
+  return options.join("");
+}
+
 function accountGroupOptions(selectedId) {
   // 本组成员只能上本组的号，归属分组固定成本组
   if (!isSuperAdminUser()) {
@@ -9698,9 +9730,23 @@ async function adminCleanup(preview) {
 let adminChannelPollTimer = null;
 let leaderChannelPollTimer = null;
 
+async function changeAccountRegion(id, regionTz) {
+  try {
+    await api(`/api/accounts/${id}`, { method: "PATCH", body: { defaultRegion: regionTz } });
+    const region = (state.regions || []).find(item => item.tz === regionTz);
+    showToast(region ? `这个号按${region.country}时区算` : "已取消默认地区", "success");
+    // 会话里的地区是列表接口带的，重新拉一遍让角标当场跟着变
+    await loadConversations({ silent: true });
+    await (isSuperAdminUser() ? loadAdminChannels() : loadLeaderChannels());
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
 async function loadAdminChannels() {
   if (!isSuperAdminUser()) return loadLeaderChannels();
   try {
+    await ensureRegionsLoaded();
     const [diagData, userData] = await Promise.all([
       api("/api/admin/diagnostics"),
       api("/api/users")
@@ -9717,6 +9763,7 @@ async function loadAdminChannels() {
 // 组长级只看本组账号，用 /api/accounts 渲染，不碰管理台诊断接口
 async function loadLeaderChannels() {
   try {
+    await ensureRegionsLoaded();
     const data = await api("/api/accounts");
     const accounts = data.accounts || [];
     renderChannelSummary(accounts);
@@ -9858,6 +9905,16 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       groupLabel.appendChild(select);
       row.appendChild(groupLabel);
     }
+    const regionLabel = document.createElement("label");
+    regionLabel.className = "account-group-row";
+    regionLabel.textContent = "地区 ";
+    regionLabel.title = "这条线接哪个国家：客户没手机号时按它算时区，会话里显示客户当地时间";
+    const regionSelect = document.createElement("select");
+    regionSelect.className = "mini-select";
+    regionSelect.dataset.accountRegion = String(account.id);
+    regionSelect.innerHTML = accountRegionOptions(account.defaultRegion);
+    regionLabel.appendChild(regionSelect);
+    row.appendChild(regionLabel);
     if (account.proxy) {
       const proxy = account.proxy;
       const proxyRow = document.createElement("div");
@@ -11209,6 +11266,11 @@ $("#fileInput").addEventListener("change", event => {
       const groupSelect = event.target.closest("select[data-account-group]");
       if (groupSelect) {
         changeAccountGroup(Number(groupSelect.dataset.accountGroup), groupSelect.value);
+        return;
+      }
+      const regionSelect = event.target.closest("select[data-account-region]");
+      if (regionSelect) {
+        changeAccountRegion(Number(regionSelect.dataset.accountRegion), regionSelect.value);
         return;
       }
       const input = event.target.closest("input[data-session-upload]");

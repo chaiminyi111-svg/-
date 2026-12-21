@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { regionByTz } = require("./regions");
 
 function nowIso() {
   return new Date().toISOString();
@@ -165,6 +166,7 @@ function toConversationSummary(row) {
     channel: row.channel || "telegram",
     accountId: row.account_id || null,
     accountLabel: row.account_label || "",
+    accountRegion: regionByTz(row.account_default_region),
     accountName: row.account_display_name || "",
     accountOwnerId: row.account_owner_id || null,
     accountOwnerName: row.account_owner_name || "",

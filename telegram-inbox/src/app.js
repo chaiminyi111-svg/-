@@ -25,6 +25,7 @@ const {
 } = require("./auth");
 const { audit, withTransaction } = require("./db");
 const { channelLabel } = require("./accounts");
+const { REGIONS } = require("./regions");
 const landing = require("./landing");
 const { createOutboundPlaceholder, markOutboundFailed, serializeSend } = require("./outbound");
 const { createTypingTracker } = require("./typing");
@@ -2006,6 +2007,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
+  // 设置账号默认地区时的下拉选项（国家 + IANA 时区）
+  app.get("/api/regions", requireLeaderOrAdmin, (req, res) => {
+    res.json({ regions: REGIONS });
+  });
+
   app.get("/api/accounts/:id", requireLeaderOrAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
@@ -2127,6 +2133,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (Object.prototype.hasOwnProperty.call(req.body || {}, "proxyUrl")) {
         const account = await accounts.setProxy(req.user, id, req.body.proxyUrl);
         audit(db, req.user.id, "account.proxy", "channel_account", id, account.proxy?.configured ? "set" : "cleared");
+        return res.json({ account });
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, "defaultRegion")) {
+        const account = await accounts.setRegion(req.user, id, req.body.defaultRegion);
+        audit(db, req.user.id, "account.region", "channel_account", id, account.defaultRegion || "cleared");
         return res.json({ account });
       }
       if (typeof req.body?.label === "string") {

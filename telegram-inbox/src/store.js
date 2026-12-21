@@ -19,6 +19,7 @@ const CONVERSATION_SELECT = `
          a.label AS account_label,
          a.owner_id AS account_owner_id,
          a.display_name AS account_display_name,
+         a.default_region AS account_default_region,
          ao.display_name AS account_owner_name,
          g.name AS group_name,
          gl.id AS group_leader_id,
