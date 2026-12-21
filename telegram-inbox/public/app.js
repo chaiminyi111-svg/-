@@ -280,7 +280,8 @@ function languageCandidates(conversation) {
 
 // 客户语言 + 所在地区 + 客户当地时间，例如：老挝语 · 老挝 UTC+7 · 当地 20:35
 // 分不清国家的语言（西语、英语这种）就列出几个可能的国家和当地时间
-function customerClockText(conversation) {
+function customerClockText(conversation, options = {}) {
+  const withTime = options.withTime !== false;
   const language = conversation?.detectedLanguage ? languageName(conversation.detectedLanguage) : "";
   const region = customerRegion(conversation);
   if (!region) return language ? `客户语言：${language}` : "";
@@ -297,7 +298,7 @@ function customerClockText(conversation) {
   const offset = utcOffsetLabel(region.tz);
   const local = formatLocalTime(region.tz);
   const place = [region.country, offset].filter(Boolean).join(" ");
-  return `客户语言：${language || "未识别"} · ${place}${local ? ` · 当地 ${local}` : ""}`;
+  return `客户语言：${language || "未识别"} · ${place}${local && withTime ? ` · 当地 ${local}` : ""}`;
 }
 
 function customerClockTitle(conversation) {
@@ -315,12 +316,41 @@ function customerClockTitle(conversation) {
   return "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
 }
 
-function refreshCustomerClock() {
+// 头部大字时钟：能定到一个国家才显示，语言跨多国时不瞎猜
+function updateCustomerClock(conversation) {
+  if (!conversation) return;
+  const region = customerRegion(conversation);
+  const candidates = region && region.source === "language" ? languageCandidates(conversation) : [];
+  const single = Boolean(region) && candidates.length <= 1;
+
+  const big = $("#customerClockBig");
+  if (big) {
+    if (single) {
+      big.hidden = false;
+      big.title = customerClockTitle(conversation);
+      $("#customerClockPlace").textContent = [region.country, utcOffsetLabel(region.tz)].filter(Boolean).join(" · ");
+      $("#customerClockTime").textContent = formatLocalTime(region.tz);
+    } else {
+      big.hidden = true;
+      big.title = "";
+    }
+  }
+
   const badge = $("#chatLanguage");
-  if (!badge || badge.hidden || !state.active) return;
-  const text = customerClockText(state.active);
-  if (text) badge.textContent = text;
-  badge.title = customerClockTitle(state.active);
+  if (!badge) return;
+  const text = customerClockText(conversation, { withTime: !single });
+  if (text) {
+    badge.hidden = false;
+    badge.textContent = text;
+    badge.title = customerClockTitle(conversation);
+  } else {
+    badge.hidden = true;
+    badge.textContent = "";
+  }
+}
+
+function refreshCustomerClock() {
+  updateCustomerClock(state.active);
 }
 
 function languageName(code) {
@@ -2950,16 +2980,7 @@ function renderChatHeader() {
     (conversation.username ? "@" + conversation.username + " · " : "") +
     typeLabel + " · ID " + displayId;
 
-  const language = $("#chatLanguage");
-  const clockText = customerClockText(conversation);
-  if (clockText) {
-    language.hidden = false;
-    language.textContent = clockText;
-    language.title = customerClockTitle(conversation);
-  } else {
-    language.hidden = true;
-    language.textContent = "";
-  }
+  updateCustomerClock(conversation);
 
   const aiState = $("#chatAiState");
   if (aiState) {

@@ -1585,6 +1585,33 @@ textarea {
   border-bottom: 1px solid var(--line);
 }
 
+/* 客户当地时间：会话头部大字，一眼看到客户那边几点 */
+.customer-clock-big {
+  margin-left: auto;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 0 auto;
+  line-height: 1;
+}
+.customer-clock-place {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  color: var(--ui-chat-muted, var(--muted));
+  white-space: nowrap;
+}
+.customer-clock-time {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: .5px;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  text-shadow: 0 0 16px var(--ui-chat-glow, transparent);
+}
+
 .mobile-back { display: none; }
 
 .chat-identity {
@@ -2472,6 +2499,9 @@ textarea {
 
   .chat-head { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
   .chat-identity { flex: 1 1 150px; }
+  .customer-clock-big { padding-left: 6px; }
+  .customer-clock-place { display: none; }
+  .customer-clock-time { font-size: 20px; }
   .chat-actions { width: 100%; justify-content: flex-end; }
   .chat-title-block h2 { font-size: 14px; }
   .select-label select { min-width: 78px; }
