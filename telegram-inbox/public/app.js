@@ -206,6 +206,23 @@ function regionFromPhone(chatId) {
   return hit ? { country: hit.country, tz: hit.tz, source: "phone" } : null;
 }
 
+// 语言代码自带地区时（zh-CN、es-PE、pt-BR），国家是确定的，不用猜
+const REGION_CODE_PLACES = {
+  "zh-cn": ["中国", "Asia/Shanghai"],
+  "zh-tw": ["中国台湾", "Asia/Taipei"],
+  "zh-hk": ["中国香港", "Asia/Hong_Kong"],
+  "en-us": ["美国", "America/New_York"],
+  "en-gb": ["英国", "Europe/London"],
+  "en-au": ["澳大利亚", "Australia/Sydney"],
+  "es-es": ["西班牙", "Europe/Madrid"],
+  "es-pe": ["秘鲁", "America/Lima"],
+  "es-mx": ["墨西哥", "America/Mexico_City"],
+  "es-ar": ["阿根廷", "America/Argentina/Buenos_Aires"],
+  "es-co": ["哥伦比亚", "America/Bogota"],
+  "pt-br": ["巴西", "America/Sao_Paulo"],
+  "pt-pt": ["葡萄牙", "Europe/Lisbon"]
+};
+
 function customerRegion(conversation) {
   if (!conversation) return null;
   if (String(conversation.channel || "").startsWith("whatsapp")) {
@@ -213,6 +230,8 @@ function customerRegion(conversation) {
     if (byPhone) return byPhone;
   }
   const code = String(conversation.detectedLanguage || "").toLowerCase();
+  const exact = REGION_CODE_PLACES[code];
+  if (exact) return { country: exact[0], tz: exact[1], source: "code" };
   const hit = LANGUAGE_REGIONS[code] || LANGUAGE_REGIONS[code.split("-")[0]];
   if (hit) return { country: hit.country, tz: hit.tz, source: "language" };
   return null;
@@ -243,6 +262,7 @@ function utcOffsetLabel(tz, date = new Date()) {
 // 一种语言跨多个国家时，列出可能的国家和它们此刻的当地时间
 function languageCandidates(conversation) {
   const raw = String(conversation?.detectedLanguage || "").toLowerCase();
+  if (raw.includes("-")) return []; // zh-CN / es-PE 这种带地区码的已经能定国家
   const list = LANGUAGE_REGION_CANDIDATES[raw] || LANGUAGE_REGION_CANDIDATES[raw.split("-")[0]];
   if (!Array.isArray(list) || list.length < 2) return [];
   return list.map(([country, tz]) => ({ country, tz }));
@@ -274,6 +294,7 @@ function customerClockTitle(conversation) {
   const region = customerRegion(conversation);
   if (!region) return "客户语言由入站消息自动识别";
   if (region.source === "phone") return "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间";
+  if (region.source === "code") return "地区按客户语言代码里的地区推算，当地时间为此刻客户那边的时间";
   const candidates = languageCandidates(conversation);
   if (candidates.length > 1) {
     const lines = candidates.map(item => `${item.country} ${formatLocalTime(item.tz)}（${utcOffsetLabel(item.tz)}）`);

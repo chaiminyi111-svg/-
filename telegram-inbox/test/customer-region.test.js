@@ -97,6 +97,16 @@ test("客户地区：一种语言跨多国时，列出可能的国家和当地�
   // 英语也跨多国
   assert.match(helpers.customerClockText({ channel: "telegram", detectedLanguage: "en" }), /等 9 国$/);
 
+  // 带地区码的语言直接定国家，不再列候选
+  assert.match(
+    helpers.customerClockText({ channel: "telegram", detectedLanguage: "zh-CN" }),
+    /^客户语言：lang:zh-CN · 中国 UTC\+8 · 当地 \d{2}:\d{2}$/
+  );
+  const peruCode = helpers.customerRegion({ channel: "telegram", detectedLanguage: "es-PE" });
+  assert.equal(peruCode.country, "秘鲁");
+  assert.equal(peruCode.source, "code");
+  assert.equal(helpers.languageCandidates({ detectedLanguage: "es-PE" }).length, 0);
+
   // 单一国家的语言保持原来的写法，不列清单
   const th = helpers.customerClockText({ channel: "telegram", detectedLanguage: "th" });
   assert.match(th, /^客户语言：lang:th · 泰国 UTC\+7 · 当地 \d{2}:\d{2}$/);
