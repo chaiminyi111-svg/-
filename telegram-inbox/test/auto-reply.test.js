@@ -313,16 +313,29 @@ test("自动回复接口：只有管理员能读写，内容为空不能开启",
   assert.equal(reloaded.data.autoReply.enabled, true, "保存后要能读回来");
 });
 
-test("渠道配置里有自动回复面板，开关、内容、触发条件、冷却都能设置", () => {
+test("自动回复的编辑搬到「快捷回复」面板里，超管才能改内容", () => {
   const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
   const html = read("public/index.html");
-  assert.match(html, /<details class="channel-section" data-section="autoreply">/);
+  // 表单在快捷回复弹窗里，不在渠道设置里了
+  const cannedStart = html.indexOf('<div id="cannedModal"');
+  const cannedEnd = html.indexOf('<div id="channelsModal"');
+  const canned = html.slice(cannedStart, cannedEnd);
+  assert.ok(cannedStart > 0 && cannedEnd > cannedStart);
+  assert.match(canned, /class="canned-autoreply"/, "快捷回复面板里要有自动回复那一块");
+  for (const id of ["autoReplyForm", "autoReplyEnabled", "autoReplyTrigger", "autoReplyText", "autoReplyCooldown", "autoReplySaveBtn", "autoReplyStatusText", "autoReplyFollowPresence", "autoReplyQuickBtn"]) {
+    assert.match(canned, new RegExp(`id="${id}"`), `快捷回复面板里缺少 ${id}`);
+  }
+  // 渠道设置里只留一个指路按钮，别再重复一份表单
+  const channels = html.slice(cannedEnd, html.indexOf('<div id="adminModal"'));
+  assert.match(channels, /id="autoReplyOpenCannedBtn"/, "渠道设置里要能跳过去");
+  assert.doesNotMatch(channels, /id="autoReplyForm"/, "渠道设置里不该再有一份表单");
   for (const id of ["autoReplyForm", "autoReplyEnabled", "autoReplyTrigger", "autoReplyText", "autoReplyCooldown", "autoReplySaveBtn", "autoReplyStatusText"]) {
     assert.ok(html.includes(`id="${id}"`), `缺少 #${id}`);
   }
   assert.match(html, /没有客服在线时/, "触发条件要能选「没有客服在线时」");
 
   const app = read("public/app.js");
+  assert.match(app, /isSuperAdminUser\(\)/, "编辑权限要按超管判断");
   assert.match(app, /\$\("#autoReplyForm"\)\.addEventListener\("submit", saveAutoReplySettings\)/);
   assert.match(app, /api\("\/api\/admin\/auto-reply"/);
   assert.match(app, /function renderAutoReplySettings\(\)/);

@@ -2686,6 +2686,36 @@ textarea {
 
 .canned-card { width: min(860px, 100%); }
 
+/* 自动回复搬进快捷回复：一条折叠区，客服能开关，超管能改内容 */
+.canned-autoreply {
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcfd;
+  overflow: hidden;
+}
+.canned-autoreply-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+.canned-autoreply-desc { font-weight: 400; font-size: 11px; color: var(--muted); }
+.canned-autoreply-body { padding: 0 14px 14px; }
+.canned-autoreply-body .channel-form { margin-top: 10px; }
+.canned-autoreply-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.canned-autoreply-switch-hint { font-size: 11px; color: var(--muted); }
+
 .canned-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(280px, .8fr);

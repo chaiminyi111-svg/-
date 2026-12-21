@@ -5872,12 +5872,15 @@ function insertSlashReply(reply) {
 }
 
 async function openCannedModal() {
-  if (!state.active) {
-    showToast("先选择一个会话", "error");
-    return;
-  }
   $("#cannedModal").hidden = false;
   resetCannedForm();
+  await loadAutoReplyState();
+  renderAutoReplySettings();
+  // 没选会话也能进来：自动回复的话术要能随时改
+  if (!state.active) {
+    renderCannedReplies();
+    return;
+  }
   await loadCannedReplies();
 }
 
@@ -6174,6 +6177,10 @@ async function moveCannedReply(reply, delta) {
 }
 
 async function insertCannedReply(reply) {
+  if (!state.active) {
+    showToast("先选择一个会话，再插入快捷回复", "error");
+    return;
+  }
   const input = $("#messageInput");
   const current = input.value.trimEnd();
   const text = applyCannedVariables(reply.content);
@@ -7775,17 +7782,32 @@ async function saveAiSettings(event) {
 }
 
 function renderAutoReplySettings() {
-  const settings = state.channels.autoReply || {};
+  const settings = state.autoReply || state.channels.autoReply || {};
   const on = Boolean(settings.active ?? settings.enabled);
-  $("#autoReplyDot").className = "channel-dot " + (on ? "on" : "off");
-  const follow = settings.followPresence !== false;
   const reason = settings.reason ? ` · ${settings.reason}` : "";
-  $("#autoReplyStatusText").textContent = on
-    ? `正在自动回${reason} · ${settings.cooldownMinutes ?? 60} 分钟内同一客户只回一次`
-    : `现在不回${reason}`;
+  const dot = $("#autoReplyDot");
+  if (dot) dot.className = "channel-dot " + (on ? "on" : "off");
+  const statusText = $("#autoReplyStatusText");
+  if (statusText) {
+    statusText.textContent = on
+      ? `正在自动回${reason} · ${settings.cooldownMinutes ?? 60} 分钟内同一客户只回一次`
+      : `现在不回${reason}`;
+  }
+
+  // 员工在这里也能开关，省得再去顶栏找
+  const quickBtn = $("#autoReplyQuickBtn");
+  if (quickBtn) {
+    quickBtn.hidden = !isStaffUser();
+    quickBtn.textContent = on ? "关闭自动回复" : "开启自动回复";
+    quickBtn.classList.toggle("danger", on);
+    quickBtn.title = on ? `自动回复开着 · ${settings.reason || ""}。点一下关掉` : "点一下打开：客户发消息时自动回一句";
+  }
+
+  const form = $("#autoReplyForm");
+  if (!form) return;
   $("#autoReplyEnabled").checked = Boolean(settings.enabled);
   const followBox = $("#autoReplyFollowPresence");
-  if (followBox) followBox.checked = follow;
+  if (followBox) followBox.checked = settings.followPresence !== false;
   $("#autoReplyTrigger").value = settings.trigger || "offline";
   $("#autoReplyText").value = settings.text || "";
   $("#autoReplyCooldown").value = String(settings.cooldownMinutes ?? 60);
@@ -11239,6 +11261,11 @@ $("#fileInput").addEventListener("change", event => {
   for (const button of $$("[data-auto-reply-toggle]")) {
     button.addEventListener("click", toggleAutoReplyQuick);
   }
+  $("#autoReplyQuickBtn")?.addEventListener("click", toggleAutoReplyQuick);
+  $("#autoReplyOpenCannedBtn")?.addEventListener("click", () => {
+    $("#channelsModal").hidden = true;
+    openCannedModal();
+  });
   $("#aiPreset").addEventListener("change", applyAiPreset);
   $("#aiBaseUrl").addEventListener("input", updateAiPresetHint);
   $("#aiTestBtn").addEventListener("click", testAiConnection);
