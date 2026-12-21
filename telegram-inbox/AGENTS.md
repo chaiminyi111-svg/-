@@ -1084,3 +1084,14 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 前端：顶栏 `.auto-reply-switch` 现在对所有员工可见（`isStaffUser()`），`auto` class = 跟随在线人数（虚线边）；
   渠道设置面板里 `renderAutoReplySettings()` 按 `isSuperAdminUser()` 禁用输入并隐藏保存按钮
 - 状态广播走 SSE `{type:"auto-reply", autoReply}`；`presence` 事件也会触发前端重读一次
+
+### 自动回复的编辑框在「快捷回复」里（2026-12-21 追加）
+
+老板嫌渠道设置里翻两层太麻烦，要求把自动回复的编辑搬进快捷回复面板。
+
+- 表单本体（`#autoReplyForm` 及所有字段 id）在 `#cannedModal` 顶部的 `details.canned-autoreply` 里，
+  `#channelsModal` 只留一句指路 + `#autoReplyOpenCannedBtn`（点了关掉渠道弹窗、打开快捷回复）
+- 不要再把表单复制回渠道设置，id 会撞；`renderAutoReplySettings()` 已经改成逐个元素判空，两处都能调
+- 快捷回复弹窗现在没选会话也能打开（`openCannedModal` 不再提前 return），只是插入时会提示先选会话，
+  这样超管随时能改话术
+- 弹窗里 `#autoReplyQuickBtn` 是给客服的开关（跟顶栏同一个接口），表单字段仍按 `isSuperAdminUser()` 禁用
