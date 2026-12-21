@@ -591,6 +591,8 @@ textarea {
 
 .online-chip.idle i { background: #aab8c5; }
 
+.online-chip .online-paused { opacity: .8; font-weight: 600; }
+
 .connection {
   display: inline-flex;
   align-items: center;

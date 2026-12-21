@@ -850,6 +850,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     db.prepare("UPDATE users SET accepting = ?, updated_at = ? WHERE id = ?")
       .run(accepting ? 1 : 0, nowIso(), req.user.id);
     audit(db, req.user.id, accepting ? "user.accepting.resume" : "user.accepting.pause", "user", req.user.id, "{}");
+    broadcastPresence();
     res.json({ user: toPublicUser(getUserById(req.user.id)) });
   });
 
@@ -1232,6 +1233,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       accepting: nextAccepting,
       aiAllowed: nextAiAllowed
     }));
+    broadcastPresence();
     res.json({ user: toPublicUser(getUserById(id)) });
   });
 
@@ -3784,12 +3786,24 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       .pipe(res);
   }));
 
-  // 在线人数：谁开着收件箱谁算在线（超管也算），同一个人的多个标签页只算一次
+  // 在线人数：谁开着收件箱谁算在线（超管也算），同一个人的多个标签页只算一次。
+  // 设了「暂停接待」的人不算在线，单独列出来，这样顶栏的数字和自动回复「有没有客服在线」的判断是同一个口径
   function presencePayload() {
-    const users = broadcaster?.onlineUsers?.() || [];
+    const connected = broadcaster?.onlineUsers?.() || [];
     const order = { super_admin: 0, admin: 1, agent: 2, viewer: 3 };
-    users.sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.id - b.id);
-    return { count: users.length, users };
+    const byRole = (a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.id - b.id;
+    const ids = connected.map(user => Number(user.id)).filter(id => Number.isFinite(id) && id > 0);
+    const acceptingById = new Map();
+    if (ids.length) {
+      const rows = db.prepare(
+        `SELECT id, accepting FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`
+      ).all(...ids);
+      for (const row of rows) acceptingById.set(Number(row.id), Number(row.accepting) !== 0);
+    }
+    const isPaused = user => acceptingById.get(Number(user.id)) === false;
+    const users = connected.filter(user => !isPaused(user)).sort(byRole);
+    const paused = connected.filter(isPaused).sort(byRole);
+    return { count: users.length, users, paused, pausedCount: paused.length };
   }
 
   function broadcastPresence() {

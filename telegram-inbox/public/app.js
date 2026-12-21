@@ -1112,19 +1112,27 @@ async function loadConversations(options = {}) {
   }
 }
 
-// 顶栏在线人数：谁开着收件箱算谁在线，自己（含超管）也在里面
+// 顶栏在线人数：谁开着收件箱算谁在线，自己（含超管）也在里面；暂停接待的不算在线，单独标出来
 function renderOnlineChip(payload) {
   const chip = $("#onlineChip");
   if (!chip) return;
   const users = Array.isArray(payload?.users) ? payload.users : [];
+  const paused = Array.isArray(payload?.paused) ? payload.paused : [];
   const count = Number.isFinite(Number(payload?.count)) ? Number(payload.count) : users.length;
   const text = $("#onlineChipText");
   if (text) text.textContent = `在线 ${count}`;
+  const pausedEl = $("#onlineChipPaused");
+  if (pausedEl) {
+    pausedEl.textContent = paused.length ? `· 暂停 ${paused.length}` : "";
+    pausedEl.hidden = paused.length === 0;
+  }
   chip.classList.toggle("idle", count === 0);
   const names = users.map(user => user.displayName || user.username).filter(Boolean);
-  chip.title = names.length
-    ? `在线 ${count} 人：${names.join("、")}`
-    : "现在只有你在，其他人都关着页面";
+  const pausedNames = paused.map(user => user.displayName || user.username).filter(Boolean);
+  const parts = [];
+  if (names.length) parts.push(`在线 ${count} 人：${names.join("、")}`);
+  if (pausedNames.length) parts.push(`暂停接待 ${paused.length} 人：${pausedNames.join("、")}`);
+  chip.title = parts.length ? parts.join("；") : "现在没有客服在线";
 }
 
 async function refreshPresence() {
