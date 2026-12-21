@@ -109,6 +109,7 @@ const {
   deleteGroup,
   setGroupLeader,
   setGroupReplyLanguage,
+  setGroupRegion,
   setGroupPlan,
   listInvites,
   revokeInvite,
@@ -989,6 +990,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的默认回复语言");
     try {
       res.json({ group: setGroupReplyLanguage(db, req.user, id, req.body?.language) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  // 本组地区由组长自己设：客户没手机号时按它算客户当地时间
+  app.put("/api/groups/:id/region", requireLeaderOrAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的地区");
+    try {
+      res.json({ group: setGroupRegion(db, req.user, id, req.body?.region) });
     } catch (error) {
       groupError(res, error);
     }

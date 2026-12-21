@@ -5,6 +5,7 @@ const { nowIso } = require("./util");
 const { PLAN_TIERS, DEFAULT_PLAN_MONTHS, normalizeTier, addMonths, describePlan } = require("./plans");
 const { configDefaults, mergeSettings, readSettings } = require("./assignment");
 const { LANGUAGES } = require("./translate");
+const { isRegionTz } = require("./regions");
 
 // 「auto」= 跟随客户说的语言，其余必须是翻译支持的语言码
 const REPLY_LANGUAGE_CODES = new Set(["auto", ...LANGUAGES.map(item => item.code)]);
@@ -46,6 +47,7 @@ function listGroups(db) {
     pendingInvites: Number(row.pending_invites || 0),
     assignment: parseAssignment(row.assignment_json),
     defaultReplyLanguage: row.default_reply_language || "auto",
+    defaultRegion: row.default_region || "",
     plan: describePlan(row),
     createdAt: row.created_at
   }));
@@ -210,6 +212,18 @@ function setGroupReplyLanguage(db, actor, groupId, language) {
   return listGroups(db).find(item => item.id === groupId);
 }
 
+// 本组接哪个国家：组长自己设，客户没手机号时按它算当地时间和国家
+function setGroupRegion(db, actor, groupId, regionTz) {
+  const group = getGroup(db, groupId);
+  if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
+  const next = String(regionTz || "").trim();
+  if (next && !isRegionTz(next)) throw Object.assign(new Error("地区不正确"), { code: "INVALID" });
+  db.prepare("UPDATE groups SET default_region = ?, updated_at = ? WHERE id = ?")
+    .run(next || null, nowIso(), groupId);
+  audit(db, actor.id, "group.region", "group", groupId, next || "cleared");
+  return listGroups(db).find(item => item.id === groupId);
+}
+
 function createInvite(db, actor, groupId, options = {}) {
   const group = getGroup(db, groupId);
   if (!group) throw Object.assign(new Error("分组不存在"), { code: "NOT_FOUND" });
@@ -351,6 +365,7 @@ module.exports = {
   deleteGroup,
   setGroupLeader,
   setGroupReplyLanguage,
+  setGroupRegion,
   listInvites,
   revokeInvite,
   registerWithInvite

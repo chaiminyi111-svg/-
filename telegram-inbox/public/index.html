@@ -724,6 +724,24 @@
       </div>
       </details>
 
+      <details class="team-fold" id="teamRegionFold" hidden>
+        <summary>
+          <span class="team-fold-title">本组地区</span>
+          <span class="team-fold-meta" id="teamRegionMeta"></span>
+        </summary>
+      <div class="team-auto" id="teamRegionBlock">
+        <form id="groupRegionForm" class="assignment-form group-region-form">
+          <label>
+            本组接的是哪个国家
+            <select id="groupRegion"></select>
+          </label>
+          <p class="channel-note">客户没有手机号（WhatsApp 隐私号、Telegram 号）时，按这个国家算客户的当地时间。选「不指定」就按客户说的语言猜。</p>
+          <button class="primary" type="submit">保存本组地区</button>
+          <div id="groupRegionError" class="form-error" hidden></div>
+        </form>
+      </div>
+      </details>
+
     </div>
   </div>
 

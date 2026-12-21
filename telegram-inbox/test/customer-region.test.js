@@ -135,6 +135,32 @@ test("客户地区：一种语言跨多国时，列出可能的国家和当地�
   assert.equal(spainOnPeruLine.country, "西班牙");
   assert.equal(spainOnPeruLine.source, "phone");
 
+  // 账号没设时按本组地区算；账号设了就以账号为准
+  const byGroup = helpers.customerRegion({
+    channel: "whatsapp_web",
+    chatId: "waweb:24:35742784995411@lid",
+    detectedLanguage: "es",
+    groupRegion: { country: "秘鲁", tz: "America/Lima" }
+  });
+  assert.equal(byGroup.country, "秘鲁");
+  assert.equal(byGroup.source, "group");
+  assert.match(
+    helpers.customerClockText({ channel: "telegram_user", detectedLanguage: "es", groupRegion: { country: "秘鲁", tz: "America/Lima" } }),
+    /^客户语言：lang:es · 秘鲁 UTC-5 · 当地 \d{2}:\d{2}$/
+  );
+  assert.match(
+    helpers.customerClockTitle({ channel: "telegram_user", detectedLanguage: "es", groupRegion: { country: "秘鲁", tz: "America/Lima" } }),
+    /本组的默认地区/
+  );
+  const accountBeatsGroup = helpers.customerRegion({
+    channel: "telegram_user",
+    detectedLanguage: "es",
+    accountRegion: { country: "墨西哥", tz: "America/Mexico_City" },
+    groupRegion: { country: "秘鲁", tz: "America/Lima" }
+  });
+  assert.equal(accountBeatsGroup.country, "墨西哥");
+  assert.equal(accountBeatsGroup.source, "account");
+
   // 单一国家的语言保持原来的写法，不列清单
   const th = helpers.customerClockText({ channel: "telegram", detectedLanguage: "th" });
   assert.match(th, /^客户语言：lang:th · 泰国 UTC\+7 · 当地 \d{2}:\d{2}$/);

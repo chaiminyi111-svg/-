@@ -22,6 +22,7 @@ const CONVERSATION_SELECT = `
          a.default_region AS account_default_region,
          ao.display_name AS account_owner_name,
          g.name AS group_name,
+         g.default_region AS group_default_region,
          gl.id AS group_leader_id,
          gl.display_name AS group_leader_name,
          gl.username AS group_leader_username

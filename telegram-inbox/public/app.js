@@ -234,6 +234,11 @@ function customerRegion(conversation) {
   if (accountRegion && accountRegion.tz) {
     return { country: accountRegion.country || "", tz: accountRegion.tz, source: "account" };
   }
+  // 账号没设就看本组设的地区（组长自己设的）
+  const groupRegion = conversation.groupRegion;
+  if (groupRegion && groupRegion.tz) {
+    return { country: groupRegion.country || "", tz: groupRegion.tz, source: "group" };
+  }
   const code = String(conversation.detectedLanguage || "").toLowerCase();
   const exact = REGION_CODE_PLACES[code];
   if (exact) return { country: exact[0], tz: exact[1], source: "code" };
@@ -301,6 +306,7 @@ function customerClockTitle(conversation) {
   if (region.source === "phone") return "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间";
   if (region.source === "code") return "地区按客户语言代码里的地区推算，当地时间为此刻客户那边的时间";
   if (region.source === "account") return "地区按这个渠道账号的默认地区算（在「渠道账号」里可以改），当地时间为此刻客户那边的时间";
+  if (region.source === "group") return "地区按本组的默认地区算（组长在「团队」里可以改），当地时间为此刻客户那边的时间";
   const candidates = languageCandidates(conversation);
   if (candidates.length > 1) {
     const lines = candidates.map(item => `${item.country} ${formatLocalTime(item.tz)}（${utcOffsetLabel(item.tz)}）`);
@@ -8053,6 +8059,7 @@ async function openGroupsModal() {
 
 async function loadGroups() {
   try {
+    await ensureRegionsLoaded();
     const data = await api("/api/groups");
     state.groups = data.groups || [];
     renderGroups();
@@ -8233,6 +8240,10 @@ function renderGroups() {
           </div>` : ""}
         </header>
         <p class="group-card-meta">管理员 ${leaderText} · 成员 ${group.memberCount} · 客服 ${group.agentCount} · 接单号 ${boundCount}</p>
+        ${canManage ? `
+        <label class="group-region-row">本组地区
+          <select data-group-region="${group.id}">${accountRegionOptions(group.defaultRegion)}</select>
+        </label>` : ""}
 
         <details class="group-section" data-section="plan"${openAttr(group.id, "plan")}>
           <summary class="group-section-head">
@@ -8483,6 +8494,7 @@ async function openTeamModal() {
   $("#teamAutoTitle").textContent = isSuperAdminUser() ? "平台默认自动分配" : "本组接待规则";
   $("#teamAutoScope").hidden = !isSuperAdminUser();
   renderGroupReplyLanguage();
+  renderGroupRegion();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
@@ -8528,6 +8540,48 @@ function renderGroupReplyLanguage() {
   select.value = [...select.options].some(option => option.value === current) ? current : "auto";
   const meta = $("#teamLanguageMeta");
   if (meta) meta.textContent = select.selectedOptions[0]?.textContent || "跟随客户";
+}
+
+// 本组接哪个国家：组长自己设，客户没手机号时按它算当地时间
+async function renderGroupRegion() {
+  const block = $("#teamRegionFold");
+  const select = $("#groupRegion");
+  if (!block || !select) return;
+  block.hidden = isSuperAdminUser() || !state.me?.groupId;
+  if (block.hidden) return;
+  setChannelError("groupRegionError", "");
+  await ensureRegionsLoaded();
+
+  const group = (state.groups || []).find(item => Number(item.id) === Number(state.me.groupId));
+  const current = group?.defaultRegion || state.groupRegion || "";
+  select.innerHTML = accountRegionOptions(current);
+  select.value = [...select.options].some(option => option.value === current) ? current : "";
+  const meta = $("#teamRegionMeta");
+  if (meta) meta.textContent = select.selectedOptions[0]?.textContent || "未指定";
+}
+
+// 保存本组地区（组长面板和超管的分组卡片共用）
+async function putGroupRegion(groupId, regionTz) {
+  const data = await api(`/api/groups/${groupId}/region`, { method: "PUT", body: { region: regionTz } });
+  const group = (state.groups || []).find(item => Number(item.id) === Number(groupId));
+  if (group) group.defaultRegion = data.group?.defaultRegion || "";
+  return data.group;
+}
+
+async function saveGroupRegion(event) {
+  event.preventDefault();
+  const groupId = state.me?.groupId;
+  if (!groupId) return;
+  const region = $("#groupRegion").value || "";
+  try {
+    const group = await putGroupRegion(groupId, region);
+    state.groupRegion = group?.defaultRegion || "";
+    showToast(state.groupRegion ? "本组地区已保存，客户当地时间按它算" : "本组地区已取消，改回按客户语言猜", "success");
+    renderGroupRegion();
+    await loadConversations({ silent: true });
+  } catch (error) {
+    setChannelError("groupRegionError", error.message);
+  }
 }
 
 async function saveGroupReplyLanguage(event) {
@@ -11184,6 +11238,7 @@ $("#fileInput").addEventListener("change", event => {
   $("#whatsappWebLoginBtn").addEventListener("click", beginWhatsAppWebLogin);
   $("#whatsappWebLogoutBtn").addEventListener("click", logoutWhatsAppWeb);
   $("#groupReplyLanguageForm").addEventListener("submit", saveGroupReplyLanguage);
+  $("#groupRegionForm").addEventListener("submit", saveGroupRegion);
   $("#translateForm").addEventListener("submit", saveTranslateKey);
   $("#translateProvider").addEventListener("change", saveTranslateProvider);
   $("#translateClearBtn").addEventListener("click", clearTranslateKey);
@@ -11196,6 +11251,20 @@ $("#fileInput").addEventListener("change", event => {
   $("#groupsCollapseAll").addEventListener("click", () => {
     for (const section of document.querySelectorAll("#groupList details.group-section")) section.open = false;
     state.openInviteGroups.clear();
+  });
+  $("#groupList").addEventListener("change", async event => {
+    const select = event.target.closest("select[data-group-region]");
+    if (!select) return;
+    const groupId = Number(select.dataset.groupRegion);
+    try {
+      await putGroupRegion(groupId, select.value);
+      showToast(select.value ? "本组地区已保存，客户当地时间按它算" : "本组地区已取消，改回按客户语言猜", "success");
+      await loadGroups();
+      await loadConversations({ silent: true });
+    } catch (error) {
+      showToast(error.message, "error");
+      await loadGroups();
+    }
   });
   $("#groupList").addEventListener("click", event => {
     const copyBtn = event.target.closest("[data-copy-code]");

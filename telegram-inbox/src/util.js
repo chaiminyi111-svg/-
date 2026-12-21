@@ -172,6 +172,7 @@ function toConversationSummary(row) {
     accountOwnerName: row.account_owner_name || "",
     groupId: row.group_id || null,
     groupName: row.group_name || "",
+    groupRegion: regionByTz(row.group_default_region),
     groupLeaderId: row.group_leader_id || null,
     groupLeaderName: row.group_leader_name || "",
     groupLeaderUsername: row.group_leader_username || "",
