@@ -39,6 +39,37 @@ test("客户地区：WhatsApp 按号段认，Telegram 按语言兜底", () => {
   assert.equal(helpers.customerRegion({ channel: "telegram" }), null);
 });
 
+test("客户地区：拉美西语国家靠号段分开，不被当成西班牙", () => {
+  const helpers = loadRegionHelpers();
+  const cases = [
+    ["51987654321@s.whatsapp.net", "秘鲁", "America/Lima"],
+    ["5491123456789@s.whatsapp.net", "阿根廷", "America/Argentina/Buenos_Aires"],
+    ["56912345678@s.whatsapp.net", "智利", "America/Santiago"],
+    ["573001234567@s.whatsapp.net", "哥伦比亚", "America/Bogota"],
+    ["584121234567@s.whatsapp.net", "委内瑞拉", "America/Caracas"],
+    ["59171234567@s.whatsapp.net", "玻利维亚", "America/La_Paz"],
+    ["593987654321@s.whatsapp.net", "厄瓜多尔", "America/Guayaquil"],
+    ["595981234567@s.whatsapp.net", "巴拉圭", "America/Asuncion"],
+    ["59891234567@s.whatsapp.net", "乌拉圭", "America/Montevideo"],
+    ["18091234567@s.whatsapp.net", "多米尼加", "America/Santo_Domingo"]
+  ];
+  for (const [chatId, country, tz] of cases) {
+    const region = helpers.customerRegion({ channel: "whatsapp", chatId, detectedLanguage: "es" });
+    assert.equal(region.country, country, `${chatId} 应该认成${country}`);
+    assert.equal(region.tz, tz, `${chatId} 时区不对`);
+    assert.equal(region.source, "phone", "有号段就不该退回按语言猜");
+  }
+
+  // 西班牙本地号码 +34 仍然是西班牙，没被拉美抢走
+  const spain = helpers.customerRegion({ channel: "whatsapp", chatId: "34612345678@s.whatsapp.net", detectedLanguage: "es" });
+  assert.equal(spain.country, "西班牙");
+  assert.equal(spain.tz, "Europe/Madrid");
+
+  // 北美 +1 没被多米尼加的 1809 抢走
+  const usa = helpers.customerRegion({ channel: "whatsapp", chatId: "12125550123@s.whatsapp.net", detectedLanguage: "en" });
+  assert.equal(usa.country, "美国 / 加拿大");
+});
+
 test("客户地区：角标文案带语言、地区、时区和当地时间", () => {
   const helpers = loadRegionHelpers();
   const text = helpers.customerClockText({
@@ -47,6 +78,14 @@ test("客户地区：角标文案带语言、地区、时区和当地时间", ()
     detectedLanguage: "lo"
   });
   assert.match(text, /^客户语言：lang:lo · 老挝 UTC\+7 · 当地 \d{2}:\d{2}$/);
+
+  // 秘鲁客户显示秘鲁时间，不是马德里时间
+  const peru = helpers.customerClockText({
+    channel: "whatsapp",
+    chatId: "51987654321@s.whatsapp.net",
+    detectedLanguage: "es"
+  });
+  assert.match(peru, /^客户语言：lang:es · 秘鲁 UTC-5 · 当地 \d{2}:\d{2}$/);
 
   // 没有地区信息时只显示语言，不硬编地区
   assert.equal(helpers.customerClockText({ channel: "telegram", detectedLanguage: "xx" }), "客户语言：lang:xx");
