@@ -15,6 +15,8 @@ const MAX_TEXT_LENGTH = 500;
 const MAX_COOLDOWN_MINUTES = 24 * 60;
 // 历史补录（断线重连、WhatsApp 重推）不能自动回复，否则等于给老客户群发
 const DEFAULT_FRESH_MINUTES = 10;
+// 员工只能开/关：on / off 是手动，auto 是跟着在线人数走
+const STAFF_SWITCH_STATES = ["auto", "on", "off"];
 
 class AutoReplyError extends Error {
   constructor(message, code = "AUTO_REPLY_ERROR") {
@@ -44,8 +46,21 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
   let cooldownMinutes = normalizeCooldown(
     stored("cooldown_minutes") !== null ? stored("cooldown_minutes") : config.autoReplyCooldownMinutes
   );
+  // 没人上线自动开、有人上线自动关；员工的手动开关会被在线状态变化清掉
+  let followPresence = stored("follow_presence") !== null
+    ? parseBool(stored("follow_presence"))
+    : parseBool(config.autoReplyFollowPresence ?? true);
+  let staffSwitch = normalizeStaffSwitch(stored("staff_switch"));
+  let staffSwitchBy = String(stored("staff_switch_by") || "");
+  let staffSwitchAt = String(stored("staff_switch_at") || "");
+  let lastOnlineBucket = null;
   const freshMs = Math.max(Number(config.autoReplyFreshMinutes ?? DEFAULT_FRESH_MINUTES), 1) * 60 * 1000;
   const systemUser = { id: null, username: "auto_reply", displayName: "自动回复", role: "system" };
+
+  function normalizeStaffSwitch(value) {
+    const next = String(value || "").trim().toLowerCase();
+    return STAFF_SWITCH_STATES.includes(next) ? next : "auto";
+  }
 
   function normalizeCooldown(value) {
     const minutes = Number(value);
@@ -62,8 +77,17 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
   }
 
   function status() {
+    const resolved = resolve();
     return {
       enabled,
+      active: resolved.active,
+      source: resolved.source,
+      reason: resolved.reason,
+      onlineStaff: resolved.online,
+      followPresence,
+      staffSwitch,
+      staffSwitchBy,
+      staffSwitchAt,
       text,
       trigger,
       triggers: TRIGGERS,
@@ -71,6 +95,65 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
       maxTextLength: MAX_TEXT_LENGTH,
       workHours: workHours()
     };
+  }
+
+  // 现在到底会不会自动回：总开关 > 员工手动开关 > 在线人数
+  function resolve() {
+    const online = onlineStaffCount();
+    if (!enabled) return { active: false, online, source: "master", reason: "总开关被超级管理员关闭" };
+    if (staffSwitch === "off") {
+      return { active: false, online, source: "staff", reason: `${staffSwitchBy || "同事"}手动关闭` };
+    }
+    if (staffSwitch === "on") {
+      return { active: true, online, source: "staff", reason: `${staffSwitchBy || "同事"}手动开启` };
+    }
+    // 只有「没有客服在线时」这一档才跟着在线人数走；「每条都回」「非工作时间」按各自规则
+    if (followPresence && trigger === "offline") {
+      return online === 0
+        ? { active: true, online, source: "presence", reason: "没有客服在线，自动开启" }
+        : { active: false, online, source: "presence", reason: `有客服在线（${online} 人），自动暂停` };
+    }
+    return { active: true, online, source: "manual", reason: "已开启" };
+  }
+
+  // 员工自己开/关，内容他们改不了
+  function setStaffSwitch(value, actor) {
+    const next = normalizeStaffSwitch(value);
+    if (String(value || "").trim().toLowerCase() !== next) {
+      throw new AutoReplyError("自动回复开关状态不正确", "INVALID_SWITCH");
+    }
+    if (next === "on" && !text) {
+      throw new AutoReplyError("超级管理员还没设置自动回复内容，先让他填", "TEXT_REQUIRED");
+    }
+    staffSwitch = next;
+    staffSwitchBy = next === "auto" ? "" : (actor?.displayName || actor?.username || "");
+    staffSwitchAt = next === "auto" ? "" : nowIso();
+    setSetting(db, "auto_reply_staff_switch", staffSwitch);
+    setSetting(db, "auto_reply_staff_switch_by", staffSwitchBy);
+    setSetting(db, "auto_reply_staff_switch_at", staffSwitchAt);
+    logger?.info(`自动回复员工开关：${staffSwitch}（${staffSwitchBy || "系统"}）`);
+    return status();
+  }
+
+  // 在线人数 0 <-> 有人 变了，就把员工的手动开关清回 auto：
+  // 没人上线自动开，有人上线自动取消
+  function handlePresenceChange() {
+    const online = onlineStaffCount();
+    const bucket = online > 0 ? "online" : "offline";
+    const previous = lastOnlineBucket;
+    lastOnlineBucket = bucket;
+    if (!previous || previous === bucket) return { bucket, previous, changed: false };
+    const cleared = staffSwitch !== "auto";
+    if (cleared) {
+      staffSwitch = "auto";
+      staffSwitchBy = "";
+      staffSwitchAt = "";
+      setSetting(db, "auto_reply_staff_switch", staffSwitch);
+      setSetting(db, "auto_reply_staff_switch_by", "");
+      setSetting(db, "auto_reply_staff_switch_at", "");
+      logger?.info(`在线人数变化（${previous} → ${bucket}），员工手动开关已清回跟随在线状态`);
+    }
+    return { bucket, previous, changed: cleared };
   }
 
   function save(input = {}) {
@@ -96,6 +179,10 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
     text = nextText;
     if (input.trigger !== undefined) trigger = normalizeTrigger(input.trigger);
     if (input.cooldownMinutes !== undefined) cooldownMinutes = normalizeCooldown(input.cooldownMinutes);
+    if (input.followPresence !== undefined) {
+      followPresence = parseBool(input.followPresence);
+      setSetting(db, "auto_reply_follow_presence", followPresence ? "1" : "0");
+    }
 
     setSetting(db, "auto_reply_enabled", enabled ? "1" : "0");
     setSetting(db, "auto_reply_text", text);
@@ -136,15 +223,17 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
     try {
       const { conversation, message, isEdited } = event;
       const skip = reason => ({ status: "skipped", reason });
-      if (!enabled) return skip("自动回复已关闭");
       if (!text) return skip("没有设置回复内容");
+      const resolved = resolve();
+      if (!resolved.active) return skip(resolved.reason);
       if (!conversation?.id || !message?.id) return skip("缺少会话或消息");
       if (message.direction !== "in" || isEdited) return skip("不是客户新消息");
       if (isStale(message)) return skip("历史补录消息，不自动回复");
       if (conversation.chat_type && conversation.chat_type !== "private") return skip("群聊不自动回复");
       if (conversation.status === "closed") return skip("会话已关闭");
       if (ai?.handles?.(conversation)) return skip("AI 正在接管这个会话");
-      if (trigger === "offline" && onlineStaffCount() > 0) return skip("有客服在线");
+      // 员工手动开的就照发；跟随在线状态时这里兜一层（在线人数刚变、还没重算的瞬间）
+      if (resolved.source !== "staff" && trigger === "offline" && resolved.online > 0) return skip("有客服在线");
       if (trigger === "after_hours" && !isAfterHours(workHours())) return skip("当前是工作时间");
       const lastAt = Date.parse(String(conversation.auto_replied_at || ""));
       if (Number.isFinite(lastAt) && Date.now() - lastAt < cooldownMinutes * 60 * 1000) {
@@ -181,7 +270,18 @@ function createAutoReplyService({ db, config = {}, logger, broadcaster, sendRepl
     return { status: "sent", message: result?.message || null };
   }
 
-  return { status, save, handleInbound, onlineStaffCount, isStale, renderText, TRIGGERS };
+  return {
+    status,
+    save,
+    resolve,
+    setStaffSwitch,
+    handlePresenceChange,
+    handleInbound,
+    onlineStaffCount,
+    isStale,
+    renderText,
+    TRIGGERS
+  };
 }
 
 module.exports = {
@@ -190,6 +290,7 @@ module.exports = {
   DEFAULT_COOLDOWN_MINUTES,
   MAX_TEXT_LENGTH,
   TRIGGERS,
+  STAFF_SWITCH_STATES,
   createAutoReplyService,
   normalizeTrigger
 };

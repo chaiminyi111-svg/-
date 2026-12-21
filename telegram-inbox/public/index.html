@@ -1415,8 +1415,15 @@
           <form id="autoReplyForm" class="channel-form">
             <label class="checkline">
               <input id="autoReplyEnabled" type="checkbox">
-              启用自动回复
+              启用自动回复（总开关）
             </label>
+
+            <label class="checkline">
+              <input id="autoReplyFollowPresence" type="checkbox">
+              跟着在线人数自动开关：没人在线自动开，有人上线自动关
+            </label>
+
+            <p class="channel-note" id="autoReplyLockNote" hidden>内容、触发条件和总开关只有超级管理员能改；客服只能用顶栏的「自动回复」按钮开关，改不了内容。</p>
 
             <label>
               什么时候回
@@ -1439,7 +1446,8 @@
             </label>
 
             <p class="channel-note">内容里可以写 <code>{name}</code>，发送时会换成客户名字。配置了翻译时，会自动翻成客户说的语言再发。<b>断线重连补进来的老消息不会自动回复</b>（防止给老客户群发）；会话被 AI 接管时也不回，避免两个机器人抢着说话。自动回复不算客服首响，不影响响应时间统计。</p>
-            <p class="channel-note">「没有客服在线」的判断：有客服或管理员开着收件箱（且没设成暂停接待）就算在线。如果你自己一直挂着这个页面，自动回复不会触发，这时候选「非工作时间」或「每条新消息都回」更合适。</p>
+            <p class="channel-note">「没有客服在线」的判断：有客服或管理员开着收件箱（且没设成暂停接待）就算在线。勾了「跟着在线人数自动开关」就按这个走：最后一个人关掉页面，自动回复立刻接手；有人打开收件箱，自动回复立刻停。</p>
+            <p class="channel-note">客服可以在顶栏点「自动回复」自己开或关（人不在座位时先开着）。只要在线人数从 0 变成有人、或从有人变成 0，员工的手动开关会自动清掉，回到「跟着在线人数走」。</p>
 
             <div class="channel-actions">
               <button class="primary" type="submit" id="autoReplySaveBtn">保存自动回复</button>

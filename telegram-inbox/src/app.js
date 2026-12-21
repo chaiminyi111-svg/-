@@ -1482,24 +1482,51 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
-  // 自动回复：客户不在线时（默认）自动回一句，内容和触发条件由超管/组长设置
+  // 自动回复：客户不在线时（默认）自动回一句。内容只有超管能改，员工只能开/关
   app.get("/api/admin/auto-reply", requireAdmin, (req, res) => {
     if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
     res.json({ autoReply: autoReply.status() });
   });
 
-  app.post("/api/admin/auto-reply", requireAdmin, (req, res) => {
+  // 员工（客服/组长/超管）都能读状态：开关按钮要显示「现在会不会自动回」
+  app.get("/api/auto-reply", requireStaff, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    res.json({ autoReply: autoReply.status(), canEdit: isSuperAdmin(req.user) });
+  });
+
+  app.post("/api/admin/auto-reply", requireSuperAdmin, (req, res) => {
     if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
     try {
       const saved = autoReply.save({
         enabled: req.body?.enabled,
         text: req.body?.text,
         trigger: req.body?.trigger,
-        cooldownMinutes: req.body?.cooldownMinutes
+        cooldownMinutes: req.body?.cooldownMinutes,
+        followPresence: req.body?.followPresence
       });
       audit(db, req.user.id, "auto_reply.updated", "setting", "auto_reply",
-        JSON.stringify({ enabled: saved.enabled, trigger: saved.trigger, cooldownMinutes: saved.cooldownMinutes }));
+        JSON.stringify({
+          enabled: saved.enabled,
+          trigger: saved.trigger,
+          cooldownMinutes: saved.cooldownMinutes,
+          followPresence: saved.followPresence
+        }));
+      broadcastAutoReplyState();
       res.json({ autoReply: saved });
+    } catch (error) {
+      if (error instanceof Error && error.code) return jsonError(res, 400, error.message);
+      throw error;
+    }
+  });
+
+  // 员工自己开/关自动回复：on / off / auto（跟着在线人数走）
+  app.post("/api/auto-reply/switch", requireStaff, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    try {
+      const saved = autoReply.setStaffSwitch(req.body?.state, req.user);
+      audit(db, req.user.id, "auto_reply.switched", "setting", "auto_reply", String(saved.staffSwitch || ""));
+      broadcastAutoReplyState();
+      res.json({ autoReply: saved, canEdit: isSuperAdmin(req.user) });
     } catch (error) {
       if (error instanceof Error && error.code) return jsonError(res, 400, error.message);
       throw error;
@@ -3830,9 +3857,17 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     return { count: users.length, users, paused, pausedCount: paused.length };
   }
 
+  function broadcastAutoReplyState() {
+    if (typeof broadcaster?.broadcastAll !== "function" || !autoReply) return;
+    broadcaster.broadcastAll({ type: "auto-reply", autoReply: autoReply.status() });
+  }
+
   function broadcastPresence() {
     if (typeof broadcaster?.broadcastAll !== "function") return;
+    // 在线人数 0 <-> 有人 一变，自动回复跟着开/关，员工的手动开关也会被清掉
+    const change = autoReply?.handlePresenceChange?.();
     broadcaster.broadcastAll({ type: "presence", ...presencePayload() });
+    if (change?.changed) broadcastAutoReplyState();
   }
 
   app.get("/api/presence", requireAuth, (req, res) => {

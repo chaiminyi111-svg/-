@@ -333,6 +333,10 @@ textarea {
   background: #22a05f;
   box-shadow: 0 0 0 3px rgba(34, 160, 95, .16);
 }
+.auto-reply-switch.auto {
+  border-style: dashed;
+}
+.auto-reply-switch.auto.on { background: rgba(34, 158, 217, .1); }
 .auto-reply-switch:disabled { opacity: .55; cursor: default; }
 @media (max-width: 860px) {
   .topbar .auto-reply-switch .ar-label { display: none; }
