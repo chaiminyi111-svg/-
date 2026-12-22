@@ -3614,6 +3614,26 @@ function unlockNotificationAudio() {
   }
 }
 
+// 掉线告警比新消息更要紧：固定用「清脆」那个，连响两下，不受消息静音开关影响
+let alertAudio = null;
+function playAlertSound() {
+  try {
+    if (!alertAudio) {
+      alertAudio = new Audio("/sounds/bright.wav");
+      alertAudio.preload = "auto";
+      alertAudio.volume = 1;
+    }
+    alertAudio.currentTime = 0;
+    alertAudio.play().catch(() => {});
+    setTimeout(() => {
+      try {
+        alertAudio.currentTime = 0;
+        alertAudio.play().catch(() => {});
+      } catch {}
+    }, 900);
+  } catch {}
+}
+
 function playNotificationSound(id = notificationSoundId()) {
   const option = notificationSoundOption(id);
   if (!option.file) return;
@@ -3724,21 +3744,29 @@ function notifyIncomingMessage(event) {
   };
 }
 
+function hasAccountAlert() {
+  for (const key of state.alerts.keys()) {
+    if (String(key).startsWith("account:")) return true;
+  }
+  return false;
+}
+
 function renderAlerts() {
   const banner = $("#alertBanner");
   const text = $("#alertBannerText");
   if (!banner || !text) return;
+  const action = $("#alertBannerAction");
   const items = [...state.alerts.values()];
   if (!items.length || state.alertsDismissed) {
     banner.hidden = true;
     text.replaceChildren();
+    if (action) action.hidden = true;
     return;
   }
+  if (action) action.hidden = !hasAccountAlert() || !isGroupLeaderUser();
   text.replaceChildren(...items.map(alert => {
     const span = document.createElement("span");
-    const strong = document.createElement("b");
-    strong.textContent = "⚠️ ";
-    span.append(strong, document.createTextNode(alert.message));
+    span.textContent = alert.message;
     return span;
   }));
   banner.hidden = false;
@@ -3759,6 +3787,7 @@ function handleRealtime(event) {
     state.alerts.set(event.alert.key, event.alert);
     renderAlerts();
     showToast(`渠道告警：${event.alert.message}`, "error");
+    playAlertSound();
     return;
   }
 
@@ -11409,6 +11438,13 @@ $("#fileInput").addEventListener("change", event => {
     }
   });
   $("#accountsBtn").addEventListener("click", openAccountsModal);
+  $("#alertBannerAction")?.addEventListener("click", () => {
+    if (!isGroupLeaderUser()) {
+      showToast("让管理员去「上号 · 账号池」重新扫码", "info");
+      return;
+    }
+    openAccountsModal();
+  });
   $("#planChipBtn").addEventListener("click", openPlanChip);
   $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
   $("#accountsRefresh").addEventListener("click", loadAdminChannels);
