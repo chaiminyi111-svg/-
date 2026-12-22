@@ -331,6 +331,7 @@ function createAdminService({ db, config, logger, telegram, whatsapp, whatsappWe
         ownerName: account.ownerName,
         label: account.label,
         displayName: account.displayName,
+        defaultRegion: account.defaultRegion || "",
         available: account.available,
         status: {
           enabled: account.status?.enabled,

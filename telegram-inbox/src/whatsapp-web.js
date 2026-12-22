@@ -18,6 +18,8 @@ const CHANNEL = "whatsapp_web";
 const RECONNECT_DELAY_MS = 5000;
 const RECONNECT_MAX_MS = 60000;
 const LOGIN_RETRY_LIMIT = 5;
+// 登录失效（被踢/被顶）后自己再来拉一次二维码，管理员回来点开就能看到现成的
+const LOGGED_OUT_RETRY_MS = 10 * 60 * 1000;
 const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
 const INBOUND_MEDIA_TIMEOUT_MS = 15000;
 const MAX_INBOUND_MEDIA_BYTES = 20 * 1024 * 1024;
@@ -335,6 +337,7 @@ function createWhatsAppWebService({
   let reconnectTimer = null;
   let reconnectAttempts = 0;
   let loginRetries = 0;
+  let loggedOutTimer = null;
 
   function emit(event) {
     if (typeof broadcaster === "function") broadcaster(event);
@@ -359,6 +362,23 @@ function createWhatsAppWebService({
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+  }
+
+  function clearLoggedOutRetry() {
+    if (loggedOutTimer) clearTimeout(loggedOutTimer);
+    loggedOutTimer = null;
+  }
+
+  function scheduleLoggedOutRetry() {
+    clearLoggedOutRetry();
+    if (stopping || !enabled) return;
+    loggedOutTimer = setTimeout(() => {
+      loggedOutTimer = null;
+      if (stopping || running || loggedOut === false) return;
+      logger?.info("WhatsApp 个人号：掉线后自动重新拉二维码");
+      beginLogin().catch(error => logger?.warn("WhatsApp 个人号自动重登失败", error?.message || String(error)));
+    }, LOGGED_OUT_RETRY_MS);
+    loggedOutTimer.unref?.();
   }
 
   function scheduleReconnect({ allowUnregistered = false } = {}) {
@@ -410,6 +430,7 @@ function createWhatsAppWebService({
       running = true;
       reconnectAttempts = 0;
       loginRetries = 0;
+      clearLoggedOutRetry();
       pairingCode = null;
       loginInProgress = false;
       qrDataUrl = null;
@@ -439,6 +460,7 @@ function createWhatsAppWebService({
         loggedOut = true;
         lastError = "WhatsApp 登录已失效，请重新扫码";
         logger?.warn("WhatsApp 个人号：登录已失效");
+        scheduleLoggedOutRetry();
       } else if (!configuredNow()) {
         // 还没扫码时断开（二维码过期 / 超时）：自动换一张新的，别让人回来点一次才动
         lastError = code ? `${reason || "WhatsApp 连接已断开"}（code ${code}）` : (reason || "WhatsApp 连接已断开");
@@ -651,6 +673,7 @@ function createWhatsAppWebService({
     if (!enabled) {
       throw new WhatsAppWebError("WhatsApp 个人号未启用，请设置 WHATSAPP_WEB_ENABLED=true", "NOT_CONFIGURED");
     }
+    clearLoggedOutRetry();
     if (loggedOut) {
       try {
         fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -695,6 +718,7 @@ function createWhatsAppWebService({
   async function logout() {
     stopping = true;
     clearReconnect();
+    clearLoggedOutRetry();
     const current = socket;
     socket = null;
     running = false;
@@ -722,6 +746,7 @@ function createWhatsAppWebService({
   async function stop() {
     stopping = true;
     clearReconnect();
+    clearLoggedOutRetry();
     const current = socket;
     socket = null;
     running = false;
@@ -1205,6 +1230,8 @@ function createWhatsAppWebService({
       qr: loginInProgress ? qrDataUrl : null,
       pairingCode: running ? null : pairingCode,
       me,
+      loggedOut: Boolean(loggedOut),
+      retryInMs: loggedOutTimer ? LOGGED_OUT_RETRY_MS : null,
       error: lastError
     };
   }

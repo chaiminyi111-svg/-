@@ -259,3 +259,48 @@ test("monthly cleanup deletes old messages once per month", async () => {
   ctx.db.close();
   fs.rmSync(ctx.tempDir, { recursive: true, force: true });
 });
+
+test("WhatsApp 掉线待扫码要告警，从没登录过的号不告警", async () => {
+  const ctx = setup();
+  let clock = Date.parse("2026-12-02T02:00:00.000Z");
+  const events = [];
+  const ops = createOpsService({
+    db: ctx.db,
+    config: ctx.config,
+    logger,
+    broadcaster: { broadcast: event => events.push(event) },
+    accounts: fakeAccounts([
+      {
+        id: 24,
+        channel: "whatsapp_web",
+        label: "+852 4691 1728",
+        available: true,
+        status: { configured: false, running: false, loggedOut: true, error: "WhatsApp 登录已失效，请重新扫码" }
+      },
+      {
+        id: 26,
+        channel: "whatsapp_web",
+        label: "KARMILA",
+        available: true,
+        status: { configured: false, running: false, loggedOut: false, error: null }
+      }
+    ]),
+    admin: { cleanupOldMessages: () => ({ deleted: 0 }) },
+    store: {},
+    now: () => new Date(clock),
+    fetchImpl: async () => ({ ok: true, text: async () => "" })
+  });
+
+  await ops.checkHealth();
+  clock += 3 * 60_000;
+  await ops.checkHealth();
+
+  const raised = events.filter(event => event.type === "alert.raised");
+  assert.equal(raised.length, 1, "只有掉线那个号告警，从没登录过的不告警");
+  assert.equal(raised[0].alert.key, "account:24");
+  assert.match(raised[0].alert.message, /\+852 4691 1728 登录已失效/);
+  assert.match(raised[0].alert.message, /重新扫码/);
+
+  ctx.db.close();
+  fs.rmSync(ctx.tempDir, { recursive: true, force: true });
+});

@@ -25,6 +25,7 @@ const {
 } = require("./auth");
 const { audit, withTransaction } = require("./db");
 const { channelLabel } = require("./accounts");
+const { REGIONS } = require("./regions");
 const landing = require("./landing");
 const { createOutboundPlaceholder, markOutboundFailed, serializeSend } = require("./outbound");
 const { createTypingTracker } = require("./typing");
@@ -108,6 +109,7 @@ const {
   deleteGroup,
   setGroupLeader,
   setGroupReplyLanguage,
+  setGroupRegion,
   setGroupPlan,
   listInvites,
   revokeInvite,
@@ -850,6 +852,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     db.prepare("UPDATE users SET accepting = ?, updated_at = ? WHERE id = ?")
       .run(accepting ? 1 : 0, nowIso(), req.user.id);
     audit(db, req.user.id, accepting ? "user.accepting.resume" : "user.accepting.pause", "user", req.user.id, "{}");
+    broadcastPresence();
     res.json({ user: toPublicUser(getUserById(req.user.id)) });
   });
 
@@ -987,6 +990,18 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的默认回复语言");
     try {
       res.json({ group: setGroupReplyLanguage(db, req.user, id, req.body?.language) });
+    } catch (error) {
+      groupError(res, error);
+    }
+  });
+
+  // 本组地区由组长自己设：客户没手机号时按它算客户当地时间
+  app.put("/api/groups/:id/region", requireLeaderOrAdmin, (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return jsonError(res, 400, "分组 ID 不合法");
+    if (!groupAccessible(req, id)) return jsonError(res, 403, "只能设置本组的地区");
+    try {
+      res.json({ group: setGroupRegion(db, req.user, id, req.body?.region) });
     } catch (error) {
       groupError(res, error);
     }
@@ -1232,6 +1247,7 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       accepting: nextAccepting,
       aiAllowed: nextAiAllowed
     }));
+    broadcastPresence();
     res.json({ user: toPublicUser(getUserById(id)) });
   });
 
@@ -1466,24 +1482,51 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     res.json({ ok: true });
   });
 
-  // 自动回复：客户不在线时（默认）自动回一句，内容和触发条件由超管/组长设置
+  // 自动回复：客户不在线时（默认）自动回一句。内容只有超管能改，员工只能开/关
   app.get("/api/admin/auto-reply", requireAdmin, (req, res) => {
     if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
     res.json({ autoReply: autoReply.status() });
   });
 
-  app.post("/api/admin/auto-reply", requireAdmin, (req, res) => {
+  // 员工（客服/组长/超管）都能读状态：开关按钮要显示「现在会不会自动回」
+  app.get("/api/auto-reply", requireStaff, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    res.json({ autoReply: autoReply.status(), canEdit: isSuperAdmin(req.user) });
+  });
+
+  app.post("/api/admin/auto-reply", requireSuperAdmin, (req, res) => {
     if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
     try {
       const saved = autoReply.save({
         enabled: req.body?.enabled,
         text: req.body?.text,
         trigger: req.body?.trigger,
-        cooldownMinutes: req.body?.cooldownMinutes
+        cooldownMinutes: req.body?.cooldownMinutes,
+        followPresence: req.body?.followPresence
       });
       audit(db, req.user.id, "auto_reply.updated", "setting", "auto_reply",
-        JSON.stringify({ enabled: saved.enabled, trigger: saved.trigger, cooldownMinutes: saved.cooldownMinutes }));
+        JSON.stringify({
+          enabled: saved.enabled,
+          trigger: saved.trigger,
+          cooldownMinutes: saved.cooldownMinutes,
+          followPresence: saved.followPresence
+        }));
+      broadcastAutoReplyState();
       res.json({ autoReply: saved });
+    } catch (error) {
+      if (error instanceof Error && error.code) return jsonError(res, 400, error.message);
+      throw error;
+    }
+  });
+
+  // 员工自己开/关自动回复：on / off / auto（跟着在线人数走）
+  app.post("/api/auto-reply/switch", requireStaff, (req, res) => {
+    if (!autoReply) return jsonError(res, 503, "自动回复服务不可用");
+    try {
+      const saved = autoReply.setStaffSwitch(req.body?.state, req.user);
+      audit(db, req.user.id, "auto_reply.switched", "setting", "auto_reply", String(saved.staffSwitch || ""));
+      broadcastAutoReplyState();
+      res.json({ autoReply: saved, canEdit: isSuperAdmin(req.user) });
     } catch (error) {
       if (error instanceof Error && error.code) return jsonError(res, 400, error.message);
       throw error;
@@ -2004,6 +2047,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
     });
   });
 
+  // 设置账号默认地区时的下拉选项（国家 + IANA 时区）
+  app.get("/api/regions", requireLeaderOrAdmin, (req, res) => {
+    res.json({ regions: REGIONS });
+  });
+
   app.get("/api/accounts/:id", requireLeaderOrAdmin, (req, res) => {
     if (!accounts) return jsonError(res, 503, "渠道账号服务未启动");
     const id = parseId(req.params.id);
@@ -2125,6 +2173,11 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       if (Object.prototype.hasOwnProperty.call(req.body || {}, "proxyUrl")) {
         const account = await accounts.setProxy(req.user, id, req.body.proxyUrl);
         audit(db, req.user.id, "account.proxy", "channel_account", id, account.proxy?.configured ? "set" : "cleared");
+        return res.json({ account });
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, "defaultRegion")) {
+        const account = await accounts.setRegion(req.user, id, req.body.defaultRegion);
+        audit(db, req.user.id, "account.region", "channel_account", id, account.defaultRegion || "cleared");
         return res.json({ account });
       }
       if (typeof req.body?.label === "string") {
@@ -3784,17 +3837,37 @@ function createApp({ db, config, telegram, whatsapp, whatsappWeb, accounts, broa
       .pipe(res);
   }));
 
-  // 在线人数：谁开着收件箱谁算在线（超管也算），同一个人的多个标签页只算一次
+  // 在线人数：谁开着收件箱谁算在线（超管也算），同一个人的多个标签页只算一次。
+  // 设了「暂停接待」的人不算在线，单独列出来，这样顶栏的数字和自动回复「有没有客服在线」的判断是同一个口径
   function presencePayload() {
-    const users = broadcaster?.onlineUsers?.() || [];
+    const connected = broadcaster?.onlineUsers?.() || [];
     const order = { super_admin: 0, admin: 1, agent: 2, viewer: 3 };
-    users.sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.id - b.id);
-    return { count: users.length, users };
+    const byRole = (a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.id - b.id;
+    const ids = connected.map(user => Number(user.id)).filter(id => Number.isFinite(id) && id > 0);
+    const acceptingById = new Map();
+    if (ids.length) {
+      const rows = db.prepare(
+        `SELECT id, accepting FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`
+      ).all(...ids);
+      for (const row of rows) acceptingById.set(Number(row.id), Number(row.accepting) !== 0);
+    }
+    const isPaused = user => acceptingById.get(Number(user.id)) === false;
+    const users = connected.filter(user => !isPaused(user)).sort(byRole);
+    const paused = connected.filter(isPaused).sort(byRole);
+    return { count: users.length, users, paused, pausedCount: paused.length };
+  }
+
+  function broadcastAutoReplyState() {
+    if (typeof broadcaster?.broadcastAll !== "function" || !autoReply) return;
+    broadcaster.broadcastAll({ type: "auto-reply", autoReply: autoReply.status() });
   }
 
   function broadcastPresence() {
     if (typeof broadcaster?.broadcastAll !== "function") return;
+    // 在线人数 0 <-> 有人 一变，自动回复跟着开/关，员工的手动开关也会被清掉
+    const change = autoReply?.handlePresenceChange?.();
     broadcaster.broadcastAll({ type: "presence", ...presencePayload() });
+    if (change?.changed) broadcastAutoReplyState();
   }
 
   app.get("/api/presence", requireAuth, (req, res) => {

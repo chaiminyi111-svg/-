@@ -79,6 +79,53 @@ const LANGUAGE_REGIONS = {
   en: { country: "英语区", tz: "" }
 };
 
+// 同一种语言跨好几个国家时，光看语言猜不出客户在哪，这里列出可能的国家和时区（靠前的先显示）
+const LANGUAGE_REGION_CANDIDATES = {
+  // 西语：西班牙 + 拉美，靠语言完全分不出来
+  es: [
+    ["墨西哥", "America/Mexico_City"], ["哥伦比亚", "America/Bogota"], ["西班牙", "Europe/Madrid"],
+    ["秘鲁", "America/Lima"], ["阿根廷", "America/Argentina/Buenos_Aires"], ["委内瑞拉", "America/Caracas"],
+    ["智利", "America/Santiago"], ["厄瓜多尔", "America/Guayaquil"], ["玻利维亚", "America/La_Paz"],
+    ["危地马拉", "America/Guatemala"], ["古巴", "America/Havana"], ["多米尼加", "America/Santo_Domingo"],
+    ["巴拉圭", "America/Asuncion"], ["乌拉圭", "America/Montevideo"], ["美国", "America/New_York"],
+    ["巴拿马", "America/Panama"], ["哥斯达黎加", "America/Costa_Rica"], ["洪都拉斯", "America/Tegucigalpa"],
+    ["萨尔瓦多", "America/El_Salvador"], ["尼加拉瓜", "America/Managua"]
+  ],
+  en: [
+    ["美国", "America/New_York"], ["英国", "Europe/London"], ["加拿大", "America/Toronto"],
+    ["澳大利亚", "Australia/Sydney"], ["菲律宾", "Asia/Manila"], ["印度", "Asia/Kolkata"],
+    ["尼日利亚", "Africa/Lagos"], ["南非", "Africa/Johannesburg"], ["新加坡", "Asia/Singapore"]
+  ],
+  pt: [
+    ["巴西", "America/Sao_Paulo"], ["葡萄牙", "Europe/Lisbon"],
+    ["安哥拉", "Africa/Luanda"], ["莫桑比克", "Africa/Maputo"]
+  ],
+  ar: [
+    ["沙特", "Asia/Riyadh"], ["埃及", "Africa/Cairo"], ["阿联酋", "Asia/Dubai"],
+    ["阿尔及利亚", "Africa/Algiers"], ["摩洛哥", "Africa/Casablanca"], ["伊拉克", "Asia/Baghdad"],
+    ["约旦", "Asia/Amman"], ["科威特", "Asia/Kuwait"]
+  ],
+  fr: [
+    ["法国", "Europe/Paris"], ["加拿大", "America/Toronto"], ["比利时", "Europe/Brussels"],
+    ["瑞士", "Europe/Zurich"], ["塞内加尔", "Africa/Dakar"], ["科特迪瓦", "Africa/Abidjan"],
+    ["摩洛哥", "Africa/Casablanca"], ["刚果（金）", "Africa/Kinshasa"]
+  ],
+  zh: [
+    ["中国", "Asia/Shanghai"], ["中国台湾", "Asia/Taipei"], ["中国香港", "Asia/Hong_Kong"],
+    ["新加坡", "Asia/Singapore"], ["马来西亚", "Asia/Kuala_Lumpur"]
+  ],
+  de: [["德国", "Europe/Berlin"], ["奥地利", "Europe/Vienna"], ["瑞士", "Europe/Zurich"]],
+  it: [["意大利", "Europe/Rome"], ["瑞士", "Europe/Zurich"]],
+  ru: [
+    ["俄罗斯", "Europe/Moscow"], ["哈萨克斯坦", "Asia/Almaty"],
+    ["白俄罗斯", "Europe/Minsk"], ["吉尔吉斯斯坦", "Asia/Bishkek"]
+  ],
+  ms: [["马来西亚", "Asia/Kuala_Lumpur"], ["文莱", "Asia/Brunei"], ["新加坡", "Asia/Singapore"]],
+  sw: [["肯尼亚", "Africa/Nairobi"], ["坦桑尼亚", "Africa/Dar_es_Salaam"]],
+  fa: [["伊朗", "Asia/Tehran"], ["阿富汗", "Asia/Kabul"]],
+  ur: [["巴基斯坦", "Asia/Karachi"], ["印度", "Asia/Kolkata"]]
+};
+
 // 号段表按长度倒序排，匹配时取最长前缀
 const PHONE_REGIONS = [
   { code: "852", country: "中国香港", tz: "Asia/Hong_Kong" },
@@ -101,6 +148,30 @@ const PHONE_REGIONS = [
   { code: "39", country: "意大利", tz: "Europe/Rome" },
   { code: "44", country: "英国", tz: "Europe/London" },
   { code: "49", country: "德国", tz: "Europe/Berlin" },
+  // 拉美：语言都是西语，靠号段才分得清是哪个国家、哪个时区
+  { code: "501", country: "伯利兹", tz: "America/Belize" },
+  { code: "502", country: "危地马拉", tz: "America/Guatemala" },
+  { code: "503", country: "萨尔瓦多", tz: "America/El_Salvador" },
+  { code: "504", country: "洪都拉斯", tz: "America/Tegucigalpa" },
+  { code: "505", country: "尼加拉瓜", tz: "America/Managua" },
+  { code: "506", country: "哥斯达黎加", tz: "America/Costa_Rica" },
+  { code: "507", country: "巴拿马", tz: "America/Panama" },
+  { code: "509", country: "海地", tz: "America/Port-au-Prince" },
+  { code: "51", country: "秘鲁", tz: "America/Lima" },
+  { code: "53", country: "古巴", tz: "America/Havana" },
+  { code: "54", country: "阿根廷", tz: "America/Argentina/Buenos_Aires" },
+  { code: "56", country: "智利", tz: "America/Santiago" },
+  { code: "57", country: "哥伦比亚", tz: "America/Bogota" },
+  { code: "58", country: "委内瑞拉", tz: "America/Caracas" },
+  { code: "591", country: "玻利维亚", tz: "America/La_Paz" },
+  { code: "592", country: "圭亚那", tz: "America/Guyana" },
+  { code: "593", country: "厄瓜多尔", tz: "America/Guayaquil" },
+  { code: "595", country: "巴拉圭", tz: "America/Asuncion" },
+  { code: "597", country: "苏里南", tz: "America/Paramaribo" },
+  { code: "598", country: "乌拉圭", tz: "America/Montevideo" },
+  { code: "1809", country: "多米尼加", tz: "America/Santo_Domingo" },
+  { code: "1829", country: "多米尼加", tz: "America/Santo_Domingo" },
+  { code: "1849", country: "多米尼加", tz: "America/Santo_Domingo" },
   { code: "52", country: "墨西哥", tz: "America/Mexico_City" },
   { code: "55", country: "巴西", tz: "America/Sao_Paulo" },
   { code: "60", country: "马来西亚", tz: "Asia/Kuala_Lumpur" },
@@ -125,11 +196,32 @@ const PHONE_REGIONS = [
 ].sort((a, b) => b.code.length - a.code.length);
 
 function regionFromPhone(chatId) {
-  const remote = String(chatId || "").split("@")[0].replace(/\D/g, "");
-  if (remote.length < 8) return null;
-  const hit = PHONE_REGIONS.find(item => remote.startsWith(item.code));
+  const raw = String(chatId || "");
+  // @lid 是 WhatsApp 的隐私 ID（waweb:24:35742784995411@lid），里面不是手机号，
+  // 硬取数字会把号段认错，只能退回按语言猜
+  if (/@lid$/i.test(raw)) return null;
+  const tail = raw.split("@")[0].split(":").pop().replace(/^\+/, "");
+  if (!/^\d{8,15}$/.test(tail)) return null;
+  const hit = PHONE_REGIONS.find(item => tail.startsWith(item.code));
   return hit ? { country: hit.country, tz: hit.tz, source: "phone" } : null;
 }
+
+// 语言代码自带地区时（zh-CN、es-PE、pt-BR），国家是确定的，不用猜
+const REGION_CODE_PLACES = {
+  "zh-cn": ["中国", "Asia/Shanghai"],
+  "zh-tw": ["中国台湾", "Asia/Taipei"],
+  "zh-hk": ["中国香港", "Asia/Hong_Kong"],
+  "en-us": ["美国", "America/New_York"],
+  "en-gb": ["英国", "Europe/London"],
+  "en-au": ["澳大利亚", "Australia/Sydney"],
+  "es-es": ["西班牙", "Europe/Madrid"],
+  "es-pe": ["秘鲁", "America/Lima"],
+  "es-mx": ["墨西哥", "America/Mexico_City"],
+  "es-ar": ["阿根廷", "America/Argentina/Buenos_Aires"],
+  "es-co": ["哥伦比亚", "America/Bogota"],
+  "pt-br": ["巴西", "America/Sao_Paulo"],
+  "pt-pt": ["葡萄牙", "Europe/Lisbon"]
+};
 
 function customerRegion(conversation) {
   if (!conversation) return null;
@@ -137,7 +229,19 @@ function customerRegion(conversation) {
     const byPhone = regionFromPhone(conversation.chatId);
     if (byPhone) return byPhone;
   }
+  // 账号上设了「这条线接哪个国家」就按它算（手机号拿不到时才轮到它）
+  const accountRegion = conversation.accountRegion;
+  if (accountRegion && accountRegion.tz) {
+    return { country: accountRegion.country || "", tz: accountRegion.tz, source: "account" };
+  }
+  // 账号没设就看本组设的地区（组长自己设的）
+  const groupRegion = conversation.groupRegion;
+  if (groupRegion && groupRegion.tz) {
+    return { country: groupRegion.country || "", tz: groupRegion.tz, source: "group" };
+  }
   const code = String(conversation.detectedLanguage || "").toLowerCase();
+  const exact = REGION_CODE_PLACES[code];
+  if (exact) return { country: exact[0], tz: exact[1], source: "code" };
   const hit = LANGUAGE_REGIONS[code] || LANGUAGE_REGIONS[code.split("-")[0]];
   if (hit) return { country: hit.country, tz: hit.tz, source: "language" };
   return null;
@@ -165,30 +269,88 @@ function utcOffsetLabel(tz, date = new Date()) {
   }
 }
 
+// 一种语言跨多个国家时，列出可能的国家和它们此刻的当地时间
+function languageCandidates(conversation) {
+  const raw = String(conversation?.detectedLanguage || "").toLowerCase();
+  if (raw.includes("-")) return []; // zh-CN / es-PE 这种带地区码的已经能定国家
+  const list = LANGUAGE_REGION_CANDIDATES[raw] || LANGUAGE_REGION_CANDIDATES[raw.split("-")[0]];
+  if (!Array.isArray(list) || list.length < 2) return [];
+  return list.map(([country, tz]) => ({ country, tz }));
+}
+
 // 客户语言 + 所在地区 + 客户当地时间，例如：老挝语 · 老挝 UTC+7 · 当地 20:35
-function customerClockText(conversation) {
+// 分不清国家的语言（西语、英语这种）就列出几个可能的国家和当地时间
+function customerClockText(conversation, options = {}) {
+  const withTime = options.withTime !== false;
   const language = conversation?.detectedLanguage ? languageName(conversation.detectedLanguage) : "";
   const region = customerRegion(conversation);
   if (!region) return language ? `客户语言：${language}` : "";
+  if (region.source === "language") {
+    const candidates = languageCandidates(conversation);
+    if (candidates.length > 1) {
+      const head = candidates
+        .slice(0, 3)
+        .map(item => `${item.country} ${formatLocalTime(item.tz)}`.trim())
+        .join(" / ");
+      return `客户语言：${language || "未识别"} · 可能是 ${head} 等 ${candidates.length} 国`;
+    }
+  }
   const offset = utcOffsetLabel(region.tz);
   const local = formatLocalTime(region.tz);
   const place = [region.country, offset].filter(Boolean).join(" ");
-  return `客户语言：${language || "未识别"} · ${place}${local ? ` · 当地 ${local}` : ""}`;
+  return `客户语言：${language || "未识别"} · ${place}${local && withTime ? ` · 当地 ${local}` : ""}`;
 }
 
 function customerClockTitle(conversation) {
   const region = customerRegion(conversation);
   if (!region) return "客户语言由入站消息自动识别";
-  return region.source === "phone"
-    ? "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间"
-    : "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
+  if (region.source === "phone") return "地区和时区按客户手机号段推算，当地时间为此刻客户那边的时间";
+  if (region.source === "code") return "地区按客户语言代码里的地区推算，当地时间为此刻客户那边的时间";
+  if (region.source === "account") return "地区按这个渠道账号的默认地区算（在「渠道账号」里可以改），当地时间为此刻客户那边的时间";
+  if (region.source === "group") return "地区按本组的默认地区算（组长在「团队」里可以改），当地时间为此刻客户那边的时间";
+  const candidates = languageCandidates(conversation);
+  if (candidates.length > 1) {
+    const lines = candidates.map(item => `${item.country} ${formatLocalTime(item.tz)}（${utcOffsetLabel(item.tz)}）`);
+    return ["同一种语言在好几个国家通用，从文字判断不出客户在哪。可能是（当地时间）：", ...lines].join("\n");
+  }
+  return "地区按客户语言推算，当地时间为此刻客户那边的时间；客户用 WhatsApp 时按手机号段更准";
+}
+
+// 头部大字时钟：能定到一个国家才显示，语言跨多国时不瞎猜
+function updateCustomerClock(conversation) {
+  if (!conversation) return;
+  const region = customerRegion(conversation);
+  const candidates = region && region.source === "language" ? languageCandidates(conversation) : [];
+  const single = Boolean(region) && candidates.length <= 1;
+
+  const big = $("#customerClockBig");
+  if (big) {
+    if (single) {
+      big.hidden = false;
+      big.title = customerClockTitle(conversation);
+      $("#customerClockPlace").textContent = [region.country, utcOffsetLabel(region.tz)].filter(Boolean).join(" · ");
+      $("#customerClockTime").textContent = formatLocalTime(region.tz);
+    } else {
+      big.hidden = true;
+      big.title = "";
+    }
+  }
+
+  const badge = $("#chatLanguage");
+  if (!badge) return;
+  const text = customerClockText(conversation, { withTime: !single });
+  if (text) {
+    badge.hidden = false;
+    badge.textContent = text;
+    badge.title = customerClockTitle(conversation);
+  } else {
+    badge.hidden = true;
+    badge.textContent = "";
+  }
 }
 
 function refreshCustomerClock() {
-  const badge = $("#chatLanguage");
-  if (!badge || badge.hidden || !state.active) return;
-  const text = customerClockText(state.active);
-  if (text) badge.textContent = text;
+  updateCustomerClock(state.active);
 }
 
 function languageName(code) {
@@ -1112,19 +1274,27 @@ async function loadConversations(options = {}) {
   }
 }
 
-// 顶栏在线人数：谁开着收件箱算谁在线，自己（含超管）也在里面
+// 顶栏在线人数：谁开着收件箱算谁在线，自己（含超管）也在里面；暂停接待的不算在线，单独标出来
 function renderOnlineChip(payload) {
   const chip = $("#onlineChip");
   if (!chip) return;
   const users = Array.isArray(payload?.users) ? payload.users : [];
+  const paused = Array.isArray(payload?.paused) ? payload.paused : [];
   const count = Number.isFinite(Number(payload?.count)) ? Number(payload.count) : users.length;
   const text = $("#onlineChipText");
   if (text) text.textContent = `在线 ${count}`;
+  const pausedEl = $("#onlineChipPaused");
+  if (pausedEl) {
+    pausedEl.textContent = paused.length ? `· 暂停 ${paused.length}` : "";
+    pausedEl.hidden = paused.length === 0;
+  }
   chip.classList.toggle("idle", count === 0);
   const names = users.map(user => user.displayName || user.username).filter(Boolean);
-  chip.title = names.length
-    ? `在线 ${count} 人：${names.join("、")}`
-    : "现在只有你在，其他人都关着页面";
+  const pausedNames = paused.map(user => user.displayName || user.username).filter(Boolean);
+  const parts = [];
+  if (names.length) parts.push(`在线 ${count} 人：${names.join("、")}`);
+  if (pausedNames.length) parts.push(`暂停接待 ${paused.length} 人：${pausedNames.join("、")}`);
+  chip.title = parts.length ? parts.join("；") : "现在没有客服在线";
 }
 
 async function refreshPresence() {
@@ -2810,16 +2980,7 @@ function renderChatHeader() {
     (conversation.username ? "@" + conversation.username + " · " : "") +
     typeLabel + " · ID " + displayId;
 
-  const language = $("#chatLanguage");
-  const clockText = customerClockText(conversation);
-  if (clockText) {
-    language.hidden = false;
-    language.textContent = clockText;
-    language.title = customerClockTitle(conversation);
-  } else {
-    language.hidden = true;
-    language.textContent = "";
-  }
+  updateCustomerClock(conversation);
 
   const aiState = $("#chatAiState");
   if (aiState) {
@@ -3453,6 +3614,26 @@ function unlockNotificationAudio() {
   }
 }
 
+// 掉线告警比新消息更要紧：固定用「清脆」那个，连响两下，不受消息静音开关影响
+let alertAudio = null;
+function playAlertSound() {
+  try {
+    if (!alertAudio) {
+      alertAudio = new Audio("/sounds/bright.wav");
+      alertAudio.preload = "auto";
+      alertAudio.volume = 1;
+    }
+    alertAudio.currentTime = 0;
+    alertAudio.play().catch(() => {});
+    setTimeout(() => {
+      try {
+        alertAudio.currentTime = 0;
+        alertAudio.play().catch(() => {});
+      } catch {}
+    }, 900);
+  } catch {}
+}
+
 function playNotificationSound(id = notificationSoundId()) {
   const option = notificationSoundOption(id);
   if (!option.file) return;
@@ -3563,21 +3744,29 @@ function notifyIncomingMessage(event) {
   };
 }
 
+function hasAccountAlert() {
+  for (const key of state.alerts.keys()) {
+    if (String(key).startsWith("account:")) return true;
+  }
+  return false;
+}
+
 function renderAlerts() {
   const banner = $("#alertBanner");
   const text = $("#alertBannerText");
   if (!banner || !text) return;
+  const action = $("#alertBannerAction");
   const items = [...state.alerts.values()];
   if (!items.length || state.alertsDismissed) {
     banner.hidden = true;
     text.replaceChildren();
+    if (action) action.hidden = true;
     return;
   }
+  if (action) action.hidden = !hasAccountAlert() || !isGroupLeaderUser();
   text.replaceChildren(...items.map(alert => {
     const span = document.createElement("span");
-    const strong = document.createElement("b");
-    strong.textContent = "⚠️ ";
-    span.append(strong, document.createTextNode(alert.message));
+    span.textContent = alert.message;
     return span;
   }));
   banner.hidden = false;
@@ -3598,6 +3787,7 @@ function handleRealtime(event) {
     state.alerts.set(event.alert.key, event.alert);
     renderAlerts();
     showToast(`渠道告警：${event.alert.message}`, "error");
+    playAlertSound();
     return;
   }
 
@@ -3693,6 +3883,15 @@ function handleRealtime(event) {
 
   if (event.type === "presence") {
     renderOnlineChip(event);
+    loadAutoReplyState();
+    return;
+  }
+
+  if (event.type === "auto-reply") {
+    state.autoReply = event.autoReply || state.autoReply;
+    if (state.channels.autoReply) state.channels.autoReply = event.autoReply || state.channels.autoReply;
+    renderAutoReplyToggles();
+    if ($("#autoReplyForm") && !$("#channelsModal")?.hidden) renderAutoReplySettings();
     return;
   }
 
@@ -5702,12 +5901,15 @@ function insertSlashReply(reply) {
 }
 
 async function openCannedModal() {
-  if (!state.active) {
-    showToast("先选择一个会话", "error");
-    return;
-  }
   $("#cannedModal").hidden = false;
   resetCannedForm();
+  await loadAutoReplyState();
+  renderAutoReplySettings();
+  // 没选会话也能进来：自动回复的话术要能随时改
+  if (!state.active) {
+    renderCannedReplies();
+    return;
+  }
   await loadCannedReplies();
 }
 
@@ -6004,6 +6206,10 @@ async function moveCannedReply(reply, delta) {
 }
 
 async function insertCannedReply(reply) {
+  if (!state.active) {
+    showToast("先选择一个会话，再插入快捷回复", "error");
+    return;
+  }
   const input = $("#messageInput");
   const current = input.value.trimEnd();
   const text = applyCannedVariables(reply.content);
@@ -6392,7 +6598,8 @@ async function loadChannelSettings() {
       api("/api/admin/whatsapp-web"),
       api("/api/admin/translate"),
       api("/api/admin/ai"),
-      api("/api/admin/auto-reply")
+      // 组长/客服也要能看自动回复状态和内容（只读），只有超管能改
+      api("/api/auto-reply")
     ]);
 
   if (telegramResult.status === "fulfilled") {
@@ -7604,17 +7811,48 @@ async function saveAiSettings(event) {
 }
 
 function renderAutoReplySettings() {
-  const settings = state.channels.autoReply || {};
-  const on = Boolean(settings.enabled);
-  $("#autoReplyDot").className = "channel-dot " + (on ? "on" : "off");
-  const triggerLabel = (settings.triggers || []).find(item => item.code === settings.trigger)?.label || "没有客服在线时";
-  $("#autoReplyStatusText").textContent = on
-    ? `已开启 · ${triggerLabel} · ${settings.cooldownMinutes ?? 60} 分钟内同一客户只回一次`
-    : "未开启";
-  $("#autoReplyEnabled").checked = on;
+  const settings = state.autoReply || state.channels.autoReply || {};
+  const on = Boolean(settings.active ?? settings.enabled);
+  const reason = settings.reason ? ` · ${settings.reason}` : "";
+  const dot = $("#autoReplyDot");
+  if (dot) dot.className = "channel-dot " + (on ? "on" : "off");
+  const statusText = $("#autoReplyStatusText");
+  if (statusText) {
+    statusText.textContent = on
+      ? `正在自动回${reason} · ${settings.cooldownMinutes ?? 60} 分钟内同一客户只回一次`
+      : `现在不回${reason}`;
+  }
+
+  // 员工在这里也能开关，省得再去顶栏找
+  const quickBtn = $("#autoReplyQuickBtn");
+  if (quickBtn) {
+    quickBtn.hidden = !isStaffUser();
+    quickBtn.textContent = on ? "关闭自动回复" : "开启自动回复";
+    quickBtn.classList.toggle("danger", on);
+    quickBtn.title = on ? `自动回复开着 · ${settings.reason || ""}。点一下关掉` : "点一下打开：客户发消息时自动回一句";
+  }
+
+  const form = $("#autoReplyForm");
+  if (!form) return;
+  $("#autoReplyEnabled").checked = Boolean(settings.enabled);
+  const followBox = $("#autoReplyFollowPresence");
+  if (followBox) followBox.checked = settings.followPresence !== false;
   $("#autoReplyTrigger").value = settings.trigger || "offline";
   $("#autoReplyText").value = settings.text || "";
   $("#autoReplyCooldown").value = String(settings.cooldownMinutes ?? 60);
+  // 内容和触发条件只有超管能改，员工只能开关
+  const canEdit = isSuperAdminUser();
+  for (const id of ["autoReplyEnabled", "autoReplyTrigger", "autoReplyText", "autoReplyCooldown", "autoReplyFollowPresence"]) {
+    const el = $(`#${id}`);
+    if (el) el.disabled = !canEdit;
+  }
+  const saveBtn = $("#autoReplySaveBtn");
+  if (saveBtn) {
+    saveBtn.hidden = !canEdit;
+    saveBtn.textContent = "保存自动回复";
+  }
+  const lockNote = $("#autoReplyLockNote");
+  if (lockNote) lockNote.hidden = canEdit;
 }
 
 async function saveAutoReplySettings(event) {
@@ -7628,6 +7866,7 @@ async function saveAutoReplySettings(event) {
       method: "POST",
       body: {
         enabled: $("#autoReplyEnabled").checked,
+        followPresence: Boolean($("#autoReplyFollowPresence")?.checked),
         trigger: $("#autoReplyTrigger").value,
         text: $("#autoReplyText").value,
         cooldownMinutes: Number($("#autoReplyCooldown").value) || 0
@@ -7652,15 +7891,20 @@ const AUTO_REPLY_TRIGGER_LABELS = {
   always: "每条新消息都回"
 };
 
+function isStaffUser() {
+  return Boolean(state.me) && state.me.role !== "viewer";
+}
+
 async function loadAutoReplyState() {
-  if (!isAdminUser()) {
+  if (!isStaffUser()) {
     state.autoReply = null;
     renderAutoReplyToggles();
     return;
   }
   try {
-    const data = await api("/api/admin/auto-reply");
+    const data = await api("/api/auto-reply");
     state.autoReply = data.autoReply || null;
+    state.autoReplyCanEdit = Boolean(data.canEdit);
   } catch {
     state.autoReply = null;
   }
@@ -7669,17 +7913,20 @@ async function loadAutoReplyState() {
 
 function renderAutoReplyToggles() {
   const data = state.autoReply || state.channels.autoReply;
-  const show = Boolean(isAdminUser() && data);
-  const on = Boolean(data?.enabled);
+  const show = Boolean(isStaffUser() && data);
+  const on = Boolean(data?.active);
+  const auto = data?.source === "presence";
   for (const button of $$("[data-auto-reply-toggle]")) {
     button.hidden = !show;
     button.classList.toggle("on", on);
+    button.classList.toggle("auto", auto);
     button.setAttribute("aria-pressed", on ? "true" : "false");
     const stateEl = button.querySelector(".ar-state");
     if (stateEl) stateEl.textContent = on ? "开" : "关";
+    const reason = data?.reason || "";
     button.title = on
-      ? `自动回复已开启（${AUTO_REPLY_TRIGGER_LABELS[data.trigger] || "没有客服在线时"}），点一下关闭`
-      : "自动回复已关闭，点一下开启：客服不在线时自动回客户消息";
+      ? `自动回复开着 · ${reason}。点一下关掉`
+      : `自动回复关着 · ${reason}。点一下打开：客户发消息时自动回一句`;
   }
 }
 
@@ -7691,11 +7938,11 @@ async function toggleAutoReplyQuick() {
     showToast("自动回复状态还没读出来，稍后再点一次", "error");
     return;
   }
-  const next = !current.enabled;
+  const next = !current.active;
   autoReplyToggling = true;
   for (const button of $$("[data-auto-reply-toggle]")) button.disabled = true;
   try {
-    const data = await api("/api/admin/auto-reply", { method: "POST", body: { enabled: next } });
+    const data = await api("/api/auto-reply/switch", { method: "POST", body: { state: next ? "on" : "off" } });
     state.autoReply = data.autoReply;
     if (state.channels.autoReply) state.channels.autoReply = data.autoReply;
     showToast(next ? "自动回复已开启" : "自动回复已关闭", "success");
@@ -7919,6 +8166,7 @@ async function openGroupsModal() {
 
 async function loadGroups() {
   try {
+    await ensureRegionsLoaded();
     const data = await api("/api/groups");
     state.groups = data.groups || [];
     renderGroups();
@@ -8099,6 +8347,10 @@ function renderGroups() {
           </div>` : ""}
         </header>
         <p class="group-card-meta">管理员 ${leaderText} · 成员 ${group.memberCount} · 客服 ${group.agentCount} · 接单号 ${boundCount}</p>
+        ${canManage ? `
+        <label class="group-region-row">本组地区
+          <select data-group-region="${group.id}">${accountRegionOptions(group.defaultRegion)}</select>
+        </label>` : ""}
 
         <details class="group-section" data-section="plan"${openAttr(group.id, "plan")}>
           <summary class="group-section-head">
@@ -8349,6 +8601,7 @@ async function openTeamModal() {
   $("#teamAutoTitle").textContent = isSuperAdminUser() ? "平台默认自动分配" : "本组接待规则";
   $("#teamAutoScope").hidden = !isSuperAdminUser();
   renderGroupReplyLanguage();
+  renderGroupRegion();
   $("#createUserError").hidden = true;
   setChannelError("assignmentError", "");
   const adminOption = $("#newRole")?.querySelector('option[value="admin"]');
@@ -8394,6 +8647,48 @@ function renderGroupReplyLanguage() {
   select.value = [...select.options].some(option => option.value === current) ? current : "auto";
   const meta = $("#teamLanguageMeta");
   if (meta) meta.textContent = select.selectedOptions[0]?.textContent || "跟随客户";
+}
+
+// 本组接哪个国家：组长自己设，客户没手机号时按它算当地时间
+async function renderGroupRegion() {
+  const block = $("#teamRegionFold");
+  const select = $("#groupRegion");
+  if (!block || !select) return;
+  block.hidden = isSuperAdminUser() || !state.me?.groupId;
+  if (block.hidden) return;
+  setChannelError("groupRegionError", "");
+  await ensureRegionsLoaded();
+
+  const group = (state.groups || []).find(item => Number(item.id) === Number(state.me.groupId));
+  const current = group?.defaultRegion || state.groupRegion || "";
+  select.innerHTML = accountRegionOptions(current);
+  select.value = [...select.options].some(option => option.value === current) ? current : "";
+  const meta = $("#teamRegionMeta");
+  if (meta) meta.textContent = select.selectedOptions[0]?.textContent || "未指定";
+}
+
+// 保存本组地区（组长面板和超管的分组卡片共用）
+async function putGroupRegion(groupId, regionTz) {
+  const data = await api(`/api/groups/${groupId}/region`, { method: "PUT", body: { region: regionTz } });
+  const group = (state.groups || []).find(item => Number(item.id) === Number(groupId));
+  if (group) group.defaultRegion = data.group?.defaultRegion || "";
+  return data.group;
+}
+
+async function saveGroupRegion(event) {
+  event.preventDefault();
+  const groupId = state.me?.groupId;
+  if (!groupId) return;
+  const region = $("#groupRegion").value || "";
+  try {
+    const group = await putGroupRegion(groupId, region);
+    state.groupRegion = group?.defaultRegion || "";
+    showToast(state.groupRegion ? "本组地区已保存，客户当地时间按它算" : "本组地区已取消，改回按客户语言猜", "success");
+    renderGroupRegion();
+    await loadConversations({ silent: true });
+  } catch (error) {
+    setChannelError("groupRegionError", error.message);
+  }
 }
 
 async function saveGroupReplyLanguage(event) {
@@ -9019,6 +9314,31 @@ function openAccountsModal() {
   });
 }
 
+async function ensureRegionsLoaded() {
+  if (state.regions) return state.regions;
+  try {
+    const data = await api("/api/regions");
+    state.regions = data.regions || [];
+  } catch {
+    state.regions = [];
+  }
+  return state.regions;
+}
+
+// 这个号接哪个国家：客户没手机号（WhatsApp @lid / Telegram）时按它算时区
+function accountRegionOptions(selectedTz) {
+  const current = String(selectedTz || "");
+  const options = ['<option value="">不指定（按客户语言猜）</option>'];
+  for (const region of state.regions || []) {
+    const offset = utcOffsetLabel(region.tz);
+    const label = `${region.country}${offset ? `（${offset}）` : ""}`;
+    options.push(
+      `<option value="${escapeHtml(region.tz)}"${region.tz === current ? " selected" : ""}>${escapeHtml(label)}</option>`
+    );
+  }
+  return options.join("");
+}
+
 function accountGroupOptions(selectedId) {
   // 本组成员只能上本组的号，归属分组固定成本组
   if (!isSuperAdminUser()) {
@@ -9571,9 +9891,23 @@ async function adminCleanup(preview) {
 let adminChannelPollTimer = null;
 let leaderChannelPollTimer = null;
 
+async function changeAccountRegion(id, regionTz) {
+  try {
+    await api(`/api/accounts/${id}`, { method: "PATCH", body: { defaultRegion: regionTz } });
+    const region = (state.regions || []).find(item => item.tz === regionTz);
+    showToast(region ? `这个号按${region.country}时区算` : "已取消默认地区", "success");
+    // 会话里的地区是列表接口带的，重新拉一遍让角标当场跟着变
+    await loadConversations({ silent: true });
+    await (isSuperAdminUser() ? loadAdminChannels() : loadLeaderChannels());
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
 async function loadAdminChannels() {
   if (!isSuperAdminUser()) return loadLeaderChannels();
   try {
+    await ensureRegionsLoaded();
     const [diagData, userData] = await Promise.all([
       api("/api/admin/diagnostics"),
       api("/api/users")
@@ -9590,6 +9924,7 @@ async function loadAdminChannels() {
 // 组长级只看本组账号，用 /api/accounts 渲染，不碰管理台诊断接口
 async function loadLeaderChannels() {
   try {
+    await ensureRegionsLoaded();
     const data = await api("/api/accounts");
     const accounts = data.accounts || [];
     renderChannelSummary(accounts);
@@ -9731,6 +10066,16 @@ function renderAccountCards(container, accounts, overview, emptyText) {
       groupLabel.appendChild(select);
       row.appendChild(groupLabel);
     }
+    const regionLabel = document.createElement("label");
+    regionLabel.className = "account-group-row";
+    regionLabel.textContent = "地区 ";
+    regionLabel.title = "这条线接哪个国家：客户没手机号时按它算时区，会话里显示客户当地时间";
+    const regionSelect = document.createElement("select");
+    regionSelect.className = "mini-select";
+    regionSelect.dataset.accountRegion = String(account.id);
+    regionSelect.innerHTML = accountRegionOptions(account.defaultRegion);
+    regionLabel.appendChild(regionSelect);
+    row.appendChild(regionLabel);
     if (account.proxy) {
       const proxy = account.proxy;
       const proxyRow = document.createElement("div");
@@ -10945,6 +11290,11 @@ $("#fileInput").addEventListener("change", event => {
   for (const button of $$("[data-auto-reply-toggle]")) {
     button.addEventListener("click", toggleAutoReplyQuick);
   }
+  $("#autoReplyQuickBtn")?.addEventListener("click", toggleAutoReplyQuick);
+  $("#autoReplyOpenCannedBtn")?.addEventListener("click", () => {
+    $("#channelsModal").hidden = true;
+    openCannedModal();
+  });
   $("#aiPreset").addEventListener("change", applyAiPreset);
   $("#aiBaseUrl").addEventListener("input", updateAiPresetHint);
   $("#aiTestBtn").addEventListener("click", testAiConnection);
@@ -11000,6 +11350,7 @@ $("#fileInput").addEventListener("change", event => {
   $("#whatsappWebLoginBtn").addEventListener("click", beginWhatsAppWebLogin);
   $("#whatsappWebLogoutBtn").addEventListener("click", logoutWhatsAppWeb);
   $("#groupReplyLanguageForm").addEventListener("submit", saveGroupReplyLanguage);
+  $("#groupRegionForm").addEventListener("submit", saveGroupRegion);
   $("#translateForm").addEventListener("submit", saveTranslateKey);
   $("#translateProvider").addEventListener("change", saveTranslateProvider);
   $("#translateClearBtn").addEventListener("click", clearTranslateKey);
@@ -11012,6 +11363,20 @@ $("#fileInput").addEventListener("change", event => {
   $("#groupsCollapseAll").addEventListener("click", () => {
     for (const section of document.querySelectorAll("#groupList details.group-section")) section.open = false;
     state.openInviteGroups.clear();
+  });
+  $("#groupList").addEventListener("change", async event => {
+    const select = event.target.closest("select[data-group-region]");
+    if (!select) return;
+    const groupId = Number(select.dataset.groupRegion);
+    try {
+      await putGroupRegion(groupId, select.value);
+      showToast(select.value ? "本组地区已保存，客户当地时间按它算" : "本组地区已取消，改回按客户语言猜", "success");
+      await loadGroups();
+      await loadConversations({ silent: true });
+    } catch (error) {
+      showToast(error.message, "error");
+      await loadGroups();
+    }
   });
   $("#groupList").addEventListener("click", event => {
     const copyBtn = event.target.closest("[data-copy-code]");
@@ -11073,6 +11438,13 @@ $("#fileInput").addEventListener("change", event => {
     }
   });
   $("#accountsBtn").addEventListener("click", openAccountsModal);
+  $("#alertBannerAction")?.addEventListener("click", () => {
+    if (!isGroupLeaderUser()) {
+      showToast("让管理员去「上号 · 账号池」重新扫码", "info");
+      return;
+    }
+    openAccountsModal();
+  });
   $("#planChipBtn").addEventListener("click", openPlanChip);
   $("#accountsClose").addEventListener("click", () => { $("#accountsModal").hidden = true; });
   $("#accountsRefresh").addEventListener("click", loadAdminChannels);
@@ -11082,6 +11454,11 @@ $("#fileInput").addEventListener("change", event => {
       const groupSelect = event.target.closest("select[data-account-group]");
       if (groupSelect) {
         changeAccountGroup(Number(groupSelect.dataset.accountGroup), groupSelect.value);
+        return;
+      }
+      const regionSelect = event.target.closest("select[data-account-region]");
+      if (regionSelect) {
+        changeAccountRegion(Number(regionSelect.dataset.accountRegion), regionSelect.value);
         return;
       }
       const input = event.target.closest("input[data-session-upload]");

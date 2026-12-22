@@ -91,7 +91,7 @@ test("/api/presence 统计在线人数，连着页面的人算一个", async t =
   const cookie = loginResponse.headers.getSetCookie()[0].split(";")[0];
 
   const idle = await (await fetch(base + "/api/presence", { headers: { cookie } })).json();
-  assert.deepEqual(idle, { count: 0, users: [] }, "没开收件箱页面就不算在线");
+  assert.deepEqual(idle, { count: 0, users: [], paused: [], pausedCount: 0 }, "没开收件箱页面就不算在线");
 
   const stream = await fetch(base + "/api/events", { headers: { cookie }, signal: controller.signal });
   assert.equal(stream.status, 200);
@@ -102,4 +102,35 @@ test("/api/presence 统计在线人数，连着页面的人算一个", async t =
   assert.equal(online.count, 1, "超管自己开着页面也要算一个");
   assert.equal(online.users[0].displayName, "管理员");
   assert.equal(online.users[0].role, "super_admin");
+
+  // 暂停接待的人不算在线，单独列出来；恢复后回到在线名单
+  const pausedResponse = await fetch(base + "/api/me/accepting", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: JSON.stringify({ accepting: false })
+  });
+  assert.equal(pausedResponse.status, 200);
+
+  const pausedPayload = await (await fetch(base + "/api/presence", { headers: { cookie } })).json();
+  assert.equal(pausedPayload.count, 0, "暂停接待后不算在线");
+  assert.deepEqual(pausedPayload.users, [], "在线名单里不能有他");
+  assert.equal(pausedPayload.pausedCount, 1, "暂停的人单独统计");
+  assert.equal(pausedPayload.paused[0].displayName, "管理员");
+
+  await fetch(base + "/api/me/accepting", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: JSON.stringify({ accepting: true })
+  });
+  const resumed = await (await fetch(base + "/api/presence", { headers: { cookie } })).json();
+  assert.equal(resumed.count, 1, "恢复接待后回到在线名单");
+  assert.equal(resumed.pausedCount, 0);
+});
+
+test("顶栏在线数把暂停接待的人单列，不再算进在线", () => {
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /const paused = Array\.isArray\(payload\?\.paused\)/);
+  assert.match(app, /pausedEl\.textContent = paused\.length \? `· 暂停 \$\{paused\.length\}`/);
+  assert.match(app, /暂停接待 \$\{paused\.length\} 人/);
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8"), /id="onlineChipPaused"/);
 });

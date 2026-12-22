@@ -1060,3 +1060,54 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
   客服回来第一眼就能看到还没人接手；真人回复后自然变回 `'out'`
 - 前端 `buildMessageRow`：出向且 `meta.autoReply` 的气泡加 `auto-reply` class + 上方「自动回复」标签，
   样式是虚线浅色气泡（和客服自己发的实色气泡明显区分），别加 emoji，服务器字体常缺
+
+### 部署踩过的坑：src/app.js 和 public/app.js 同名（2026-12-21）
+
+一次部署把 `src/app.js` 写成了浏览器版的 `public/app.js`，服务起来直接
+`ReferenceError: document is not defined` 崩循环，生产停了 2 分钟。
+
+- 传文件时临时名必须带目录前缀（`/tmp/up_src_app.js`、`/tmp/up_public_app.js`），别只用 basename
+- 装完先 `node --check`，再 grep 兜底：`src/app.js` 里不该出现 `document.readyState`
+- 重启后要轮询 `/api/health` 最多 60 秒再判定成败；5 秒就判定会把正常启动误判成失败
+- 判定失败自动回滚（`cp -a 备份/src/. 应用/src/`）要等回滚后的健康检查通过再收工
+
+### 自动回复：跟着在线人数自动开关，内容只有超管能改（2026-12-21 追加）
+
+老板要求：在线员工 0 人自动开始回，有人上线自动停；员工可以自己开关，但**改不了回复内容**。
+
+- `src/auto-reply.js` 的 `resolve()` 是唯一判定入口，优先级：总开关(`enabled`) > 员工开关(`staffSwitch`: `auto|on|off`) > 在线人数
+- `followPresence` 只对 `trigger === "offline"` 生效；「每条都回」「非工作时间」按各自规则，别把它也套上去
+- `handlePresenceChange()` 在 `broadcastPresence()` 里调用：在线人数 0 ↔ 有人的**bucket 变化**时把 `staffSwitch` 清回 `auto`
+  （所以员工手动开的，只要有人上线/下线一次就回到自动模式，符合「有人上线自动取消」）
+- 权限：`POST /api/admin/auto-reply`（内容/总开关/跟随开关）只有超管；`POST /api/auto-reply/switch` 是客服/组长/超管都能用的开关；
+  `GET /api/auto-reply` 给所有员工读状态（`canEdit` 标记能不能改内容），统计员(viewer) 一律 403
+- 前端：顶栏 `.auto-reply-switch` 现在对所有员工可见（`isStaffUser()`），`auto` class = 跟随在线人数（虚线边）；
+  渠道设置面板里 `renderAutoReplySettings()` 按 `isSuperAdminUser()` 禁用输入并隐藏保存按钮
+- 状态广播走 SSE `{type:"auto-reply", autoReply}`；`presence` 事件也会触发前端重读一次
+
+### 自动回复的编辑框在「快捷回复」里（2026-12-21 追加）
+
+老板嫌渠道设置里翻两层太麻烦，要求把自动回复的编辑搬进快捷回复面板。
+
+- 表单本体（`#autoReplyForm` 及所有字段 id）在 `#cannedModal` 顶部的 `details.canned-autoreply` 里，
+  `#channelsModal` 只留一句指路 + `#autoReplyOpenCannedBtn`（点了关掉渠道弹窗、打开快捷回复）
+- 不要再把表单复制回渠道设置，id 会撞；`renderAutoReplySettings()` 已经改成逐个元素判空，两处都能调
+- 快捷回复弹窗现在没选会话也能打开（`openCannedModal` 不再提前 return），只是插入时会提示先选会话，
+  这样超管随时能改话术
+- 弹窗里 `#autoReplyQuickBtn` 是给客服的开关（跟顶栏同一个接口），表单字段仍按 `isSuperAdminUser()` 禁用
+
+## 渠道掉线别再静默（2026-12-22）
+
+2026-12-22 16:25 线上 WhatsApp 个人号被踢（`登录已失效`），之后 6 小时没人发现：客户消息进不来、客服发不出去、
+自动回复也没触发（没有进线就没有可回的对象）。当时站内告警没报，是因为 `ops.accountProblems()` 有一句
+`if (!status.configured) continue;`——号被踢之后 `configured` 立刻变 false，正好被这行跳过了。
+
+- `src/whatsapp-web.js`：`status()` 多给一个 `loggedOut`，别删；`scheduleLoggedOutRetry()` 在登录失效后
+  10 分钟（`LOGGED_OUT_RETRY_MS`）自己再拉一次二维码，管理员回来点开就有现成的码，不用等他点按钮
+- `src/ops.js`：告警条件改成 `if (!status.configured && !loggedOut) continue;`——掉线待扫码要报，
+  「从没登录过的号」不报（否则红条会永久挂着）；顺带在 raise 时打一行 `站内告警：...` 便于事后对日志
+- 前端：`alert.raised` 除了弹 toast，`playAlertSound()` 连响两下（固定 `bright.wav`，不受新消息静音影响）；
+  告警条多了 `#alertBannerAction`「去重新扫码」，点了直接开账号池（非组长只提示找管理员）
+- 告警条 `renderAlerts()` 不再自己拼 `⚠️`，图标由 `.alert-banner-icon` 给，别再重复
+- 排查口诀：号「不能回复 + 没有自动回复」先看 `journalctl -u telegram-inbox | grep 登录已失效`，
+  再看 `curl -s 127.0.0.1:3000/api/health` 的 `whatsappWebRunning`；扫码入口在「上号 · 账号池 → 该账号」

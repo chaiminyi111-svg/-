@@ -1308,3 +1308,73 @@ test("super admin can chime in anywhere, leaders still reply only to their own c
   assert.equal(item.groupLeaderName, "组长甲");
   assert.equal(item.groupLeaderUsername, "reply-leader");
 });
+
+test("组长自己给本组设地区，会话按它算国家和时区", async t => {
+  const ctx = await startApp();
+  t.after(() => ctx.close());
+  const rootCookie = await login(ctx.base, "root", "root-pass-123");
+
+  const created = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "秘鲁组" }
+  });
+  const groupId = created.data.group.id;
+  const invite = await request(ctx.base, `/api/groups/${groupId}/invites`, { method: "POST", cookie: rootCookie });
+  const register = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: invite.data.invite.code, username: "peleader", password: "pe-pass-123", displayName: "秘鲁组长" }
+  });
+  const leaderCookie = register.cookie;
+  assert.equal(register.data.user.groupId, groupId);
+
+  const saved = await request(ctx.base, `/api/groups/${groupId}/region`, {
+    method: "PUT",
+    cookie: leaderCookie,
+    body: { region: "America/Lima" }
+  });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.group.defaultRegion, "America/Lima");
+
+  const bad = await request(ctx.base, `/api/groups/${groupId}/region`, {
+    method: "PUT",
+    cookie: leaderCookie,
+    body: { region: "Mars/Olympus" }
+  });
+  assert.equal(bad.response.status, 400);
+
+  const now = new Date().toISOString();
+  const conversationId = Number(
+    ctx.db.prepare(
+      `INSERT INTO conversations (telegram_chat_id, channel, chat_type, title, status, detected_language, group_id,
+        last_message_at, created_at, updated_at)
+       VALUES ('waweb:1:35742784995411@lid', 'whatsapp_web', 'private', '西语客户', 'open', 'es', ?, ?, ?, ?)`
+    ).run(groupId, now, now, now).lastInsertRowid
+  );
+  const list = await request(ctx.base, "/api/conversations?mode=shared", { cookie: rootCookie });
+  const row = list.data.items.find(item => item.id === conversationId);
+  assert.deepEqual(row.groupRegion, { country: "秘鲁", tz: "America/Lima" });
+
+  // 别的组的组长改不了这组
+  const other = await request(ctx.base, "/api/groups", {
+    method: "POST",
+    cookie: rootCookie,
+    body: { name: "别的组" }
+  });
+  const otherInvite = await request(ctx.base, `/api/groups/${other.data.group.id}/invites`, {
+    method: "POST",
+    cookie: rootCookie
+  });
+  const otherLeader = await request(ctx.base, "/api/auth/register", {
+    method: "POST",
+    body: { code: otherInvite.data.invite.code, username: "otherleader", password: "other-pass-1", displayName: "别的组长" }
+  });
+  const forbidden = await request(ctx.base, `/api/groups/${groupId}/region`, {
+    method: "PUT",
+    cookie: otherLeader.cookie,
+    body: { region: "Asia/Bangkok" }
+  });
+  assert.equal(forbidden.response.status, 403);
+  const stillPeru = ctx.db.prepare("SELECT default_region FROM groups WHERE id = ?").get(groupId);
+  assert.equal(stillPeru.default_region, "America/Lima");
+});

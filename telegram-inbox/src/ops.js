@@ -93,9 +93,16 @@ function createOpsService({
         account.channel !== "whatsapp_web" &&
         account.channel !== "facebook"
       ) continue;
-      if (!status.configured) continue;
+      // 掉线待扫码的号必须报；从没登录过的号不报，否则红条会一直挂着
+      const loggedOut = Boolean(status.loggedOut);
+      if (!status.configured && !loggedOut) continue;
       const hint = account.channel === "facebook" ? "（需要重新导入 cookie）" : "";
-      if (status.error) {
+      if (loggedOut) {
+        problems.push({
+          key: `account:${account.id}`,
+          message: `${label} 登录已失效，客户消息收不到，去「上号 · 账号池」重新扫码`
+        });
+      } else if (status.error) {
         problems.push({ key: `account:${account.id}`, message: `${label} 掉线：${status.error}${hint}` });
       } else if (!status.running) {
         problems.push({ key: `account:${account.id}`, message: `${label} 掉线，当前收不到客户消息${hint}` });
@@ -120,6 +127,7 @@ function createOpsService({
         };
         raised.notifiedAt = stamp;
         alerts.set(key, raised);
+        logger?.warn(`站内告警：${problem.message}`);
         broadcaster?.broadcast({ type: "alert.raised", alert: publicAlert(raised) });
         await send(`⚠️ ailis 告警\n${problem.message}\n时间：${formatBeijing(now())}`);
       } else if (alert && stamp - alert.notifiedAt >= renotifyMs) {

@@ -144,7 +144,7 @@
       </div>
       <div class="topbar-right">
         <span id="connectionStatus" class="connection"><i></i><span>连接中</span></span>
-        <span id="onlineChip" class="online-chip" title="在线人数"><i></i><span id="onlineChipText">在线 1</span></span>
+        <span id="onlineChip" class="online-chip" title="在线人数"><i></i><span id="onlineChipText">在线 1</span><span id="onlineChipPaused" class="online-paused" hidden></span></span>
         <button id="soundBtn" class="icon-ghost sound-toggle" type="button" title="新消息提示音">🔔</button>
         <span id="currentUser" class="current-user"></span>
         <button id="acceptingBtn" class="ghost accepting-toggle" type="button" hidden
@@ -172,6 +172,7 @@
     <div id="alertBanner" class="alert-banner" hidden>
       <span class="alert-banner-icon" aria-hidden="true">⚠️</span>
       <div id="alertBannerText" class="alert-banner-text"></div>
+      <button id="alertBannerAction" class="alert-banner-action" type="button" hidden>去重新扫码</button>
       <button id="alertBannerClose" class="alert-banner-close" type="button" title="暂时收起（问题仍在时会再次提示）">✕</button>
     </div>
 
@@ -301,6 +302,10 @@
                   <span id="chatStatusState" class="chat-status-state" hidden></span>
                   <span id="chatReadState" class="chat-read-state" hidden></span>
                 </div>
+              </div>
+              <div id="customerClockBig" class="customer-clock-big" hidden>
+                <span id="customerClockPlace" class="customer-clock-place"></span>
+                <span id="customerClockTime" class="customer-clock-time"></span>
               </div>
             </div>
             <div class="chat-actions">
@@ -724,6 +729,24 @@
       </div>
       </details>
 
+      <details class="team-fold" id="teamRegionFold" hidden>
+        <summary>
+          <span class="team-fold-title">本组地区</span>
+          <span class="team-fold-meta" id="teamRegionMeta"></span>
+        </summary>
+      <div class="team-auto" id="teamRegionBlock">
+        <form id="groupRegionForm" class="assignment-form group-region-form">
+          <label>
+            本组接的是哪个国家
+            <select id="groupRegion"></select>
+          </label>
+          <p class="channel-note">客户没有手机号（WhatsApp 隐私号、Telegram 号）时，按这个国家算客户的当地时间。选「不指定」就按客户说的语言猜。</p>
+          <button class="primary" type="submit">保存本组地区</button>
+          <div id="groupRegionError" class="form-error" hidden></div>
+        </form>
+      </div>
+      </details>
+
     </div>
   </div>
 
@@ -880,8 +903,77 @@
           <h3 id="cannedModalTitle">我的快捷回复</h3>
           <p id="cannedModalHint">只有你自己能看到，点一下插进输入框；带图的会把图片一起挂到输入框上方，按发送图片和文字一起走。用 ↑ ↓ 调顺序。</p>
         </div>
-        <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        <div class="modal-head-actions">
+          <button class="ghost auto-reply-switch" type="button" data-auto-reply-toggle hidden
+            title="自动回复：没人在线时自动回客户消息，点一下开关">
+            <span class="ar-dot" aria-hidden="true"></span><span class="ar-label">自动回复</span><b class="ar-state">关</b>
+          </button>
+          <button id="cannedClose" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
       </header>
+
+      <details class="canned-autoreply" id="autoReplySection">
+        <summary class="canned-autoreply-head">
+          <span class="canned-autoreply-title">自动回复</span>
+          <span class="canned-autoreply-desc">没人在线时自动发给客户 · 客服只能开关，内容只有超级管理员能改</span>
+        </summary>
+        <div class="canned-autoreply-body">
+          <div class="channel-status" id="autoReplyStatus">
+            <span class="channel-dot" id="autoReplyDot" aria-hidden="true"></span>
+            <div>
+              <strong>自动回复</strong>
+              <span id="autoReplyStatusText">正在检查配置…</span>
+            </div>
+          </div>
+
+          <div class="canned-autoreply-switch">
+            <button class="ghost" type="button" id="autoReplyQuickBtn">开启自动回复</button>
+            <span class="canned-autoreply-switch-hint">人不在座位时先开着；有人上线会自动停。</span>
+          </div>
+
+          <form id="autoReplyForm" class="channel-form">
+            <label class="checkline">
+              <input id="autoReplyEnabled" type="checkbox">
+              启用自动回复（总开关）
+            </label>
+
+            <label class="checkline">
+              <input id="autoReplyFollowPresence" type="checkbox">
+              跟着在线人数自动开关：没人在线自动开，有人上线自动关
+            </label>
+
+            <p class="channel-note" id="autoReplyLockNote" hidden>内容、触发条件和总开关只有超级管理员能改；客服只能用上面的按钮开关，改不了内容。</p>
+
+            <label>
+              什么时候回
+              <select id="autoReplyTrigger">
+                <option value="offline">没有客服在线时（推荐）</option>
+                <option value="after_hours">非工作时间（用 AI 助手那套上下班时间）</option>
+                <option value="always">每条新消息都回</option>
+              </select>
+            </label>
+
+            <label>
+              回复内容
+              <textarea id="autoReplyText" rows="4" maxlength="500"
+                placeholder="例如：您好，客服现在不在线，看到消息会第一时间回复您，请稍等～"></textarea>
+            </label>
+
+            <label>
+              同一个客户多少分钟内只回一次
+              <input id="autoReplyCooldown" type="number" min="0" max="1440" step="10" value="60">
+            </label>
+
+            <p class="channel-note">内容里可以写 <code>{name}</code>，发送时会换成客户名字。配置了翻译时，会自动翻成客户说的语言再发。<b>断线重连补进来的老消息不会自动回复</b>（防止给老客户群发）；会话被 AI 接管时也不回，避免两个机器人抢着说话。自动回复不算客服首响，不影响响应时间统计。</p>
+            <p class="channel-note">「没有客服在线」的判断：有客服或管理员开着收件箱（且没设成暂停接待）就算在线。勾了「跟着在线人数自动开关」就按这个走：最后一个人关掉页面，自动回复立刻接手；有人打开收件箱，自动回复立刻停。在线人数从 0 变成有人、或从有人变成 0 时，客服的手动开关会自动清掉，回到「跟着在线人数走」。</p>
+
+            <div class="channel-actions">
+              <button class="primary" type="submit" id="autoReplySaveBtn">保存自动回复</button>
+            </div>
+            <div id="autoReplyError" class="form-error" hidden></div>
+          </form>
+        </div>
+      </details>
 
       <div class="canned-layout">
         <div class="canned-list-wrap">
@@ -1379,51 +1471,13 @@
       <details class="channel-section" data-section="autoreply">
         <summary class="channel-section-head">
           <span class="channel-section-title">自动回复</span>
-          <span class="channel-section-desc">客服不在线时，客户发消息自动回一句</span>
+          <span class="channel-section-desc">内容和开关都在「快捷回复」面板里</span>
         </summary>
         <div class="channel-section-body">
-          <div class="channel-status" id="autoReplyStatus">
-            <span class="channel-dot" id="autoReplyDot" aria-hidden="true"></span>
-            <div>
-              <strong>自动回复</strong>
-              <span id="autoReplyStatusText">正在检查配置…</span>
-            </div>
+          <p class="channel-note">话术、触发条件、冷却和开关都搬到「快捷回复」里了：会话输入框左边的 ⚡ 快捷回复 → 最上面的「自动回复」。客服只能开关，内容只有超级管理员能改。</p>
+          <div class="channel-actions">
+            <button class="ghost" type="button" id="autoReplyOpenCannedBtn">去快捷回复里改</button>
           </div>
-
-          <form id="autoReplyForm" class="channel-form">
-            <label class="checkline">
-              <input id="autoReplyEnabled" type="checkbox">
-              启用自动回复
-            </label>
-
-            <label>
-              什么时候回
-              <select id="autoReplyTrigger">
-                <option value="offline">没有客服在线时（推荐）</option>
-                <option value="after_hours">非工作时间（用上面 AI 的上下班时间）</option>
-                <option value="always">每条新消息都回</option>
-              </select>
-            </label>
-
-            <label>
-              回复内容
-              <textarea id="autoReplyText" rows="4" maxlength="500"
-                placeholder="例如：您好，客服现在不在线，看到消息会第一时间回复您，请稍等～"></textarea>
-            </label>
-
-            <label>
-              同一个客户多少分钟内只回一次
-              <input id="autoReplyCooldown" type="number" min="0" max="1440" step="10" value="60">
-            </label>
-
-            <p class="channel-note">内容里可以写 <code>{name}</code>，发送时会换成客户名字。配置了翻译时，会自动翻成客户说的语言再发。<b>断线重连补进来的老消息不会自动回复</b>（防止给老客户群发）；会话被 AI 接管时也不回，避免两个机器人抢着说话。自动回复不算客服首响，不影响响应时间统计。</p>
-            <p class="channel-note">「没有客服在线」的判断：有客服或管理员开着收件箱（且没设成暂停接待）就算在线。如果你自己一直挂着这个页面，自动回复不会触发，这时候选「非工作时间」或「每条新消息都回」更合适。</p>
-
-            <div class="channel-actions">
-              <button class="primary" type="submit" id="autoReplySaveBtn">保存自动回复</button>
-            </div>
-            <div id="autoReplyError" class="form-error" hidden></div>
-          </form>
         </div>
       </details>
     </div>
