@@ -1095,3 +1095,19 @@ WhatsApp 个人号重连（每次部署重启 bridge 都会重连）会走 `mess
 - 快捷回复弹窗现在没选会话也能打开（`openCannedModal` 不再提前 return），只是插入时会提示先选会话，
   这样超管随时能改话术
 - 弹窗里 `#autoReplyQuickBtn` 是给客服的开关（跟顶栏同一个接口），表单字段仍按 `isSuperAdminUser()` 禁用
+
+## 渠道掉线别再静默（2026-12-22）
+
+2026-12-22 16:25 线上 WhatsApp 个人号被踢（`登录已失效`），之后 6 小时没人发现：客户消息进不来、客服发不出去、
+自动回复也没触发（没有进线就没有可回的对象）。当时站内告警没报，是因为 `ops.accountProblems()` 有一句
+`if (!status.configured) continue;`——号被踢之后 `configured` 立刻变 false，正好被这行跳过了。
+
+- `src/whatsapp-web.js`：`status()` 多给一个 `loggedOut`，别删；`scheduleLoggedOutRetry()` 在登录失效后
+  10 分钟（`LOGGED_OUT_RETRY_MS`）自己再拉一次二维码，管理员回来点开就有现成的码，不用等他点按钮
+- `src/ops.js`：告警条件改成 `if (!status.configured && !loggedOut) continue;`——掉线待扫码要报，
+  「从没登录过的号」不报（否则红条会永久挂着）；顺带在 raise 时打一行 `站内告警：...` 便于事后对日志
+- 前端：`alert.raised` 除了弹 toast，`playAlertSound()` 连响两下（固定 `bright.wav`，不受新消息静音影响）；
+  告警条多了 `#alertBannerAction`「去重新扫码」，点了直接开账号池（非组长只提示找管理员）
+- 告警条 `renderAlerts()` 不再自己拼 `⚠️`，图标由 `.alert-banner-icon` 给，别再重复
+- 排查口诀：号「不能回复 + 没有自动回复」先看 `journalctl -u telegram-inbox | grep 登录已失效`，
+  再看 `curl -s 127.0.0.1:3000/api/health` 的 `whatsappWebRunning`；扫码入口在「上号 · 账号池 → 该账号」
