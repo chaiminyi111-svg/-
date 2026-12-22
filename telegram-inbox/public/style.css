@@ -2689,9 +2689,9 @@ textarea {
 /* 自动回复搬进快捷回复：一条折叠区，客服能开关，超管能改内容 */
 .canned-autoreply {
   margin-bottom: 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ui-modal-line, var(--line));
   border-radius: 12px;
-  background: #fbfcfd;
+  background: var(--ui-modal-soft, var(--soft));
   overflow: hidden;
 }
 .canned-autoreply-head {
@@ -2703,8 +2703,21 @@ textarea {
   cursor: pointer;
   font-size: 13px;
   font-weight: 700;
+  color: var(--ui-modal-ink, var(--ink));
+  background: transparent;
+  list-style: none;
 }
-.canned-autoreply-desc { font-weight: 400; font-size: 11px; color: var(--muted); }
+.canned-autoreply-head::-webkit-details-marker { display: none; }
+.canned-autoreply-head::before {
+  content: "▸";
+  color: var(--ui-modal-muted, var(--muted));
+  font-weight: 400;
+  transition: transform .15s ease;
+}
+.canned-autoreply[open] > .canned-autoreply-head::before { transform: rotate(90deg); }
+.canned-autoreply-head:hover { background: var(--ui-button-hover, rgba(255, 157, 92, .08)); }
+.canned-autoreply-title { color: var(--ui-modal-ink, var(--ink)); }
+.canned-autoreply-desc { font-weight: 400; font-size: 11px; color: var(--ui-modal-muted, var(--muted)); }
 .canned-autoreply-body { padding: 0 14px 14px; }
 .canned-autoreply-body .channel-form { margin-top: 10px; }
 .canned-autoreply-switch {
@@ -2714,7 +2727,7 @@ textarea {
   gap: 8px;
   margin-top: 10px;
 }
-.canned-autoreply-switch-hint { font-size: 11px; color: var(--muted); }
+.canned-autoreply-switch-hint { font-size: 11px; color: var(--ui-modal-muted, var(--muted)); }
 
 .canned-layout {
   display: grid;
